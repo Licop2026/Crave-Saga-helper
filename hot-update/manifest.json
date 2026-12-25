@@ -1,39 +1,39 @@
 {
-  "version": "2.2.15",
+  "version": "2.2.16",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T14:15:47.252Z",
+  "publishedAt": "2026-12-25T15:07:49.830Z",
   "notes": [
-    "精准修复：修复免费神绊石统计中误计历史过期活动关卡、未区分主线/支线训练本，以及任务完成判定偏高的问题；同时优化首日成长曲线显示"
+    "修复自动推图通关时卡在「初次通关奖励 / 升级 / 新剧情 / 新角色」结算弹窗不动的问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "d2eb77d9ec426e706fa7fb0da38cd04a2e6a4392f78a5ee8b2906db25c66a95a",
+      "sha256": "171d1dd52e02cd5d47fd89f7d86e06614e8e6670a49c2c495aa377e03169d81c",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "f21b73246c2f4fc1efb8c1b0595acddc0693dfea2f0c92dec5b03df5ddb51141",
-      "size": 73678
+      "sha256": "72648b4c1a52f0f92a5a4cc22f611f4c29d519f57b8a514adf2523ff336f000b",
+      "size": 74327
     },
     "src/engine-bridge.csbin": {
-      "sha256": "6aef460cb9198bdf4de96b08d54aef7d2c2bf99cddcd8fd8e095122b5b52df1e",
-      "size": 838057
+      "sha256": "696f836acf0965db57d658d1c90298781049a914966a12e47a4e1abf17c9d408",
+      "size": 827850
     },
     "src/i18n-dict.csbin": {
-      "sha256": "64360f0b3fd9380f325ce3dbd78e7817aa9a40a86d4f492751b7d2867681577e",
-      "size": 15186
+      "sha256": "eb40cfb585a797c71305473fbda41d7a35ee144c70c53a00b089357ef61471bc",
+      "size": 15187
     },
     "src/main.csbin": {
-      "sha256": "3da88d0dd0a511f6ab7212c88299870137552d352ea6e3d38912f654a853029f",
-      "size": 528450
+      "sha256": "e2c149fe14bfd7bbbd9a1d281dc7e2e9a9913a153bffd74e9c47a76d47e1b3e4",
+      "size": 549917
     },
     "src/preload.js": {
-      "sha256": "972a2ce2e05557d2c2ac7335896bea73357f71bc948ebf8ea80cca64ed1ad784",
-      "size": 19135
+      "sha256": "21dde162b6a5c63e187234893368547ada3e5f3be5e387a5fef69c4b11eb5d9d",
+      "size": 19259
     },
     "src/renderer/app.js": {
-      "sha256": "ff933bfa2c4b79232c131d2c655c9995e36bc2b5fdcf8edede6be26c8e1805ea",
-      "size": 390392
+      "sha256": "773894fca0b68bc325e046af0dee44a1ef45c6bd8559a48c6da9b83ab295336a",
+      "size": 380159
     },
     "src/renderer/index.html": {
       "sha256": "abbea7eafc885fea1348081aa7e531b6cb0551c9fe74adf7fcf254defa7890d7",
@@ -52,16 +52,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "3461bb357875017f341ab71c81ee66f30ad75fa4a4fd83344a3791ec4a0e9ffa",
-      "size": 354708
+      "sha256": "3f07219ba987a675d954c0227c64c2e506ad0ccf832a67958c94dc1b2572081e",
+      "size": 350518
     },
     "src/updater.csbin": {
-      "sha256": "3f6a6b70d49c6dbdf370eef539a42615443f09645e78da82edc3a0b09a0367f7",
-      "size": 68115
+      "sha256": "70e7d5a8b7d1359dbc614c39025c50436ec40c833c13a509eeb295a66aed652f",
+      "size": 71320
     },
     "src/wiki-preload.js": {
-      "sha256": "a46fbb3a06b9d681eb32ec8e060d02352b14409df4b8cbf2d7d762eb2c1e2db3",
-      "size": 9897
+      "sha256": "c53e2409b0118c1df9c11a5867be1c2994cfdc040bc85d9d29baf9783300cc1c",
+      "size": 9556
     }
   }
 }
