@@ -1,39 +1,39 @@
 {
-  "version": "2.2.14",
+  "version": "2.2.15",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T14:08:23.079Z",
+  "publishedAt": "2026-12-25T14:15:47.252Z",
   "notes": [
-    "v2.2.14 全面体验升级：1. 顶栏新增挂机省电降帧(15fps)与多开一键全静音；2. 侧边栏新增今日挂机战报条；3. 百科支持一键启动挖矿与单人一键升级；4. 碎片仓库新增专属碎片可突破清单与一键突破(不动通用突破石/零耗石)；5. 百科「我的账号」新增近30天攒石成长曲线；6. 活动交换所高价值必换品置顶高亮"
+    "精准修复：修复免费神绊石统计中误计历史过期活动关卡、未区分主线/支线训练本，以及任务完成判定偏高的问题；同时优化首日成长曲线显示"
   ],
   "files": {
     "package.json": {
-      "sha256": "47f7dc9c108232508994cb7e466ff56b7d25911de741b06fb26cdd70913e766a",
+      "sha256": "d2eb77d9ec426e706fa7fb0da38cd04a2e6a4392f78a5ee8b2906db25c66a95a",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "4bb54bbe773bfdf09f61dec9381b0427d1a388aa0856f7e7de45bc95057eb845",
-      "size": 70212
+      "sha256": "f21b73246c2f4fc1efb8c1b0595acddc0693dfea2f0c92dec5b03df5ddb51141",
+      "size": 73678
     },
     "src/engine-bridge.csbin": {
-      "sha256": "a450f5745e30b4cf14d8fceb69f0bfe652d48784d7ea8b05ab9f53f420dad430",
-      "size": 826046
+      "sha256": "6aef460cb9198bdf4de96b08d54aef7d2c2bf99cddcd8fd8e095122b5b52df1e",
+      "size": 838057
     },
     "src/i18n-dict.csbin": {
-      "sha256": "b66e6a02cec7b6d7afd98ae516b96dfb15fdfcd878185a04babaf70618a7d46c",
-      "size": 14814
+      "sha256": "64360f0b3fd9380f325ce3dbd78e7817aa9a40a86d4f492751b7d2867681577e",
+      "size": 15186
     },
     "src/main.csbin": {
-      "sha256": "19a463e684683f57332c7b1299d68bfdc9343609656d0dc56ac6587f1e0d471e",
-      "size": 563673
+      "sha256": "3da88d0dd0a511f6ab7212c88299870137552d352ea6e3d38912f654a853029f",
+      "size": 528450
     },
     "src/preload.js": {
-      "sha256": "73bd7ca4580af7b1f11bf1e59536114cbcafcad124030bf66d0f1a290d260eb2",
-      "size": 19478
+      "sha256": "972a2ce2e05557d2c2ac7335896bea73357f71bc948ebf8ea80cca64ed1ad784",
+      "size": 19135
     },
     "src/renderer/app.js": {
-      "sha256": "00d1125e78c040cd739ed2de1bdf4b1bd84d6b0f497bb2b9cba1154a98aa5a79",
-      "size": 399799
+      "sha256": "ff933bfa2c4b79232c131d2c655c9995e36bc2b5fdcf8edede6be26c8e1805ea",
+      "size": 390392
     },
     "src/renderer/index.html": {
       "sha256": "abbea7eafc885fea1348081aa7e531b6cb0551c9fe74adf7fcf254defa7890d7",
@@ -52,16 +52,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "0e4a9b1a3c941ba53c51235e78f782f756e382da35e507610e5fcd24b16d6a89",
-      "size": 317039
+      "sha256": "3461bb357875017f341ab71c81ee66f30ad75fa4a4fd83344a3791ec4a0e9ffa",
+      "size": 354708
     },
     "src/updater.csbin": {
-      "sha256": "05456c4ff585f13d47a8abd09f833dbef9c6621c3f10f8e6ae117500742d7b53",
-      "size": 66707
+      "sha256": "3f6a6b70d49c6dbdf370eef539a42615443f09645e78da82edc3a0b09a0367f7",
+      "size": 68115
     },
     "src/wiki-preload.js": {
-      "sha256": "1fdafbc1d34451b0e9cece7decc3f2f9f42c18f9e2645c10d17b9a5463188bd3",
-      "size": 10792
+      "sha256": "a46fbb3a06b9d681eb32ec8e060d02352b14409df4b8cbf2d7d762eb2c1e2db3",
+      "size": 9897
     }
   }
 }
