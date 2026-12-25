@@ -33,12 +33,12 @@
 
     <div class="titlebar-tools">
       <div class="tool-group">
-        <button class="tool-btn dual-btn" id="btn-dual" title="同屏并排双开两个独立 DMM 账号（Cmd+D）">
+        <button class="tool-btn dual-btn" id="btn-dual" title="同屏多开：点击在「单开 → 双开 → 三开」间循环切换（Cmd+D）">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
             <rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>
             <line x1="8" y1="2.5" x2="8" y2="13.5"/>
           </svg>
-          <span id="dual-label">双开</span>
+          <span id="dual-label">多开</span>
         </button>
         <button class="tool-btn" id="btn-pure" title="隐藏 DMM 顶栏广告并让游戏画布自适应窗口">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
@@ -176,10 +176,44 @@
             </button>
           </div>
         </div>
+
+        <div class="dual-strip-sep" id="dual-strip-sep-2" hidden></div>
+
+        <div class="dual-pane-head" id="pane-head-3" data-slot="3" data-active="false" hidden>
+          <button class="pane-select-btn" data-select-slot="3" title="点击切换右侧面板操控账号 3">
+            <span class="slot-chip slot-3">3</span>
+            <strong class="pane-player" id="pane-name-3">三号连接中…</strong>
+            <span class="pane-status" id="pane-status-3"></span>
+          </button>
+          <div class="pane-tools">
+            <button class="pane-tool-btn" data-slot-mute="3" id="pane-mute-3" data-muted="true" title="账号 3 独立静音" aria-label="账号 3 静音">
+              <svg class="ico ico-vol-on" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+                <path d="M10.7 5.6a3.4 3.4 0 0 1 0 4.8"/>
+              </svg>
+              <svg class="ico ico-vol-off" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+                <path d="M10.8 6.2l3.4 3.6M14.2 6.2l-3.4 3.6"/>
+              </svg>
+            </button>
+            <button class="pane-tool-btn" data-slot-reload="3" title="刷新账号 3" aria-label="刷新账号 3">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5"/>
+                <path d="M13.2 2.7v2.6h-2.6"/>
+              </svg>
+            </button>
+            <button class="pane-tool-btn danger-text" id="btn-close-slot3" title="关闭账号 3 释放内存（保留独立登录态）" aria-label="关闭账号 3">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>
+              </svg>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div class="game-slot" aria-hidden="true">
+      <div class="game-slot" id="game-slot" data-slot-count="1" aria-hidden="true">
         <div class="dual-divider" id="dual-divider" hidden></div>
+        <div class="dual-divider dual-divider-2" id="dual-divider-2" hidden></div>
         <div class="game-slot-hint">正在初始化内置游戏视口…</div>
       </div>
     </div>
@@ -358,8 +392,8 @@
 
       <!-- Live Player Crest Card -->
       <section class="surface player-card">
-        <!-- Dual-Account Control Target Switcher (visible in Dual Mode) -->
-        <div class="slot-switcher" id="slot-switcher" hidden>
+        <!-- Multi-Account Control Target Switcher (visible in 2/3-open Mode) -->
+        <div class="slot-switcher" id="slot-switcher" data-count="2" hidden>
           <button type="button" class="slot-tab" id="slot-tab-1" data-select-slot="1" data-selected="true">
             <span class="slot-dot"></span>
             <span id="slot-tab-label-1">账号 1 · 主号</span>
@@ -367,6 +401,10 @@
           <button type="button" class="slot-tab slot-tab-2" id="slot-tab-2" data-select-slot="2" data-selected="false">
             <span class="slot-dot"></span>
             <span id="slot-tab-label-2">账号 2 · 副号</span>
+          </button>
+          <button type="button" class="slot-tab slot-tab-3" id="slot-tab-3" data-select-slot="3" data-selected="false" hidden>
+            <span class="slot-dot"></span>
+            <span id="slot-tab-label-3">账号 3 · 三号</span>
           </button>
         </div>
 

@@ -474,10 +474,23 @@ html[data-theme="light"] .theme-btn .ico-sun {
   border: 1px solid var(--accent-line);
 }
 
+.dual-strip-sep[hidden],
+.dual-pane-head[hidden],
+.dual-divider[hidden],
+.slot-tab[hidden] {
+  display: none !important;
+}
+
 .slot-chip.slot-2 {
   background: var(--gold-soft);
   color: var(--gold);
   border: 1px solid var(--gold-line);
+}
+
+.slot-chip.slot-3 {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-line);
 }
 
 .pane-player {
@@ -555,6 +568,14 @@ html[data-theme="light"] .theme-btn .ico-sun {
   left: calc(50% - 1px);
   width: 2px;
   background: rgba(255, 255, 255, 0.1);
+}
+
+.game-slot[data-slot-count="3"] .dual-divider {
+  left: calc(33.333% - 1px);
+}
+
+.game-slot[data-slot-count="3"] .dual-divider-2 {
+  left: calc(66.666% - 1px);
 }
 
 .game-slot-hint {
@@ -729,6 +750,10 @@ h2 {
   border-radius: 8px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
+}
+
+.slot-switcher[data-count="3"] {
+  grid-template-columns: 1fr 1fr 1fr;
 }
 
 .slot-switcher[hidden] {

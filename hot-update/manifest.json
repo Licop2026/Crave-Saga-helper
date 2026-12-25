@@ -1,67 +1,67 @@
 {
-  "version": "2.2.11",
+  "version": "2.2.12",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T13:33:15.283Z",
+  "publishedAt": "2026-12-25T13:45:23.389Z",
   "notes": [
-    "紧急修复：修复百科详情页 attrTagClass 未定义导致卡在加载中的问题"
+    "新增三开同屏功能：支持单开/双开/三开一键切换，三账号独立 Cookie 与配置隔离、三栏并排纯净画布、三号齐跑日常及百科全书三账号切换"
   ],
   "files": {
     "package.json": {
-      "sha256": "cccf388ff43d27afcadc8326c1f21708a5191bf0710e699f1ccad1afbe7ba198",
+      "sha256": "8b3ba852e96a8e4ed74a8cb25caa0d82da1709dea71dedea7263b5e5e140e759",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "1bec40b39d0b7f516913ddfc3537a688160b663775d31ff284c13eb770382eba",
-      "size": 82679
+      "sha256": "e529fb07a021cf8ca577fb4efb5b4e1692f483473491c3d03ec2568ba23f4b05",
+      "size": 76519
     },
     "src/engine-bridge.csbin": {
-      "sha256": "9989aded4ebd44564edbc48afdbe037c071cabaa269eebc54482b4238f8360d4",
-      "size": 721467
+      "sha256": "b9f7b4f81c9b45616168c2b5825210279246c7537289ae317ec0f9e4117925ae",
+      "size": 721654
     },
     "src/i18n-dict.csbin": {
-      "sha256": "75705bc2b35b1179deffd7536ea5db45088ad5b8ed5d7bfc588b3fa85172f0bc",
-      "size": 14800
+      "sha256": "d4a2dee0b766cf00c50f6c3fc80a13955c8f9ff460c4b405ac2ff20671a5cf2e",
+      "size": 15279
     },
     "src/main.csbin": {
-      "sha256": "9bc12bc1b639fdb7993608152678e62aa6bb2710b95ab11256436bd693d6eaae",
-      "size": 497145
+      "sha256": "c993143d2750e2cd52f4744b15d54b9fa8b7168f2d73d16ed2d43b4b72752964",
+      "size": 528478
     },
     "src/preload.js": {
-      "sha256": "aef5bb83f2e6f5da788dc9d4a733a1fde54f87f7b8e5d73c752b2ec467940ba4",
-      "size": 18479
+      "sha256": "eb81275e1084d6bd7053ff2ed283f17d4c4f158348cd17801f680b3ad0b5302b",
+      "size": 18855
     },
     "src/renderer/app.js": {
-      "sha256": "3f049ccb88cabcd24e25709440cf25b8e94d8d5335f039448b5719adc0802896",
-      "size": 379075
+      "sha256": "b71dc1a9d49291061416c252a067a16f4a08ac3db3fc8357432a813ed8791bed",
+      "size": 383334
     },
     "src/renderer/index.html": {
-      "sha256": "101c5a10953bc7f9a57b22094134314e023cb003df76ff8dfb74f1589780d29c",
-      "size": 64984
+      "sha256": "ffa12720233e289edfcd5829165c65f2a00f30cf6644414df22684ac9fa2256a",
+      "size": 67656
     },
     "src/renderer/styles.css": {
-      "sha256": "e83b77d246c0faaa2aa02be4c357e1fea5aea74f1ef49dbf851d11d5f547bf91",
-      "size": 35956
+      "sha256": "30460be67df684e6dd2222d8d7a180d0fadf19ab5900e7495a080b14d4eaa8ba",
+      "size": 36425
     },
     "src/renderer/wiki.css": {
       "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
       "size": 17243
     },
     "src/renderer/wiki.html": {
-      "sha256": "c15d0a414d381fb62de2953e794899c15f3388508414562a88aa394efcb1f933",
-      "size": 6980
+      "sha256": "515917451056c3d7e4d509724f6249ea7580f5730930890df910f5b3bc7d06b8",
+      "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "11a8c04ac487fe095278a822f597c1659978b0a05a3e05d449c1f5ea2565a69c",
-      "size": 267817
+      "sha256": "227c7cbb324c75da3c2b5018f72dc93a10a37280d6c87b46fd8cf8ca9976f509",
+      "size": 276028
     },
     "src/updater.csbin": {
-      "sha256": "6a12b71bcdcfd3e4d5da97f665d55b600049ebe0f30676990272f381287b7d44",
-      "size": 70913
+      "sha256": "8b81d3bc25461aa88a0473bde352d7a20f70e6650cc1ceadb515708d8dba92c1",
+      "size": 65182
     },
     "src/wiki-preload.js": {
-      "sha256": "782585a3cb5e12077e1d024baeb3c74bf83e85fcdfd07c47ac44e49facc89bbf",
-      "size": 9325
+      "sha256": "fba5310b2f3612d110ef9b80a5676056b9ea402c73605e29c041fce121679d58",
+      "size": 9587
     }
   }
 }
