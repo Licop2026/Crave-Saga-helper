@@ -1,39 +1,39 @@
 {
-  "version": "2.2.9",
+  "version": "2.2.10",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T13:21:05.417Z",
+  "publishedAt": "2026-12-25T13:28:57.517Z",
   "notes": [
-    "百科全书：新增全图鉴立绘与道具图标、技能反查、掉落反查、活动交换所、碎片仓库、单位对比与突破缺口、一键翻译、六属性色彩优化，修复神器场地效果显示并补充角色简介/CV/种族/画师信息"
+    "性能优化：修复引擎桥版本号失配导致的重复注入卡顿，百科详情页查询全面 O(1) 索引化并新增详情缓存，点击几乎秒开"
   ],
   "files": {
     "package.json": {
-      "sha256": "65917ad66eef2d829a16edc1fd90726ada5312e6ae07ce501a3dd9803455523e",
-      "size": 239
+      "sha256": "806cb2e3d9212102ffa9b8a818c1c96fc54b8b4625233133e71def6afc8c3958",
+      "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "3894c9e0f85c14d1278959dccfa9914703163a75519f6bd37f710a15c3961833",
-      "size": 74775
+      "sha256": "706ab330b11cd7abbf85b5222dd955eddbe4fd7b0cea3e82d1954c36d92fcad6",
+      "size": 72659
     },
     "src/engine-bridge.csbin": {
-      "sha256": "c000178532f45e8a3bd959f700b67ee86fecb29c75e4ad3ca8447726386f6e5c",
-      "size": 710230
+      "sha256": "ae518428150f006b88f970e9731a62753ddaf6eaf78751dab1f37e7f2f6508a5",
+      "size": 720699
     },
     "src/i18n-dict.csbin": {
-      "sha256": "34ba0ade4811fab278809267fdb7fd6becc220b0d5685ec1e758835dbd6ad37c",
-      "size": 15372
+      "sha256": "8569b39da734fc418a25df77ba23b7493d64a669ba15502703f8d294456399ab",
+      "size": 14676
     },
     "src/main.csbin": {
-      "sha256": "b16b24efb0842e2ac0dbc0d96dd5b14a8319e772801617f7ef8a3e2c96a5dcaa",
-      "size": 511320
+      "sha256": "bb3e869d1dba4974182c6a592f7e62f7a6ee19aa3157af7ef47c4a3d430e7f1d",
+      "size": 476620
     },
     "src/preload.js": {
-      "sha256": "9a8862d4d1be8b1933ae3a7a3d81b7722507c0659f4bc72899dbc35b95d13210",
-      "size": 18556
+      "sha256": "463acaef26fb653932aaa7c1991bde6e418dd50c9b88e5a31c0904976bd2cdf6",
+      "size": 18745
     },
     "src/renderer/app.js": {
-      "sha256": "b5190b3559a9403801162d9a817c92b209811725ec3b2d269906ecf4e4e2f0d9",
-      "size": 349774
+      "sha256": "17d76fba3202bd39c8351cef188c99a4e9c60800052bc40408c13d5ebbc9dce8",
+      "size": 367029
     },
     "src/renderer/index.html": {
       "sha256": "101c5a10953bc7f9a57b22094134314e023cb003df76ff8dfb74f1589780d29c",
@@ -52,16 +52,16 @@
       "size": 6980
     },
     "src/renderer/wiki.js": {
-      "sha256": "51ea274a5a3f5f5e2a239111f96327c33e9d7bc8e5d04b0535c7c5f59cc10805",
-      "size": 268815
+      "sha256": "aaa528c83d68c65640e235d07bcad4d71bd5d34e448a2c5f67a7706e6d8aca52",
+      "size": 275282
     },
     "src/updater.csbin": {
-      "sha256": "f2a5139f70d2ead88b733644b3fb70348e37456e0ec7f0ab5ea18bfd24df601a",
-      "size": 71194
+      "sha256": "a54a044895cf95ec40d4b8ee94fbc4d64aaae96b0473288def3b7394fcf333c2",
+      "size": 67649
     },
     "src/wiki-preload.js": {
-      "sha256": "688ae76c8aa441f428b2ff9a3c7c64c82968ee5b1a82e18a133411a96c37b69f",
-      "size": 9162
+      "sha256": "19eb2f0d5619a0aa04305fb4bfb5d7c82b48623d426d13aa0948dedf5284206a",
+      "size": 9446
     }
   }
 }
