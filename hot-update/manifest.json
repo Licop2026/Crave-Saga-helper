@@ -1,40 +1,39 @@
 {
-  "version": "2.2.5",
+  "version": "2.2.6",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T11:59:21.574Z",
+  "publishedAt": "2026-12-25T12:04:10.537Z",
   "notes": [
-    "紧急修复 v2.2.4 部分环境加载 DMM 报 ERR_UNEXPECTED (-9) 的问题",
-    "静态资源缓存改用零侵入本机高速缓存服务，完全不干扰 DMM 登录与代理"
+    "修复快捷跳转「公会」时因缺少场景参数导致的黑屏问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "69ec771eecb43727934937a6c7b3f365b4481a4c7b5a6686064609c3d9bc747f",
+      "sha256": "b5498cc590ba424f069a4327dbb0e2284b11634648273f4845f947a7a1721e84",
       "size": 239
     },
     "src/asset-cache.csbin": {
-      "sha256": "85a09bd9e41d607d71574a97806f2efe91cdf69b4904386e37ea754f2d5e9f52",
-      "size": 73028
+      "sha256": "b2a0e76c6cfd804482c5603e40e2659a2e1e6cf275a3c4372e372846d80667ef",
+      "size": 84051
     },
     "src/engine-bridge.csbin": {
-      "sha256": "cb6f058bea65938e13f4697ea0e5b4951ec332ff6b83f618f4c8bd31c6d19c9a",
-      "size": 559810
+      "sha256": "60e787baf609218ed2c99d3f32fb285f7d1e6ef49145388a5d8666799033198e",
+      "size": 562000
     },
     "src/i18n-dict.csbin": {
-      "sha256": "65171c643f8402e0f36966dd28c0468e4327d8ecc56d735d1efb4d729a2e47d3",
-      "size": 14907
+      "sha256": "cdbcd06bf95428af0d4b2b886027d4d48577ad67b298bead9a03353b13d51803",
+      "size": 15346
     },
     "src/main.csbin": {
-      "sha256": "adee035142a1f5f6270abd95c6e27f594c9bf84abeb13d1c44a9a173ebde2da8",
-      "size": 462219
+      "sha256": "0b054f95dafe8712f09dcc60b97a1d3f453b3a0934b6462178ff96a624faea92",
+      "size": 457952
     },
     "src/preload.js": {
-      "sha256": "b28e1c7eb27f87e52f4c1288dba6f4a6496e756203513389aa3e5f4286e7157b",
-      "size": 18665
+      "sha256": "77cb75575b5d251b6b745af92b35e8c5bc666a2156b9a3a1a78590ee2eb68aed",
+      "size": 18447
     },
     "src/renderer/app.js": {
-      "sha256": "1e9633b6aafc6b0f826da6f16f21cb21d55da2e02e610dbdec644c2efda423ff",
-      "size": 366819
+      "sha256": "48d9db92d0202d477d591dd3650ae73a9230793050bce86d9568df78eee2e303",
+      "size": 379446
     },
     "src/renderer/index.html": {
       "sha256": "bcddec969cc7bcafb64d5297f709999bcff0fa9e90c76333e0ee13b68fd7da47",
@@ -45,8 +44,8 @@
       "size": 35956
     },
     "src/updater.csbin": {
-      "sha256": "a578bffd481e422c5a154606744f202dfcbe0fcf60a2acbdd95ab17b236b5ad2",
-      "size": 69541
+      "sha256": "5a7450a1a4933c8db7d68e79cf4e22ae84fc65ee6f8edc2d3adcc9fe1b00ae6b",
+      "size": 72035
     }
   }
 }
