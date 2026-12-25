@@ -1,40 +1,40 @@
 {
-  "version": "2.2.4",
+  "version": "2.2.5",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T11:44:50.959Z",
+  "publishedAt": "2026-12-25T11:59:21.574Z",
   "notes": [
-    "新增游戏静态资源本地永久缓存（双开共享，进共斗0ms秒开）",
-    "新增共斗/全量静态资源后台一键预下载（支持断点续传与缓存统计）"
+    "紧急修复 v2.2.4 部分环境加载 DMM 报 ERR_UNEXPECTED (-9) 的问题",
+    "静态资源缓存改用零侵入本机高速缓存服务，完全不干扰 DMM 登录与代理"
   ],
   "files": {
     "package.json": {
-      "sha256": "5226623315e38552689d2bfb0ff11ff0bedd18c70d216f39f3296858e09323ff",
+      "sha256": "69ec771eecb43727934937a6c7b3f365b4481a4c7b5a6686064609c3d9bc747f",
       "size": 239
     },
     "src/asset-cache.csbin": {
-      "sha256": "b90b83e9f8cb742ca32b37fac239216799a9242db9f7dc242b29f76e0259ab88",
-      "size": 76171
+      "sha256": "85a09bd9e41d607d71574a97806f2efe91cdf69b4904386e37ea754f2d5e9f52",
+      "size": 73028
     },
     "src/engine-bridge.csbin": {
-      "sha256": "df946526be6971ec1598ec7f8b56f459257305bcea8b93fff4cef302743956b5",
-      "size": 568979
+      "sha256": "cb6f058bea65938e13f4697ea0e5b4951ec332ff6b83f618f4c8bd31c6d19c9a",
+      "size": 559810
     },
     "src/i18n-dict.csbin": {
-      "sha256": "6be31ab758ddd38c74344456cabc04e3214c29f2fd37481a38384d648d3b77a8",
-      "size": 15202
+      "sha256": "65171c643f8402e0f36966dd28c0468e4327d8ecc56d735d1efb4d729a2e47d3",
+      "size": 14907
     },
     "src/main.csbin": {
-      "sha256": "b951791ef67b3c816030f3204bf8d49173e977ca3de2180353e6e63138cfd95d",
-      "size": 481193
+      "sha256": "adee035142a1f5f6270abd95c6e27f594c9bf84abeb13d1c44a9a173ebde2da8",
+      "size": 462219
     },
     "src/preload.js": {
-      "sha256": "bbfbaec057f2f298311c7b9184a14100d85b3f4cb41023cde8343b535963bcfa",
-      "size": 18329
+      "sha256": "b28e1c7eb27f87e52f4c1288dba6f4a6496e756203513389aa3e5f4286e7157b",
+      "size": 18665
     },
     "src/renderer/app.js": {
-      "sha256": "68bdbf54b28200a65a69f281aaa414caf664715e082fe074ab8b0aebf0287389",
-      "size": 367780
+      "sha256": "1e9633b6aafc6b0f826da6f16f21cb21d55da2e02e610dbdec644c2efda423ff",
+      "size": 366819
     },
     "src/renderer/index.html": {
       "sha256": "bcddec969cc7bcafb64d5297f709999bcff0fa9e90c76333e0ee13b68fd7da47",
@@ -45,8 +45,8 @@
       "size": 35956
     },
     "src/updater.csbin": {
-      "sha256": "d3b268879a864f75e2a7689491b65d18edede7b30d5de915b2da800a87bb6791",
-      "size": 66202
+      "sha256": "a578bffd481e422c5a154606744f202dfcbe0fcf60a2acbdd95ab17b236b5ad2",
+      "size": 69541
     }
   }
 }
