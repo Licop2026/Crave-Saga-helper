@@ -1,47 +1,47 @@
 {
-  "version": "2.2.13",
+  "version": "2.2.14",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T13:59:15.101Z",
+  "publishedAt": "2026-12-25T14:08:23.079Z",
   "notes": [
-    "新增两项重磅功能：1. 百科「我的账号」新增还可免费获取神绊石统计（按剧情/常驻关/活动关/RAID首通/任务逐项注明来源与可抽数）；2. 「配队」页新增一键编队升级（魂友/能力/神器/武器）与自动为空闲已解锁洗练槽安装背包最优词条（支持配队+升级+洗练一条龙，零耗石安全）"
+    "v2.2.14 全面体验升级：1. 顶栏新增挂机省电降帧(15fps)与多开一键全静音；2. 侧边栏新增今日挂机战报条；3. 百科支持一键启动挖矿与单人一键升级；4. 碎片仓库新增专属碎片可突破清单与一键突破(不动通用突破石/零耗石)；5. 百科「我的账号」新增近30天攒石成长曲线；6. 活动交换所高价值必换品置顶高亮"
   ],
   "files": {
     "package.json": {
-      "sha256": "ad1ea45ffffb335d211750f468209beb6c2f0a8740b27b1c6a73cecfab0f889c",
+      "sha256": "47f7dc9c108232508994cb7e466ff56b7d25911de741b06fb26cdd70913e766a",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "ef16b4ab88940e961fe887b36db7e9f0e9b84b12e405f2b6e5bd5587d129795d",
-      "size": 77980
+      "sha256": "4bb54bbe773bfdf09f61dec9381b0427d1a388aa0856f7e7de45bc95057eb845",
+      "size": 70212
     },
     "src/engine-bridge.csbin": {
-      "sha256": "5e8cf82c2dbdb12f9082a40f7f03788d914c7effd86013301c0f1eb391e2f798",
-      "size": 784970
+      "sha256": "a450f5745e30b4cf14d8fceb69f0bfe652d48784d7ea8b05ab9f53f420dad430",
+      "size": 826046
     },
     "src/i18n-dict.csbin": {
-      "sha256": "0dab89edf838bb0b6b13d9b5c67c119b3b45cf2641997e6f6333fb37287d98fe",
-      "size": 15123
+      "sha256": "b66e6a02cec7b6d7afd98ae516b96dfb15fdfcd878185a04babaf70618a7d46c",
+      "size": 14814
     },
     "src/main.csbin": {
-      "sha256": "4ce62c5ee2cb755cc021059fa2e7232b09d66dcb98cb59a7871d42d6c09d828e",
-      "size": 494031
+      "sha256": "19a463e684683f57332c7b1299d68bfdc9343609656d0dc56ac6587f1e0d471e",
+      "size": 563673
     },
     "src/preload.js": {
-      "sha256": "f1444c60bdad5b7e4de0b3c8f6b7a8f116f71e200f7facf7a422314f5c3a735a",
-      "size": 19406
+      "sha256": "73bd7ca4580af7b1f11bf1e59536114cbcafcad124030bf66d0f1a290d260eb2",
+      "size": 19478
     },
     "src/renderer/app.js": {
-      "sha256": "4e6d8eb573188c8c98e3dadb4512a3a1cab9e5bd4bc60f6a2d8003977bfbc280",
-      "size": 380154
+      "sha256": "00d1125e78c040cd739ed2de1bdf4b1bd84d6b0f497bb2b9cba1154a98aa5a79",
+      "size": 399799
     },
     "src/renderer/index.html": {
-      "sha256": "c7e2cc1993830389fa90d446fc2d374c0d9d0eeee377bf11a242c50ef0e74f28",
-      "size": 69322
+      "sha256": "abbea7eafc885fea1348081aa7e531b6cb0551c9fe74adf7fcf254defa7890d7",
+      "size": 70263
     },
     "src/renderer/styles.css": {
-      "sha256": "30460be67df684e6dd2222d8d7a180d0fadf19ab5900e7495a080b14d4eaa8ba",
-      "size": 36425
+      "sha256": "bb8b342ded8a2ac268d5b64deeb3b523b001ead48e0887c6221ec062a46115a2",
+      "size": 37128
     },
     "src/renderer/wiki.css": {
       "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
@@ -52,16 +52,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "8f48fa05298e66ec6e80c0a11c8edfdb7224db17ee7af59fca98d787500444e6",
-      "size": 286723
+      "sha256": "0e4a9b1a3c941ba53c51235e78f782f756e382da35e507610e5fcd24b16d6a89",
+      "size": 317039
     },
     "src/updater.csbin": {
-      "sha256": "79e6520c5897f0d43f4906fb07291024153a314e5a8699789ce923ae31b32ed6",
-      "size": 72455
+      "sha256": "05456c4ff585f13d47a8abd09f833dbef9c6621c3f10f8e6ae117500742d7b53",
+      "size": 66707
     },
     "src/wiki-preload.js": {
-      "sha256": "6a7b1818e7d222b95583efa50af2fb09aad61055c9f1300d7c7a0ec40fccdec8",
-      "size": 9261
+      "sha256": "1fdafbc1d34451b0e9cece7decc3f2f9f42c18f9e2645c10d17b9a5463188bd3",
+      "size": 10792
     }
   }
 }

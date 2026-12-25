@@ -1930,6 +1930,47 @@ html[data-theme="dark"] .pill-toggle[data-on="true"] {
   flex-shrink: 0;
 }
 
+.daily-report-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.daily-report-bar[hidden] {
+  display: none !important;
+}
+
+.report-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--ink);
+  border: 1px solid var(--accent-line);
+}
+
+.report-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  line-height: 1.4;
+}
+
+.report-items strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
 .feedback-badge {
   font-size: 10px;
   font-weight: 700;

@@ -46,6 +46,12 @@
           </svg>
           <span id="pure-label">纯净</span>
         </button>
+        <button class="tool-btn" id="btn-power-saver" title="挂机省电降帧（15fps）：多开时显著降低 CPU/GPU 占用与发热">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.2 2L4.2 8.8h3.7L6.8 14l5-6.8H8.1L9.2 2z"/>
+          </svg>
+          <span id="power-saver-label">省电</span>
+        </button>
         <button class="tool-btn" id="btn-cn-patch" title="开启/关闭游戏底层实时简体中文汉化（右键可打开汉化引擎设置）">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2.5 4h7M6 2.5V4M3.5 4c.4 2.5 1.8 4.8 4.2 6.2M8.2 4c-.6 2.3-2 4.6-4.5 6.2"/>
@@ -65,7 +71,7 @@
       <span class="tool-sep" aria-hidden="true"></span>
 
       <div class="tool-group">
-        <button class="icon-btn" id="btn-mute" data-muted="false" title="当前操控账号声音开关" aria-label="声音开关">
+        <button class="icon-btn" id="btn-mute" data-muted="false" title="当前操控账号声音开关（右键一键静音/恢复全部账号）" aria-label="声音开关">
           <svg class="ico ico-vol-on" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
             <path d="M10.7 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"/>
@@ -75,6 +81,9 @@
             <path d="M10.8 6.2l3.4 3.6M14.2 6.2l-3.4 3.6"/>
           </svg>
           <span id="mute-label" class="sr-only">声音</span>
+        </button>
+        <button class="tool-btn" id="btn-mute-all" hidden title="一键静音 / 恢复全部已开启账号的声音">
+          <span id="mute-all-label">全静</span>
         </button>
         <button class="icon-btn" id="btn-reload" title="刷新当前操控账号的游戏画面" aria-label="刷新画面">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
@@ -388,6 +397,12 @@
         <span class="feedback-badge">反馈群</span>
         <span class="feedback-text">交流 / Bug 反馈 QQ 群：<strong id="feedback-qq">1077029593</strong></span>
         <button type="button" class="ghost-btn feedback-copy-btn" id="btn-copy-qq" title="一键复制 QQ 群号">复制</button>
+      </div>
+
+      <!-- Compact Today's Harvest / Automation Summary Strip -->
+      <div class="daily-report-bar" id="daily-report-bar" hidden>
+        <span class="report-badge">今日战报</span>
+        <div class="report-items" id="daily-report-items"></div>
       </div>
 
       <!-- Live Player Crest Card -->

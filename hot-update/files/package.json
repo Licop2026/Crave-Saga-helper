@@ -1,7 +1,7 @@
 {
   "name": "cravesaga-jp-helper",
   "productName": "神绊日服助手",
-  "version": "2.2.13",
+  "version": "2.2.14",
   "description": "《神绊的导师》DMM 日服原生免校准桌面助手 (macOS arm64)",
   "main": "src/bootstrap.js",
   "private": true
