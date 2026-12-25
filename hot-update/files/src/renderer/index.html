@@ -1,0 +1,1180 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>神绊日服助手</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Unified Cross-Platform Crave Saga Titlebar (48px) -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="traffic-spacer"></div>
+      <div class="app-brand" title="神绊日服助手 v2.2">
+        <span class="brand-crest" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+            <path d="M12 2.5L15 9L21.5 12L15 15L12 21.5L9 15L2.5 12L9 9L12 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <circle cx="12" cy="12" r="2" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-name">神绊日服助手</span>
+        <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本与 GitHub 热更新">
+          <span class="ver-dot" aria-hidden="true"></span>
+          <span id="ver-label">v2.2.1</span>
+        </button>
+      </div>
+      <div class="conn-pill" id="conn-pill" data-state="disconnected">
+        <span class="conn-dot"></span>
+        <span id="conn-text">等待进入游戏…</span>
+      </div>
+    </div>
+
+    <div class="titlebar-tools">
+      <div class="tool-group">
+        <button class="tool-btn dual-btn" id="btn-dual" title="同屏并排双开两个独立 DMM 账号（Cmd+D）">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>
+            <line x1="8" y1="2.5" x2="8" y2="13.5"/>
+          </svg>
+          <span id="dual-label">双开</span>
+        </button>
+        <button class="tool-btn" id="btn-pure" title="隐藏 DMM 顶栏广告并让游戏画布自适应窗口">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"/>
+          </svg>
+          <span id="pure-label">纯净</span>
+        </button>
+        <button class="tool-btn" id="btn-cn-patch" title="开启/关闭游戏底层实时简体中文汉化（右键可打开汉化引擎设置）">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 4h7M6 2.5V4M3.5 4c.4 2.5 1.8 4.8 4.2 6.2M8.2 4c-.6 2.3-2 4.6-4.5 6.2"/>
+            <path d="M9.5 13.5l2.2-6 2.2 6M10.2 11.5h3"/>
+          </svg>
+          <span id="cn-label">汉化</span>
+        </button>
+      </div>
+
+      <span class="tool-sep" aria-hidden="true"></span>
+
+      <div class="tool-group">
+        <button class="icon-btn" id="btn-mute" data-muted="false" title="当前操控账号声音开关" aria-label="声音开关">
+          <svg class="ico ico-vol-on" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+            <path d="M10.7 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"/>
+          </svg>
+          <svg class="ico ico-vol-off" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+            <path d="M10.8 6.2l3.4 3.6M14.2 6.2l-3.4 3.6"/>
+          </svg>
+          <span id="mute-label" class="sr-only">声音</span>
+        </button>
+        <button class="icon-btn" id="btn-reload" title="刷新当前操控账号的游戏画面" aria-label="刷新画面">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5"/>
+            <path d="M13.2 2.7v2.6h-2.6"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-dmm-home" title="重新进入 DMM《神绊的导师》游戏入口" aria-label="重连游戏入口">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 7.4L8 2.8l5.5 4.6"/>
+            <path d="M4 6.5v6a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-6"/>
+          </svg>
+        </button>
+      </div>
+
+      <span class="tool-sep" aria-hidden="true"></span>
+
+      <div class="tool-group">
+        <button class="tool-btn" id="btn-proxy" title="网络代理与 DMM 账号登录设置">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="5.6"/>
+            <path d="M2.6 8h10.8M8 2.4c1.6 1.7 2.4 3.6 2.4 5.6S9.6 11.9 8 13.6C6.4 11.9 5.6 10 5.6 8S6.4 4.1 8 2.4z"/>
+          </svg>
+          <span>网络</span>
+        </button>
+        <button class="icon-btn theme-btn" id="btn-theme" title="切换界面主题（深邃星夜 / 神绊圣殿瓷白）" aria-label="切换明暗主题">
+          <svg class="ico ico-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="3"/>
+            <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>
+          </svg>
+          <svg class="ico ico-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.5 5.5 0 1 0 6.7 6.7z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Body: Left Game Stage + Right Control Sidebar (416px) -->
+  <div class="workspace">
+    <div class="game-stage" id="game-stage">
+      <!-- 34px Dual-Account Header Bar -->
+      <div class="dual-strip" id="dual-strip" hidden>
+        <div class="dual-pane-head" id="pane-head-1" data-slot="1" data-active="true">
+          <button class="pane-select-btn" data-select-slot="1" title="点击切换右侧面板操控账号 1">
+            <span class="slot-chip slot-1">1</span>
+            <strong class="pane-player" id="pane-name-1">主号连接中…</strong>
+            <span class="pane-status" id="pane-status-1"></span>
+          </button>
+          <div class="pane-tools">
+            <button class="pane-tool-btn" data-slot-mute="1" id="pane-mute-1" data-muted="false" title="账号 1 独立静音" aria-label="账号 1 静音">
+              <svg class="ico ico-vol-on" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+                <path d="M10.7 5.6a3.4 3.4 0 0 1 0 4.8"/>
+              </svg>
+              <svg class="ico ico-vol-off" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+                <path d="M10.8 6.2l3.4 3.6M14.2 6.2l-3.4 3.6"/>
+              </svg>
+            </button>
+            <button class="pane-tool-btn" data-slot-reload="1" title="刷新账号 1" aria-label="刷新账号 1">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5"/>
+                <path d="M13.2 2.7v2.6h-2.6"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="dual-strip-sep"></div>
+
+        <div class="dual-pane-head" id="pane-head-2" data-slot="2" data-active="false">
+          <button class="pane-select-btn" data-select-slot="2" title="点击切换右侧面板操控账号 2">
+            <span class="slot-chip slot-2">2</span>
+            <strong class="pane-player" id="pane-name-2">副号连接中…</strong>
+            <span class="pane-status" id="pane-status-2"></span>
+          </button>
+          <div class="pane-tools">
+            <button class="pane-tool-btn" data-slot-mute="2" id="pane-mute-2" data-muted="true" title="账号 2 独立静音" aria-label="账号 2 静音">
+              <svg class="ico ico-vol-on" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+                <path d="M10.7 5.6a3.4 3.4 0 0 1 0 4.8"/>
+              </svg>
+              <svg class="ico ico-vol-off" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5a.8.8 0 0 1-.8-.8V7a.8.8 0 0 1 .8-.8z"/>
+                <path d="M10.8 6.2l3.4 3.6M14.2 6.2l-3.4 3.6"/>
+              </svg>
+            </button>
+            <button class="pane-tool-btn" data-slot-reload="2" title="刷新账号 2" aria-label="刷新账号 2">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5"/>
+                <path d="M13.2 2.7v2.6h-2.6"/>
+              </svg>
+            </button>
+            <button class="pane-tool-btn danger-text" id="btn-close-slot2" title="关闭账号 2 释放内存（保留独立登录态）" aria-label="关闭账号 2">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="game-slot" aria-hidden="true">
+        <div class="dual-divider" id="dual-divider" hidden></div>
+        <div class="game-slot-hint">正在初始化内置游戏视口…</div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <!-- Collapsible Proxy & Account Login Drawer -->
+      <section class="surface proxy-drawer" id="proxy-drawer" hidden>
+        <div class="section-head">
+          <h2>网络代理与 DMM 登录</h2>
+          <button class="ghost-btn" id="btn-proxy-close">收起</button>
+        </div>
+        <p class="section-desc">DMM 日服需日本节点访问（主副双号自动共享代理配置，Cookie 独立隔离）。</p>
+        <div class="field-grid">
+          <label>
+            <span>代理模式</span>
+            <select id="proxy-mode">
+              <option value="auto">智能自动（优先系统/TUN，自动识别 7897/7890）</option>
+              <option value="system">仅跟随系统代理 / TUN 模式</option>
+              <option value="custom">自定义 HTTP / SOCKS5 代理</option>
+              <option value="direct">直连（无代理）</option>
+            </select>
+          </label>
+          <label id="proxy-rules-wrap">
+            <span>代理地址</span>
+            <input id="proxy-rules" type="text" placeholder="http://127.0.0.1:7897">
+          </label>
+        </div>
+        <div class="drawer-actions">
+          <button class="ghost-btn" id="btn-dmm-login" title="在当前操控账号窗口打开 DMM 登录/切换账号页">打开 DMM 登录页</button>
+          <button class="ghost-btn danger-text" id="btn-logout-relogin" title="清除当前操控账号的独立登录态（不影响另一账号）并重新登录">退出重登</button>
+          <button class="primary-btn compact-primary" id="btn-proxy-save">应用并刷新</button>
+        </div>
+
+        <div class="ring-install-section">
+          <div class="ring-section-head">
+            <span class="field-caption">底层汉化与翻译引擎</span>
+            <span class="ring-slot-hint" id="cn-stats-hint">离线 -- · 缓存 --</span>
+          </div>
+          <div class="field-grid compact">
+            <label class="wide">
+              <span>未命中词条补翻模式</span>
+              <select id="cn-provider">
+                <option value="free">免配置在线补翻 + 本地缓存（推荐）</option>
+                <option value="offline">仅使用内置离线官译词典（不联网）</option>
+                <option value="openai">自定义大模型 API（OpenAI 兼容，质量最高）</option>
+              </select>
+            </label>
+            <label class="wide" id="cn-api-base-wrap" hidden>
+              <span>API Base URL</span>
+              <input id="cn-api-base" type="text" placeholder="https://api.deepseek.com/v1">
+            </label>
+            <label id="cn-api-model-wrap" hidden>
+              <span>模型名称</span>
+              <input id="cn-api-model" type="text" placeholder="deepseek-chat / gpt-4o-mini">
+            </label>
+            <label id="cn-api-key-wrap" hidden>
+              <span>API Key</span>
+              <input id="cn-api-key" type="password" placeholder="sk-...">
+            </label>
+          </div>
+          <div class="drawer-actions" style="margin-top:8px;">
+            <button class="ghost-btn" id="btn-cn-clear-cache" title="清空本地已缓存的在线翻译结果">清空缓存</button>
+            <button class="primary-btn compact-primary" id="btn-cn-save">保存汉化设置</button>
+          </div>
+        </div>
+
+        <div class="ring-install-section">
+          <div class="ring-section-head">
+            <span class="field-caption">账号安全与防风控</span>
+          </div>
+          <label class="check-line wide" title="开启后在日常、挖矿、洗练、抽箱、武斗会等连续请求间自动加入拟人随机停顿，降低高频异常检测风险">
+            <input type="checkbox" id="opt-humanizedDelay" checked>
+            <span>开启拟人化随机延迟（推荐，挖矿/日常更贴近真人节奏）</span>
+          </label>
+        </div>
+
+        <div class="ring-install-section">
+          <div class="ring-section-head">
+            <span class="field-caption">后台定时循环托管（轻量养号守护）</span>
+            <span class="ring-slot-hint" id="guard-next-hint">未开启</span>
+          </div>
+          <div class="field-grid compact">
+            <label class="check-line">
+              <input type="checkbox" id="opt-autoGuardEnabled">
+              <span>启用定时巡检</span>
+            </label>
+            <label>
+              <span>巡检间隔</span>
+              <select id="opt-autoGuardIntervalMin">
+                <option value="30">每 30 分钟</option>
+                <option value="60" selected>每 60 分钟</option>
+                <option value="120">每 2 小时</option>
+                <option value="180">每 3 小时</option>
+              </select>
+            </label>
+            <label class="check-line wide">
+              <input type="checkbox" id="opt-autoGuardExpedition" checked>
+              <span>到点自动收取已完成远征并重新派遣</span>
+            </label>
+            <label class="check-line wide">
+              <input type="checkbox" id="opt-autoGuardDailyAp">
+              <span>AP ≥ 80% 上限时自动扫荡日常本防溢出</span>
+            </label>
+            <label class="check-line wide">
+              <input type="checkbox" id="opt-autoGuardRaidRp">
+              <span>RP ≥ 4 时自动抢 3 场轻量救援（不喝药）</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compact Hot-Update Notice Bar (visible when new version is found) -->
+      <section class="surface update-banner" id="update-banner" hidden>
+        <div class="update-banner-main">
+          <span class="update-badge">热更新</span>
+          <span class="update-banner-text" id="update-banner-text">发现新版本</span>
+        </div>
+        <button class="primary-btn compact-primary" id="btn-update-banner-open">查看</button>
+      </section>
+
+      <!-- Collapsible GitHub Hot-Update Drawer -->
+      <section class="surface update-drawer" id="update-drawer" hidden>
+        <div class="section-head">
+          <h2>版本与热更新</h2>
+          <button class="ghost-btn" id="btn-update-close">收起</button>
+        </div>
+        <div class="update-meta-row">
+          <span id="update-current-ver">当前：v2.2.1（内置版）</span>
+          <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
+        </div>
+        <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
+        <div class="update-progress" id="update-progress" hidden>
+          <div class="update-progress-bar" id="update-progress-bar" style="width: 0%"></div>
+        </div>
+        <ul class="update-notes" id="update-notes" hidden></ul>
+        <div class="drawer-actions update-actions">
+          <button class="ghost-btn" id="btn-update-check">检查更新</button>
+          <button class="ghost-btn danger-text" id="btn-update-rollback" hidden title="清除本地热更并回退到安装包内置版本">回退内置版</button>
+          <button class="primary-btn compact-primary" id="btn-update-apply" hidden>立即更新</button>
+          <button class="primary-btn compact-primary" id="btn-update-restart" hidden>立即重启生效</button>
+          <button class="primary-btn compact-primary" id="btn-update-releases" hidden>前往下载完整包</button>
+        </div>
+      </section>
+
+      <!-- Prominent Feedback QQ Group Banner (Top of Sidebar) -->
+      <div class="feedback-bar" id="feedback-bar">
+        <span class="feedback-badge">反馈群</span>
+        <span class="feedback-text">交流 / Bug 反馈 QQ 群：<strong id="feedback-qq">1077029593</strong></span>
+        <button type="button" class="ghost-btn feedback-copy-btn" id="btn-copy-qq" title="一键复制 QQ 群号">复制</button>
+      </div>
+
+      <!-- Live Player Crest Card -->
+      <section class="surface player-card">
+        <!-- Dual-Account Control Target Switcher (visible in Dual Mode) -->
+        <div class="slot-switcher" id="slot-switcher" hidden>
+          <button type="button" class="slot-tab" id="slot-tab-1" data-select-slot="1" data-selected="true">
+            <span class="slot-dot"></span>
+            <span id="slot-tab-label-1">账号 1 · 主号</span>
+          </button>
+          <button type="button" class="slot-tab slot-tab-2" id="slot-tab-2" data-select-slot="2" data-selected="false">
+            <span class="slot-dot"></span>
+            <span id="slot-tab-label-2">账号 2 · 副号</span>
+          </button>
+        </div>
+
+        <div class="player-header">
+          <div class="player-meta">
+            <div class="player-name-row">
+              <strong class="player-name" id="player-name">尚未进入游戏</strong>
+              <span class="player-rank" id="player-rank" hidden>Rank --</span>
+            </div>
+            <div class="player-subline">
+              <span class="player-place" id="player-place">在左侧登录 DMM 后自动连接游戏引擎</span>
+              <span class="potion-pill" id="potion-pill" hidden>AP药 -- · RP药 --</span>
+            </div>
+          </div>
+          <button class="ghost-btn gold-outline" id="btn-enter-title" hidden>进入主页</button>
+        </div>
+
+        <!-- Unified Clean Resource Strip -->
+        <div class="stats-strip">
+          <div class="stat-cell">
+            <span class="stat-label">AP</span>
+            <strong class="stat-val accent-ap" id="stat-ap">-- / --</strong>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">RP</span>
+            <strong class="stat-val accent-rp" id="stat-bp">-- / --</strong>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">金币</span>
+            <strong class="stat-val accent-gold" id="stat-gold">--</strong>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">神绊石</span>
+            <strong class="stat-val accent-gem" id="stat-gem">--</strong>
+          </div>
+        </div>
+
+        <!-- Borderless 4x2 Quick Scene Teleport Grid -->
+        <div class="teleport-grid" aria-label="游戏内场景直达">
+          <button class="chip-btn" data-tp="HOME">主页</button>
+          <button class="chip-btn" data-tp="SHOP">商店</button>
+          <button class="chip-btn" data-tp="DAILY_QUEST">日常本</button>
+          <button class="chip-btn" data-tp="HARVEST">欧特</button>
+          <button class="chip-btn" data-tp="RAID">RAID</button>
+          <button class="chip-btn" data-tp="GUILD">公会</button>
+          <button class="chip-btn" data-tp="MISSION">任务</button>
+          <button class="chip-btn" data-tp="PRESENT">礼物箱</button>
+        </div>
+
+        <!-- Live Running Progress Banner (Single Unified Stop Control) -->
+        <div class="run-banner" id="run-banner" hidden>
+          <div class="run-banner-info">
+            <span class="pulse-dot"></span>
+            <span id="run-banner-text">正在执行任务…</span>
+          </div>
+          <button class="danger-btn compact-stop" id="btn-banner-stop">停止</button>
+        </div>
+      </section>
+
+      <!-- Main Module Container (Underline Tabs + Active Panel) -->
+      <section class="surface module-shell">
+        <nav class="module-tabs" role="tablist" aria-label="功能模块切换">
+          <button class="tab-btn" role="tab" data-tab="daily" aria-selected="true">
+            <span>日常</span>
+            <em class="tab-pill" id="tab-pill-daily" hidden>0</em>
+          </button>
+          <button class="tab-btn" role="tab" data-tab="push" aria-selected="false">
+            <span>推图</span>
+          </button>
+          <button class="tab-btn" role="tab" data-tab="raid" aria-selected="false">
+            <span>RAID</span>
+          </button>
+          <button class="tab-btn" role="tab" data-tab="mining" aria-selected="false">
+            <span>挖矿</span>
+            <em class="tab-pill" id="tab-pill-mining" hidden>0</em>
+          </button>
+          <button class="tab-btn" role="tab" data-tab="ring" aria-selected="false">
+            <span>洗练</span>
+          </button>
+          <button class="tab-btn" role="tab" data-tab="deck" aria-selected="false">
+            <span>配队</span>
+          </button>
+        </nav>
+
+        <!-- ==================== TAB 1: DAILY ==================== -->
+        <div class="module-panel" id="panel-daily">
+          <div class="master-actions">
+            <button class="primary-btn big-run" id="btn-run-all" data-running="false">
+              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.5 3.3c0-.6.65-.96 1.15-.65l7.2 4.7a.77.77 0 0 1 0 1.3l-7.2 4.7c-.5.31-1.15-.05-1.15-.65V3.3z"/>
+              </svg>
+              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+              </svg>
+              <span class="btn-text">一键完成今日日常</span>
+            </button>
+            <button class="secondary-run-btn" id="btn-run-dual-daily" hidden title="账号 1 与账号 2 同时并行执行各自勾选的日常任务">
+              <svg class="btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 1.8L3.5 9h4.3L7 14.2 12.5 7H8.2L9 1.8z"/>
+              </svg>
+              <span>双号同跑</span>
+            </button>
+          </div>
+
+          <ul class="task-list" id="task-list">
+            <li class="task-row" data-task="freeGemShop" title="自动扫描特设/常规商店中每日免费 50 神绊石及 0 消耗礼包并直接领取">
+              <input type="checkbox" id="chk-freeGemShop" checked>
+              <label for="chk-freeGemShop" class="task-name">商店每日免费 50 石</label>
+              <span class="task-badge" id="badge-freeGemShop">待检测</span>
+              <button class="row-action single-run" data-run="freeGemShop">领石</button>
+            </li>
+
+            <li class="task-row" data-task="freeGacha" title="严格校验 0 消耗、非付费，自动抽完每日免费单抽或活动免费 10 连">
+              <input type="checkbox" id="chk-freeGacha" checked>
+              <label for="chk-freeGacha" class="task-name">每日免费卡池自动抽</label>
+              <span class="task-badge" id="badge-freeGacha">0 耗石</span>
+              <button class="row-action single-run" data-run="freeGacha">免费抽</button>
+            </li>
+
+            <li class="task-row" data-task="goldShop" title="自动拉取今日金币商店剩余库存并批量购买">
+              <input type="checkbox" id="chk-goldShop" checked>
+              <label for="chk-goldShop" class="task-name">金币商店一键扫货</label>
+              <span class="task-badge" id="badge-goldShop">待检测</span>
+              <button class="row-action single-run" data-run="goldShop">执行</button>
+            </li>
+
+            <li class="task-row" data-task="guildCheer" title="一键应援所有未应援公会成员并领回复 AP">
+              <input type="checkbox" id="chk-guildCheer" checked>
+              <label for="chk-guildCheer" class="task-name">公会全员应援</label>
+              <span class="task-badge" id="badge-guildCheer">待检测</span>
+              <button class="row-action single-run" data-run="guildCheer">执行</button>
+            </li>
+
+            <li class="task-row" data-task="dailyTraining" title="自动挑选已满 3 星最高难度日常本消耗 AP 扫荡">
+              <input type="checkbox" id="chk-dailyTraining" checked>
+              <label for="chk-dailyTraining" class="task-name">日常训练关卡扫荡</label>
+              <span class="task-badge" id="badge-dailyTraining">待检测</span>
+              <button class="row-action single-run" data-run="dailyTraining">执行</button>
+            </li>
+
+            <li class="task-row" data-task="harvest" title="每日免费抚摸增加好感度，满级自动收获并在次日续种同种道具">
+              <input type="checkbox" id="chk-harvest" checked>
+              <label for="chk-harvest" class="task-name">欧特房间抚摸收获</label>
+              <span class="task-badge" id="badge-harvest">待检测</span>
+              <button class="row-action single-run" data-run="harvest">执行</button>
+            </li>
+
+            <li class="task-row" data-task="expedition" title="收取已完成常规/活动远征并按原队伍重新派遣">
+              <input type="checkbox" id="chk-expedition" checked>
+              <label for="chk-expedition" class="task-name">远征收取与重派</label>
+              <span class="task-badge" id="badge-expedition">待检测</span>
+              <button class="row-action single-run" data-run="expedition">执行</button>
+            </li>
+
+            <li class="task-row" data-task="missions" title="汇总领取每日、每周、常设、公会及活动任务奖励">
+              <input type="checkbox" id="chk-missions" checked>
+              <label for="chk-missions" class="task-name">日常与常设任务全领</label>
+              <span class="task-badge" id="badge-missions">待检测</span>
+              <button class="row-action single-run" data-run="missions">执行</button>
+            </li>
+
+            <li class="task-row" data-task="battlePass" title="自动领取所有开放中通行证已解锁的等级奖励">
+              <input type="checkbox" id="chk-battlePass" checked>
+              <label for="chk-battlePass" class="task-name">通行证等级奖励一键领</label>
+              <span class="task-badge" id="badge-battlePass">可自动领</span>
+              <button class="row-action single-run" data-run="battlePass">领奖</button>
+            </li>
+
+            <li class="task-row" data-task="eventBoxGacha" title="仅消耗活动箱子币连续批量抽箱，大奖抽完自动重置下一箱（0 耗石）">
+              <input type="checkbox" id="chk-eventBoxGacha">
+              <label for="chk-eventBoxGacha" class="task-name">活动箱子一键抽完</label>
+              <span class="task-badge" id="badge-eventBoxGacha">可选</span>
+              <button class="row-action single-run" data-run="eventBoxGacha">抽箱</button>
+            </li>
+
+            <li class="task-row" data-task="equipSale" title="仅出售未锁定、未收藏、未强化、未装备的低星狗粮武器（绝不卖 SSR 及以上）">
+              <input type="checkbox" id="chk-equipSale">
+              <label for="chk-equipSale" class="task-name">武器仓库安全清理</label>
+              <span class="task-badge" id="badge-equipSale">可选</span>
+              <button class="row-action single-run" data-run="equipSale">清狗粮</button>
+            </li>
+
+            <li class="task-row" data-task="presents" title="自动跳过随机箱与体力药，只领普通素材与货币">
+              <input type="checkbox" id="chk-presents">
+              <label for="chk-presents" class="task-name">礼物箱安全领取</label>
+              <span class="task-badge" id="badge-presents">可选</span>
+              <button class="row-action single-run" data-run="presents">执行</button>
+            </li>
+          </ul>
+
+          <details class="strategy-details">
+            <summary>日常策略设置（扫荡范围 / 预留 AP / 编队）</summary>
+            <div class="field-grid compact">
+              <label>
+                <span>日常本范围</span>
+                <select id="opt-trainingScope">
+                  <option value="all">全部 4 类（金币+魂友+神器+武器）</option>
+                  <option value="gold">仅刷金币获取本</option>
+                </select>
+              </label>
+              <label>
+                <span>每类次数上限</span>
+                <input id="opt-trainingLimit" type="number" min="1" max="20" value="10">
+              </label>
+              <label>
+                <span>扫荡编队</span>
+                <select id="opt-deckId" class="deck-select">
+                  <option value="0">默认日常扫荡队 / 主力队</option>
+                </select>
+              </label>
+              <label>
+                <span>保底预留 AP</span>
+                <input id="opt-apReserve" type="number" min="0" max="900" value="0">
+              </label>
+              <label class="wide">
+                <span>武器安全清理范围（自动保护已锁定/已装备/已强化与全部 SSR）</span>
+                <select id="opt-equipSaleMaxRarity">
+                  <option value="1">仅出售 N 级武器</option>
+                  <option value="2" selected>出售 N + R 级狗粮武器（推荐）</option>
+                  <option value="3">出售 N + R + SR 级未强化武器</option>
+                </select>
+              </label>
+              <label class="check-line wide">
+                <input type="checkbox" id="opt-onlyZeroAp">
+                <span>仅扫荡 0 AP 活动期关卡</span>
+              </label>
+              <label class="check-line wide">
+                <input type="checkbox" id="opt-dailyUseApPotion">
+                <span>AP 不足时自动喝体力药（绝不消耗神绊石）</span>
+              </label>
+              <label class="check-line wide">
+                <input type="checkbox" id="opt-harvestAutoReceive" checked>
+                <span>欧特满级自动收获并在次日续种原道具</span>
+              </label>
+              <label class="check-line wide">
+                <input type="checkbox" id="opt-claimEventMissions" checked>
+                <span>任务领奖时一并领取「活动任务」</span>
+              </label>
+              <label class="check-line wide">
+                <input type="checkbox" id="opt-allowApOverflow">
+                <span>允许领取超出 999 AP 上限的奖励</span>
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <!-- ==================== TAB 2: QUEST AUTO-PUSH & BUDOKAI ==================== -->
+        <div class="module-panel" id="panel-push" hidden>
+          <div class="sub-segment" role="tablist" aria-label="推图与武斗会切换">
+            <button type="button" class="sub-seg-btn" id="subtab-quest" data-sub="quest" aria-selected="true">主线 / 活动推图</button>
+            <button type="button" class="sub-seg-btn" id="subtab-budokai" data-sub="budokai" aria-selected="false">武斗会 / 积分战</button>
+          </div>
+
+          <div id="subpanel-quest">
+          <div class="master-actions">
+            <button class="primary-btn big-run" id="btn-run-push" data-running="false">
+              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.5 3.3c0-.6.65-.96 1.15-.65l7.2 4.7a.77.77 0 0 1 0 1.3l-7.2 4.7c-.5.31-1.15-.05-1.15-.65V3.3z"/>
+              </svg>
+              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+              </svg>
+              <span class="btn-text">开始自动推图</span>
+            </button>
+          </div>
+
+          <div class="field-grid compact">
+            <label class="wide">
+              <span>推图目标</span>
+              <select id="opt-pushTarget">
+                <option value="main_normal">主线剧情关卡 · NORMAL（按序首通）</option>
+                <option value="main_hard">主线剧情关卡 · HARD（按序首通）</option>
+                <option value="event">当前开放活动关卡（按难度首通）</option>
+              </select>
+            </label>
+
+            <label class="wide" id="wrap-pushEventId" hidden>
+              <span>指定活动</span>
+              <select id="opt-pushEventId">
+                <option value="0">自动依次推进全部开放活动</option>
+              </select>
+            </label>
+
+            <label>
+              <span>出击编队策略</span>
+              <select id="opt-pushDeckStrategy">
+                <option value="counter">智能属性克制挑队</option>
+                <option value="last">沿用主力编队</option>
+                <option value="fixed">指定固定编队</option>
+              </select>
+            </label>
+
+            <label>
+              <span>最多推进场数</span>
+              <input id="opt-pushMaxStages" type="number" min="1" max="100" value="15">
+            </label>
+
+            <label class="wide" id="wrap-pushDeckId" hidden>
+              <span>指定出击编队</span>
+              <select id="opt-pushDeckId" class="deck-select">
+                <option value="0">主力编队</option>
+              </select>
+            </label>
+
+            <label class="check-line">
+              <input type="checkbox" id="opt-pushUseApPotion" checked>
+              <span>自动补充 AP 药</span>
+            </label>
+
+            <label>
+              <span>用药上限（瓶）</span>
+              <input id="opt-pushMaxApPotions" type="number" min="0" max="50" value="5">
+            </label>
+          </div>
+
+          <div class="hint-box">
+            自动跳过已解锁的前置/后置剧情并领石，3 倍速 FULL AUTO 推进；战败绝不碎石复活。
+          </div>
+          </div>
+
+          <!-- Sub-panel: Score Attack / Budokai -->
+          <div id="subpanel-budokai" hidden>
+            <div class="mining-head-row">
+              <div class="mining-kpi">
+                <div class="kpi-cell">
+                  <span class="kpi-label">今日剩余次数</span>
+                  <strong class="kpi-val accent-crystal" id="sa-remain-cnt">-- 次</strong>
+                </div>
+                <div class="kpi-cell">
+                  <span class="kpi-label">当前关最高分</span>
+                  <strong class="kpi-val accent-gem" id="sa-best-score">--</strong>
+                </div>
+              </div>
+              <button class="ghost-btn" id="btn-scan-sa" title="刷新当前开放的个人/公会武斗会与次数">刷新</button>
+            </div>
+
+            <div class="master-actions">
+              <button class="primary-btn big-run" id="btn-run-sa" data-running="false">
+                <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M4.5 3.3c0-.6.65-.96 1.15-.65l7.2 4.7a.77.77 0 0 1 0 1.3l-7.2 4.7c-.5.31-1.15-.05-1.15-.65V3.3z"/>
+                </svg>
+                <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+                </svg>
+                <span class="btn-text">自动 FULL AUTO 出击</span>
+              </button>
+              <button class="secondary-run-btn" id="btn-sa-skip" title="已打出最高分的关卡直接一键扫荡今日剩余次数">一键扫荡</button>
+            </div>
+
+            <div class="field-grid compact">
+              <label class="wide">
+                <span>武斗会活动</span>
+                <select id="sa-event-select">
+                  <option value="0">点击上方「刷新」检测开放中的武斗会</option>
+                </select>
+              </label>
+
+              <label class="wide">
+                <span>目标期次关卡</span>
+                <select id="sa-stage-select">
+                  <option value="0">暂无开放关卡</option>
+                </select>
+              </label>
+
+              <label>
+                <span>出击编队策略</span>
+                <select id="sa-deck-strategy">
+                  <option value="counter">智能属性克制挑队</option>
+                  <option value="last">沿用主力编队</option>
+                  <option value="fixed">指定固定编队</option>
+                </select>
+              </label>
+
+              <label>
+                <span>自动挑战场数</span>
+                <input id="sa-max-battles" type="number" min="1" max="30" value="3">
+              </label>
+
+              <label class="wide" id="wrap-sa-deck-id" hidden>
+                <span>指定出击编队</span>
+                <select id="sa-deck-id" class="deck-select">
+                  <option value="0">主力编队</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="ring-install-section" id="sa-orders-box" hidden>
+              <div class="ring-section-head">
+                <span class="field-caption">个人武斗会加分词条（Order）</span>
+                <div class="deck-quick-bar" style="flex:0;">
+                  <button type="button" class="ghost-btn ring-install-btn" id="btn-sa-order-all">全选</button>
+                  <button type="button" class="ghost-btn ring-install-btn" id="btn-sa-order-clear">清空</button>
+                </div>
+              </div>
+              <ul class="ring-ability-list" id="sa-order-list"></ul>
+            </div>
+
+            <div class="hint-box">
+              覆盖个人武斗会 / 公会武斗会 / 积分战；严守红线，绝不碎石购买挑战次数或战败复活。
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 3: RAID AUTO-FARM ==================== -->
+        <div class="module-panel" id="panel-raid" hidden>
+          <div class="master-actions">
+            <button class="primary-btn big-run" id="btn-run-raid" data-running="false">
+              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.5 3.3c0-.6.65-.96 1.15-.65l7.2 4.7a.77.77 0 0 1 0 1.3l-7.2 4.7c-.5.31-1.15-.05-1.15-.65V3.3z"/>
+              </svg>
+              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+              </svg>
+              <span class="btn-text">开始 RAID 挂机</span>
+            </button>
+          </div>
+
+          <div class="field-grid compact">
+            <label>
+              <span>RAID 类别</span>
+              <select id="opt-raidCategory">
+                <option value="auto">智能自动（优先活动 / 常驻）</option>
+                <option value="regular">常驻属性 RAID</option>
+                <option value="event">当前活动 RAID</option>
+              </select>
+            </label>
+
+            <label>
+              <span>参战模式</span>
+              <select id="opt-raidMode">
+                <option value="rescue">自动抢救援车（耗 RP）</option>
+                <option value="host">自动自发召唤（耗 AP）</option>
+                <option value="both">先清自发再抢救援</option>
+              </select>
+            </label>
+
+            <div class="wide">
+              <span class="field-caption">目标难度筛选（多选）</span>
+              <div class="pill-toggle-group" id="raid-diff-group">
+                <button type="button" class="pill-toggle" data-diff="10">EASY</button>
+                <button type="button" class="pill-toggle" data-diff="20">NORMAL</button>
+                <button type="button" class="pill-toggle" data-diff="30">HARD</button>
+                <button type="button" class="pill-toggle" data-diff="40">EXTRA</button>
+                <button type="button" class="pill-toggle" data-diff="41">EX+</button>
+                <button type="button" class="pill-toggle" data-diff="50">HELL</button>
+                <button type="button" class="pill-toggle" data-diff="60">ULTRA</button>
+              </div>
+            </div>
+
+            <label>
+              <span>救援来源</span>
+              <select id="opt-raidRescueSource">
+                <option value="all">全部救援房间</option>
+                <option value="guild">仅限公会救援</option>
+                <option value="friend">仅限好友救援</option>
+              </select>
+            </label>
+
+            <label>
+              <span>挂机场数上限</span>
+              <input id="opt-raidMaxBattles" type="number" min="1" max="200" value="20">
+            </label>
+
+            <label id="wrap-raidHostAttr">
+              <span>常驻属性筛选</span>
+              <select id="opt-raidHostAttr">
+                <option value="0">全部属性</option>
+                <option value="1">火属性</option>
+                <option value="2">水属性</option>
+                <option value="3">风属性</option>
+                <option value="4">土属性</option>
+                <option value="5">光属性</option>
+                <option value="6">暗属性</option>
+              </select>
+            </label>
+
+            <label>
+              <span>换车策略</span>
+              <select id="opt-raidSwitchTurn">
+                <option value="0">打到底直至结束</option>
+                <option value="1">打满 1 回合挂后台切车</option>
+                <option value="2">打满 2 回合挂后台切车</option>
+                <option value="3">打满 3 回合挂后台切车</option>
+              </select>
+            </label>
+
+            <label>
+              <span>出击编队策略</span>
+              <select id="opt-raidDeckStrategy">
+                <option value="counter">智能属性克制挑队</option>
+                <option value="last">沿用上次 RAID 队</option>
+                <option value="fixed">固定指定编队</option>
+              </select>
+            </label>
+
+            <label id="wrap-raidDeckId">
+              <span>指定编队</span>
+              <select id="opt-raidDeckId" class="deck-select">
+                <option value="0">主力编队</option>
+              </select>
+            </label>
+
+            <label class="check-line">
+              <input type="checkbox" id="opt-raidUseBpPotion" checked>
+              <span>自动喝 RP 救援药</span>
+            </label>
+            <label>
+              <span>RP 药上限</span>
+              <input id="opt-raidMaxBpPotions" type="number" min="0" max="100" value="5">
+            </label>
+
+            <label class="check-line">
+              <input type="checkbox" id="opt-raidUseApPotion" checked>
+              <span>自发自动喝 AP 药</span>
+            </label>
+            <label>
+              <span>AP 药上限</span>
+              <input id="opt-raidMaxApPotions" type="number" min="0" max="50" value="3">
+            </label>
+
+            <label class="check-line wide">
+              <input type="checkbox" id="opt-raidAutoRescue" checked>
+              <span>进场或全灭时自动向全体/好友/公会发出救援</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 4: STORY GEM MINING ==================== -->
+        <div class="module-panel" id="panel-mining" hidden>
+          <div class="mining-head-row">
+            <div class="mining-kpi">
+              <div class="kpi-cell">
+                <span class="kpi-label">已解锁未读</span>
+                <strong class="kpi-val accent-crystal" id="mining-count">-- 篇</strong>
+              </div>
+              <div class="kpi-cell">
+                <span class="kpi-label">预计可获神绊石</span>
+                <strong class="kpi-val accent-gem" id="mining-gems">-- 石</strong>
+              </div>
+            </div>
+            <button class="ghost-btn" id="btn-scan-stories">扫描</button>
+          </div>
+
+          <div class="master-actions">
+            <button class="primary-btn big-run" id="btn-run-mining" data-running="false">
+              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round">
+                <path d="M8 2L13.5 7.5L8 14L2.5 7.5L8 2z"/>
+                <path d="M2.5 7.5h11"/>
+              </svg>
+              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+              </svg>
+              <span class="btn-text">一键挖掘未读剧情</span>
+            </button>
+          </div>
+
+          <div class="field-grid compact">
+            <div class="wide">
+              <span class="field-caption">挖掘分类（多选）</span>
+              <div class="pill-toggle-group" id="mining-cat-group">
+                <button type="button" class="pill-toggle" data-cat="character">魂友 <i id="cat-cnt-character">0</i></button>
+                <button type="button" class="pill-toggle" data-cat="summon">神器 <i id="cat-cnt-summon">0</i></button>
+                <button type="button" class="pill-toggle" data-cat="main">主线 <i id="cat-cnt-main">0</i></button>
+                <button type="button" class="pill-toggle" data-cat="side">支线 <i id="cat-cnt-side">0</i></button>
+                <button type="button" class="pill-toggle" data-cat="event">活动 <i id="cat-cnt-event">0</i></button>
+              </div>
+            </div>
+
+            <label class="wide">
+              <span>单次挖掘上限（篇）</span>
+              <input id="opt-miningLimit" type="number" min="1" max="200" value="25">
+            </label>
+          </div>
+
+          <div class="preview-box" id="mining-preview-box" hidden>
+            <span class="field-caption">待挖队列预览</span>
+            <ul class="preview-list" id="mining-preview-list"></ul>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 5: NEW RING FORGING (DRAW & INSTALL) ==================== -->
+        <div class="module-panel" id="panel-ring" hidden>
+          <div class="mining-head-row">
+            <div class="mining-kpi">
+              <div class="kpi-cell">
+                <span class="kpi-label">持有洗练书</span>
+                <strong class="kpi-val accent-crystal" id="ring-books-total">-- 本</strong>
+              </div>
+              <div class="kpi-cell">
+                <span class="kpi-label">背包词条库存</span>
+                <strong class="kpi-val accent-gem" id="ring-abilities-total">-- 个</strong>
+              </div>
+            </div>
+            <button class="ghost-btn" id="btn-scan-ring" title="从游戏同步最新洗练书、词条库与角色槽位">刷新</button>
+          </div>
+
+          <div class="master-actions">
+            <button class="primary-btn big-run" id="btn-run-ring-draw" data-running="false">
+              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round">
+                <circle cx="8" cy="8.5" r="4.8"/>
+                <path d="M6 3.2L8 1.5l2 1.7"/>
+              </svg>
+              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+              </svg>
+              <span class="btn-text">开始批量抽词条</span>
+            </button>
+          </div>
+
+          <div class="field-grid compact">
+            <label>
+              <span>洗练对象</span>
+              <select id="opt-ringUnitType">
+                <option value="character">魂友（角色词条）</option>
+                <option value="summon">神器（神器词条）</option>
+              </select>
+            </label>
+
+            <label>
+              <span>单批抽数</span>
+              <select id="opt-ringBatchSize">
+                <option value="10">10 抽 / 批</option>
+                <option value="50" selected>50 抽 / 批</option>
+                <option value="100">100 抽 / 批</option>
+                <option value="999">999 抽 / 批</option>
+              </select>
+            </label>
+
+            <label class="wide">
+              <span>选择洗练书</span>
+              <select id="opt-ringBookKey">
+                <option value="">请先点击「刷新」同步洗练书库存</option>
+              </select>
+            </label>
+
+            <label>
+              <span>本次总抽数上限</span>
+              <input id="opt-ringMaxDraws" type="number" min="1" max="9999" value="100">
+            </label>
+
+            <label>
+              <span>品质停手</span>
+              <select id="opt-ringStopMinRank">
+                <option value="0">不停手（按上限抽）</option>
+                <option value="3">抽出 R3 及以上即停</option>
+                <option value="4">抽出 R4 及以上即停</option>
+              </select>
+            </label>
+
+            <label class="wide">
+              <span>词条关键词停手（可选，逗号分隔）</span>
+              <input id="opt-ringStopKeyword" type="text" placeholder="如：ATK, CRT率, 上限（留空不按名停）">
+            </label>
+
+            <label class="check-line wide">
+              <input type="checkbox" id="opt-ringDrawAll">
+              <span>抽完所选洗练书全部库存（忽略总抽数上限）</span>
+            </label>
+          </div>
+
+          <div class="ring-install-section">
+            <div class="ring-section-head">
+              <span class="field-caption">词条库与快捷安装（先习得再装备）</span>
+              <span class="ring-slot-hint" id="ring-slot-hint">仅支持已解锁槽位</span>
+            </div>
+
+            <div class="field-grid compact">
+              <label class="wide">
+                <span>目标魂友 / 神器</span>
+                <select id="ring-install-unit">
+                  <option value="0">请先点击上方「刷新」加载列表</option>
+                </select>
+              </label>
+
+              <label class="wide">
+                <span>安装到槽位</span>
+                <select id="ring-install-slot">
+                  <option value="0">请先选择目标单位</option>
+                </select>
+              </label>
+
+              <label>
+                <span>筛选词条名</span>
+                <input id="ring-filter-kw" type="text" placeholder="输入关键词过滤…">
+              </label>
+
+              <label>
+                <span>筛选品质</span>
+                <select id="ring-filter-rank">
+                  <option value="0">全部品质</option>
+                  <option value="4">仅看 R4+</option>
+                  <option value="3">仅看 R3+</option>
+                  <option value="2">仅看 R2+</option>
+                </select>
+              </label>
+            </div>
+
+            <ul class="ring-ability-list" id="ring-ability-list">
+              <li class="ring-empty-tip">点击上方「刷新」读取背包中已抽到的词条库存</li>
+            </ul>
+          </div>
+
+          <div class="hint-box">
+            仅消耗背包洗练书与词条道具，绝不消耗神绊石、绝不自动解锁未开槽位；已习得同词条自动免费切换。
+          </div>
+        </div>
+
+        <!-- ==================== TAB 6: SMART DECK BUILDER ==================== -->
+        <div class="module-panel" id="panel-deck" hidden>
+          <div class="deck-top-row">
+            <select id="deck-target-select" class="deck-main-select" title="选择要操作的编队槽位">
+              <option value="0">点击右侧「刷新」加载编队列表</option>
+            </select>
+            <button class="ghost-btn" id="btn-scan-decks" title="从游戏同步全部编队与活动信息">刷新</button>
+          </div>
+
+          <div class="deck-preview-card" id="deck-preview-card">
+            <div class="deck-preview-head">
+              <strong id="deck-preview-name">未选择编队</strong>
+              <span class="deck-power-pill" id="deck-preview-power">战力 --</span>
+            </div>
+            <div class="deck-member-chips" id="deck-preview-chars">
+              <span class="ring-empty-tip">点击「刷新」查看当前队伍魂友与神器</span>
+            </div>
+            <div class="deck-summon-line" id="deck-preview-summons" hidden></div>
+          </div>
+
+          <div class="master-actions">
+            <button class="primary-btn big-run" id="btn-deck-auto" data-running="false">
+              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round">
+                <path d="M8 2l1.8 3.8L14 6.5l-3 3 .7 4.2L8 11.8l-3.7 1.9.7-4.2-3-3 4.2-.7L8 2z"/>
+              </svg>
+              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+              </svg>
+              <span class="btn-text">一键智能配队</span>
+            </button>
+            <button class="secondary-run-btn" id="btn-deck-equips-only" title="保留当前魂友与神器，仅自动配满最优武器">配武器</button>
+          </div>
+
+          <div class="field-grid compact">
+            <label>
+              <span>目标属性</span>
+              <select id="deck-opt-attr">
+                <option value="0">不限属性（全最高战力）</option>
+                <option value="1">火属性纯色队</option>
+                <option value="2">水属性纯色队</option>
+                <option value="3">风属性纯色队</option>
+                <option value="4">土属性纯色队</option>
+                <option value="5">光属性纯色队</option>
+                <option value="6">暗属性纯色队</option>
+              </select>
+            </label>
+
+            <div>
+              <span class="field-caption">重配范围</span>
+              <div class="pill-toggle-group" id="deck-scope-group">
+                <button type="button" class="pill-toggle" data-unit="1" data-on="true">魂友</button>
+                <button type="button" class="pill-toggle" data-unit="2" data-on="true">神器</button>
+                <button type="button" class="pill-toggle" data-unit="3" data-on="true">武器</button>
+              </div>
+            </div>
+
+            <div class="wide">
+              <span class="field-caption">锁定魂友站位（点选锁定，智能配队时不替换）</span>
+              <div class="pill-toggle-group" id="deck-lock-char-group">
+                <button type="button" class="pill-toggle" data-pos="1" data-on="false">1号位</button>
+                <button type="button" class="pill-toggle" data-pos="2" data-on="false">2号位</button>
+                <button type="button" class="pill-toggle" data-pos="3" data-on="false">3号位</button>
+                <button type="button" class="pill-toggle" data-pos="4" data-on="false">4号位</button>
+                <button type="button" class="pill-toggle" data-pos="5" data-on="false">5号位</button>
+              </div>
+            </div>
+          </div>
+
+          <details class="strategy-details" open>
+            <summary>活动加成队 / 六属性批量建队 / 快捷管理</summary>
+            <div class="field-grid compact">
+              <label class="wide">
+                <span>活动加成配队（自动优先编入活动倍率魂友与神器）</span>
+                <div class="inline-action-row">
+                  <select id="deck-event-select">
+                    <option value="0">当前无开放活动 / 请先刷新</option>
+                  </select>
+                  <button type="button" class="ghost-btn" id="btn-deck-event-boost">一键建队</button>
+                </div>
+              </label>
+
+              <div class="wide deck-quick-bar">
+                <button type="button" class="ghost-btn" id="btn-deck-six-attrs" title="从当前所选编队开始，连续 6 槽自动生成火/水/风/土/光/暗纯色队并自动改名">🌈 一键建六属性队</button>
+                <button type="button" class="ghost-btn" id="btn-deck-clear-equips" title="仅卸下当前编队所有武器">卸武器</button>
+                <button type="button" class="ghost-btn danger-text" id="btn-deck-clear-all" title="清空当前编队全部魂友/神器/武器">清空队</button>
+              </div>
+
+              <label class="wide">
+                <span>从其他编队复制到当前队</span>
+                <div class="inline-action-row">
+                  <select id="deck-copy-source">
+                    <option value="0">选择源编队…</option>
+                  </select>
+                  <button type="button" class="ghost-btn" id="btn-deck-copy">复制覆盖</button>
+                </div>
+              </label>
+
+              <label class="wide">
+                <span>修改当前队名</span>
+                <div class="inline-action-row">
+                  <input id="deck-rename-input" type="text" maxlength="12" placeholder="输入新队名（最多 12 字）">
+                  <button type="button" class="ghost-btn" id="btn-deck-rename">改名</button>
+                </div>
+              </label>
+            </div>
+          </details>
+
+          <div class="ring-install-section">
+            <div class="ring-section-head">
+              <span class="field-caption">本地编队预设库（跨号通用 · 仅存模板 ID）</span>
+            </div>
+            <div class="inline-action-row">
+              <input id="deck-preset-name" type="text" maxlength="20" placeholder="给当前编队起个预设名（如：光RAID主力）">
+              <button type="button" class="ghost-btn" id="btn-deck-save-preset">存为预设</button>
+            </div>
+            <ul class="ring-ability-list" id="deck-preset-list">
+              <li class="ring-empty-tip">暂无本地预设，可将常用编队保存以便随时一键恢复</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Execution Log -->
+      <section class="surface log-card">
+        <div class="section-head">
+          <h2>执行记录</h2>
+          <button class="ghost-btn" id="btn-clear-log">清空</button>
+        </div>
+        <ol class="log-list" id="log-list"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

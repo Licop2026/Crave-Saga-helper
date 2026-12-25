@@ -1,0 +1,47 @@
+{
+  "version": "2.2.1",
+  "minAppVersion": "2.2.1",
+  "hardened": true,
+  "publishedAt": "2026-12-25T09:36:17.142Z",
+  "notes": [
+    "v2.2.1 加固热更新"
+  ],
+  "files": {
+    "package.json": {
+      "sha256": "919d6dda16e0068382afbc170850b1d5170ab4ae73cfce6c960745a89095fc99",
+      "size": 239
+    },
+    "src/engine-bridge.csbin": {
+      "sha256": "d5f6f784e01e4d805fc53d11d9a091e760c68a98a19355bb801e03dc283cff61",
+      "size": 522868
+    },
+    "src/i18n-dict.csbin": {
+      "sha256": "2a258e174e8323d9be8ef65de9845fb31f56c61906886ff7ea353b0f9e2cd48a",
+      "size": 15266
+    },
+    "src/main.csbin": {
+      "sha256": "f0459b48ddfa831c0070ce8680225e1db14f3c66852db6564b5a360563cb0d0d",
+      "size": 447012
+    },
+    "src/preload.js": {
+      "sha256": "09eed2ee4b9cefb221de9aec5594d62c84444107ad29bbbd1a28531d30f8c090",
+      "size": 17772
+    },
+    "src/renderer/app.js": {
+      "sha256": "d4b8bde4eac8f5486a87c791bb35e6ea0cccf187f260f04327236879213e6fe4",
+      "size": 339623
+    },
+    "src/renderer/index.html": {
+      "sha256": "8c1ce5992f4f502fe100bfcc0451b20eb6de5f07e580eaccc2330021ba1d36c9",
+      "size": 61330
+    },
+    "src/renderer/styles.css": {
+      "sha256": "e83b77d246c0faaa2aa02be4c357e1fea5aea74f1ef49dbf851d11d5f547bf91",
+      "size": 35956
+    },
+    "src/updater.csbin": {
+      "sha256": "211811be6e2d33a4ce398aa8014e3cc64ffa7dfd4a869563da3096c04d8fa8a0",
+      "size": 72106
+    }
+  }
+}

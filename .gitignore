@@ -1,0 +1,15 @@
+.DS_Store
+.agents/
+.security/
+.build-tools/
+.build-dist/
+app/
+scripts/
+同步源码更新.command
+生成热更包.command
+神绊日服助手.app/
+神绊日服助手-win-x64/
+*.zip
+*.dmg
+*.pdf
+*.png
