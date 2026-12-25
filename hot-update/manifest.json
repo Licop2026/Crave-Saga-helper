@@ -1,40 +1,40 @@
 {
-  "version": "2.2.20",
+  "version": "2.2.21",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T15:25:29.995Z",
+  "publishedAt": "2026-12-25T15:37:13.406Z",
   "notes": [
-    "修复点击「一键预下载」无反应的问题（兼容 CloudFront/DMMGames 静态资源域 + 后台异步启动与实时进度回显）",
-    "包含 v2.2.19 全部修复：自动推图与 RAID 结算自动退出、百科全书翻译修复"
+    "修复百科全书在线翻译因共享代理节点被 Google 拦截导致失败的问题（自动切换直连 MyMemory 免费翻译引擎）",
+    "优化共斗资源预下载清单筛选速度 10 倍，并兼容游戏内置资源路径解析器"
   ],
   "files": {
     "package.json": {
-      "sha256": "16d32a9c11667f582d012d54e67ee15d3d0d532253d521614156469cf4ddbb6f",
+      "sha256": "a6e7e2b8685297dbcba30d1bdd108109edc445da5aae091e101b7f879929e75a",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "b9324d14889dd2fbc43a96cafc70a415ac6411af8525fc2fe495cbbb7f1e71f6",
-      "size": 91305
+      "sha256": "a66479a278753650117c9826556a5ca0a6c9dee890183362c7c9b5c8ca72c4e2",
+      "size": 77611
     },
     "src/engine-bridge.csbin": {
-      "sha256": "67ae03c1ceee94370fac0c07dd3d9286b855f7aa207c81b2b3612abe78ec5799",
-      "size": 829865
+      "sha256": "09fc318848edd0a72addba3c9e892167241ea9353736d4966b1728735a94e226",
+      "size": 834623
     },
     "src/i18n-dict.csbin": {
-      "sha256": "031964e11b7d13692ee611a8e014e85ed39283d8ee09b48277c27da1a0c9a304",
-      "size": 15271
+      "sha256": "ae9e1468741bfc6ad75025b4945bc1263266757d0c6006894a81313f823a421e",
+      "size": 15362
     },
     "src/main.csbin": {
-      "sha256": "672cb246d7d9f4cb1f71a741eb6cdd314ede896ad618af1676ba4f13cbeb89a4",
-      "size": 557671
+      "sha256": "ac0c1c68d564eaf352298e23ea1b59fabac56dcc215dbd2563dde10267ef4d25",
+      "size": 569973
     },
     "src/preload.js": {
-      "sha256": "136200b9cab1125bceea46648929653c25d07a65247751ffd48e055e0ae35aab",
-      "size": 18952
+      "sha256": "0cdc393467a2aff561567735a628946fb82cfd0f79cc0a3cde0b52185679c20a",
+      "size": 19912
     },
     "src/renderer/app.js": {
-      "sha256": "75d12cfc131420ae6ae3819101255e29154cb8c777d944d52c95f5ca44ab52de",
-      "size": 407552
+      "sha256": "376de56354768302ab8aa38e44076f2ebf9ea5e4a1d3b015619294f95f84fb36",
+      "size": 388612
     },
     "src/renderer/index.html": {
       "sha256": "7346d624d9e3efe2aa354fa00a1e0d4b37d2eb7f9962b476fbb56ee93d666ef5",
@@ -53,16 +53,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "c47b9eaf80a74259792b2c6b55027e0f12566b2c3bb2b886f7807cc1f142c660",
-      "size": 360617
+      "sha256": "9afb169b8d7abed49281ac214a838af91c4b03e1af75e8dfe1b0b709574da881",
+      "size": 342944
     },
     "src/updater.csbin": {
-      "sha256": "f3b07307c88e5d3413664448f7978087073437297f1aa07332f8496f834f49d8",
-      "size": 70790
+      "sha256": "c10572e7d853eca751fa1d87d508ab13ad9878c02b52a1bd27ebf20915eac248",
+      "size": 67386
     },
     "src/wiki-preload.js": {
-      "sha256": "6cf1e3438ff342be18f1ab6224554464354f934e650ec0b225e419511fbe34d4",
-      "size": 10172
+      "sha256": "da9751cf9e200cb882feb377358015ecac70f3e6346e9771f6df9fd35a1f61d2",
+      "size": 10134
     }
   }
 }
