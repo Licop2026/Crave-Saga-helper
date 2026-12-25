@@ -1,40 +1,39 @@
 {
-  "version": "2.2.17",
+  "version": "2.2.18",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T15:12:47.999Z",
+  "publishedAt": "2026-12-25T15:18:46.505Z",
   "notes": [
-    "新增非纯净（原页）模式画面缩放控制（顶栏 − / 100% / + 支持 50%~150% 调节并自动记忆）",
-    "加固构建改用原子替换 app.asar，彻底杜绝运行中更新导致百科窗口样式错位问题"
+    "修复百科全书「一键翻译当前页」与详情「译成中文」漏翻、多行简介不翻、假显示已译完的问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "ee38735ec26ee57508461ca2e8c5fa614123c9f4c62ba9458274e73e3082f479",
+      "sha256": "5b1bb30ac0f1e4d192a093f00eda22ef56eade7ada8f733c86d2a07e962bb5a7",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "a8609bae4cf9fb80939de75c4115768a67a7d4e8941200a7d04210616145194f",
-      "size": 70744
+      "sha256": "404628ad123f25514738e8709ff6db550a6f5f126bc7ef9d1896c2f96cc8be33",
+      "size": 67250
     },
     "src/engine-bridge.csbin": {
-      "sha256": "bde7df2a35e06b0226b84a77281c20122f2f118e61e614f84127d66f64381efa",
-      "size": 834845
+      "sha256": "a4981aa1bfa964e184ece6e8dd1b134adfd18845e0a6e27059411f9b43bc9b97",
+      "size": 821753
     },
     "src/i18n-dict.csbin": {
-      "sha256": "0e8b3a1cb2122b7879ffb440e5f6b28a52f0e5cc91316b9d8592566295a6a07e",
-      "size": 15159
+      "sha256": "9511da8d330341fc972279a0f5235671969b169584a2201a42018bdbacc190e0",
+      "size": 15142
     },
     "src/main.csbin": {
-      "sha256": "270ec611827e4fd13607427b37c38f6f7ddd4652b556b6c16fa22fd68fcfbef9",
-      "size": 542416
+      "sha256": "9d0810db250390c5d7f7b7af7b47db4437e3a3caa314093f03bab678a03bd409",
+      "size": 545502
     },
     "src/preload.js": {
-      "sha256": "5f7bd08e54404e5b418a30112f10b654f1135e67fea011dbf9e629474b77ae7a",
-      "size": 19499
+      "sha256": "73cfcc73f2b317eb3df8315645c567e879ead48ad22f6398012b7bbef2cc1f3c",
+      "size": 20181
     },
     "src/renderer/app.js": {
-      "sha256": "98b24ad7d6bb9d531c4091039e6f3731181f56c1f32e3bd2731cd521ae712655",
-      "size": 390220
+      "sha256": "200442ce86dcd9d6095254afcbe1b0ed9496d6711a07563e89feadf2bf6bf6d6",
+      "size": 401973
     },
     "src/renderer/index.html": {
       "sha256": "7346d624d9e3efe2aa354fa00a1e0d4b37d2eb7f9962b476fbb56ee93d666ef5",
@@ -53,16 +52,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "09321b1f7fd44d96cd68695f1d8a9a671bbff6dbfe7e330692b91d66a5b0e5b8",
-      "size": 341215
+      "sha256": "0b340890a006d6bb5ea44979e56cb1bbc07a510e350bb979729047ba8fcd5063",
+      "size": 340320
     },
     "src/updater.csbin": {
-      "sha256": "a42aa8332101ffd67ba51df378bd127674917735d93c950c87dab6e43f5b5d05",
-      "size": 70957
+      "sha256": "000d3ddfb88dd0e7002e26780820b96852abac1458e02745c9bc227e27c66fb8",
+      "size": 67608
     },
     "src/wiki-preload.js": {
-      "sha256": "6db919f621003d3d315bcd47c265b88823af206b7fb0fb719149fb301100d8fc",
-      "size": 9797
+      "sha256": "86732559985b6edf71ddd006c42d73e0077a2ee34f6264bc57d44d822fae2bcc",
+      "size": 9558
     }
   }
 }
