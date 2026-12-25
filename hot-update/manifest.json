@@ -1,43 +1,43 @@
 {
-  "version": "2.2.12",
+  "version": "2.2.13",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T13:45:23.389Z",
+  "publishedAt": "2026-12-25T13:59:15.101Z",
   "notes": [
-    "新增三开同屏功能：支持单开/双开/三开一键切换，三账号独立 Cookie 与配置隔离、三栏并排纯净画布、三号齐跑日常及百科全书三账号切换"
+    "新增两项重磅功能：1. 百科「我的账号」新增还可免费获取神绊石统计（按剧情/常驻关/活动关/RAID首通/任务逐项注明来源与可抽数）；2. 「配队」页新增一键编队升级（魂友/能力/神器/武器）与自动为空闲已解锁洗练槽安装背包最优词条（支持配队+升级+洗练一条龙，零耗石安全）"
   ],
   "files": {
     "package.json": {
-      "sha256": "8b3ba852e96a8e4ed74a8cb25caa0d82da1709dea71dedea7263b5e5e140e759",
+      "sha256": "ad1ea45ffffb335d211750f468209beb6c2f0a8740b27b1c6a73cecfab0f889c",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "e529fb07a021cf8ca577fb4efb5b4e1692f483473491c3d03ec2568ba23f4b05",
-      "size": 76519
+      "sha256": "ef16b4ab88940e961fe887b36db7e9f0e9b84b12e405f2b6e5bd5587d129795d",
+      "size": 77980
     },
     "src/engine-bridge.csbin": {
-      "sha256": "b9f7b4f81c9b45616168c2b5825210279246c7537289ae317ec0f9e4117925ae",
-      "size": 721654
+      "sha256": "5e8cf82c2dbdb12f9082a40f7f03788d914c7effd86013301c0f1eb391e2f798",
+      "size": 784970
     },
     "src/i18n-dict.csbin": {
-      "sha256": "d4a2dee0b766cf00c50f6c3fc80a13955c8f9ff460c4b405ac2ff20671a5cf2e",
-      "size": 15279
+      "sha256": "0dab89edf838bb0b6b13d9b5c67c119b3b45cf2641997e6f6333fb37287d98fe",
+      "size": 15123
     },
     "src/main.csbin": {
-      "sha256": "c993143d2750e2cd52f4744b15d54b9fa8b7168f2d73d16ed2d43b4b72752964",
-      "size": 528478
+      "sha256": "4ce62c5ee2cb755cc021059fa2e7232b09d66dcb98cb59a7871d42d6c09d828e",
+      "size": 494031
     },
     "src/preload.js": {
-      "sha256": "eb81275e1084d6bd7053ff2ed283f17d4c4f158348cd17801f680b3ad0b5302b",
-      "size": 18855
+      "sha256": "f1444c60bdad5b7e4de0b3c8f6b7a8f116f71e200f7facf7a422314f5c3a735a",
+      "size": 19406
     },
     "src/renderer/app.js": {
-      "sha256": "b71dc1a9d49291061416c252a067a16f4a08ac3db3fc8357432a813ed8791bed",
-      "size": 383334
+      "sha256": "4e6d8eb573188c8c98e3dadb4512a3a1cab9e5bd4bc60f6a2d8003977bfbc280",
+      "size": 380154
     },
     "src/renderer/index.html": {
-      "sha256": "ffa12720233e289edfcd5829165c65f2a00f30cf6644414df22684ac9fa2256a",
-      "size": 67656
+      "sha256": "c7e2cc1993830389fa90d446fc2d374c0d9d0eeee377bf11a242c50ef0e74f28",
+      "size": 69322
     },
     "src/renderer/styles.css": {
       "sha256": "30460be67df684e6dd2222d8d7a180d0fadf19ab5900e7495a080b14d4eaa8ba",
@@ -52,16 +52,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "227c7cbb324c75da3c2b5018f72dc93a10a37280d6c87b46fd8cf8ca9976f509",
-      "size": 276028
+      "sha256": "8f48fa05298e66ec6e80c0a11c8edfdb7224db17ee7af59fca98d787500444e6",
+      "size": 286723
     },
     "src/updater.csbin": {
-      "sha256": "8b81d3bc25461aa88a0473bde352d7a20f70e6650cc1ceadb515708d8dba92c1",
-      "size": 65182
+      "sha256": "79e6520c5897f0d43f4906fb07291024153a314e5a8699789ce923ae31b32ed6",
+      "size": 72455
     },
     "src/wiki-preload.js": {
-      "sha256": "fba5310b2f3612d110ef9b80a5676056b9ea402c73605e29c041fce121679d58",
-      "size": 9587
+      "sha256": "6a7b1818e7d222b95583efa50af2fb09aad61055c9f1300d7c7a0ec40fccdec8",
+      "size": 9261
     }
   }
 }

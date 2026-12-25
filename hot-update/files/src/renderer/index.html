@@ -1201,6 +1201,24 @@
             </div>
           </div>
 
+          <div class="ring-install-section">
+            <div class="ring-section-head">
+              <span class="field-caption">一键编队养成（升级 + 自动装洗练）</span>
+            </div>
+            <div class="field-grid compact" style="margin-bottom:8px;">
+              <label class="check-line"><input type="checkbox" id="deck-upg-chars" checked><span>魂友等级</span></label>
+              <label class="check-line"><input type="checkbox" id="deck-upg-abilities" checked><span>魂友能力</span></label>
+              <label class="check-line"><input type="checkbox" id="deck-upg-summons" checked><span>神器等级</span></label>
+              <label class="check-line"><input type="checkbox" id="deck-upg-equips" checked><span>编队武器</span></label>
+              <label class="check-line wide"><input type="checkbox" id="deck-upg-rings" checked><span>自动为空闲已解锁洗练槽装入背包最优词条</span></label>
+            </div>
+            <div class="drawer-actions" style="margin-top:0;">
+              <button type="button" class="ghost-btn" id="btn-deck-upgrade-only" title="仅给当前编队升级/装洗练，不改阵容">仅升级洗练当前队</button>
+              <button type="button" class="primary-btn compact-primary" id="btn-deck-organize-upgrade" title="先按上方属性/锁定设置智能配队，再自动拉满等级与空闲洗练槽">配队 + 升级洗练</button>
+            </div>
+            <p class="section-desc" style="margin-top:6px;">仅消耗经验/强化素材与背包词条，绝不消耗神绊石、绝不自动解锁洗练槽或吞掉武器本体。</p>
+          </div>
+
           <details class="strategy-details" open>
             <summary>活动加成队 / 六属性批量建队 / 快捷管理</summary>
             <div class="field-grid compact">
