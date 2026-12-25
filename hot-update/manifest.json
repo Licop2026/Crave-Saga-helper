@@ -1,39 +1,40 @@
 {
-  "version": "2.2.18",
+  "version": "2.2.19",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T15:18:46.505Z",
+  "publishedAt": "2026-12-25T15:22:39.205Z",
   "notes": [
-    "修复百科全书「一键翻译当前页」与详情「译成中文」漏翻、多行简介不翻、假显示已译完的问题"
+    "彻底修复自动推图与 RAID 战斗结束后卡在结算弹窗不动的核心根因（cc.Scene 根节点遍历修复）",
+    "修复百科全书「一键翻译当前页」与详情「译成中文」漏翻及多行简介不翻问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "5b1bb30ac0f1e4d192a093f00eda22ef56eade7ada8f733c86d2a07e962bb5a7",
+      "sha256": "e800a95a778abe5683d306c3c7943c154189808e36fc6dd4c92ccbcc703cfc89",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "404628ad123f25514738e8709ff6db550a6f5f126bc7ef9d1896c2f96cc8be33",
-      "size": 67250
+      "sha256": "db967a495aec1d2c0e5a7ded394b165bae566228ca2bf109971a99d5787d5e87",
+      "size": 83864
     },
     "src/engine-bridge.csbin": {
-      "sha256": "a4981aa1bfa964e184ece6e8dd1b134adfd18845e0a6e27059411f9b43bc9b97",
-      "size": 821753
+      "sha256": "47559356e788fd28c54c0cd15b868570f54261866861f6f5e3cec41b8b3327ed",
+      "size": 831961
     },
     "src/i18n-dict.csbin": {
-      "sha256": "9511da8d330341fc972279a0f5235671969b169584a2201a42018bdbacc190e0",
-      "size": 15142
+      "sha256": "5629704124a50637704fefb7461977fffce580772c35d6d191bbb39ce195be40",
+      "size": 15409
     },
     "src/main.csbin": {
-      "sha256": "9d0810db250390c5d7f7b7af7b47db4437e3a3caa314093f03bab678a03bd409",
-      "size": 545502
+      "sha256": "ba0f11c711224b04974d84da54194c00a4dd56d0602312d4336fee59e665f487",
+      "size": 576945
     },
     "src/preload.js": {
-      "sha256": "73cfcc73f2b317eb3df8315645c567e879ead48ad22f6398012b7bbef2cc1f3c",
-      "size": 20181
+      "sha256": "e86a22f9f44334ae5311641dab8a4437ef7fe572acc33085a5877be94c8edb8e",
+      "size": 19778
     },
     "src/renderer/app.js": {
-      "sha256": "200442ce86dcd9d6095254afcbe1b0ed9496d6711a07563e89feadf2bf6bf6d6",
-      "size": 401973
+      "sha256": "69cd25d542f4eb2d10531bf5cf93d6ab8c1e784fe13bdbda94829e16f930ac15",
+      "size": 397086
     },
     "src/renderer/index.html": {
       "sha256": "7346d624d9e3efe2aa354fa00a1e0d4b37d2eb7f9962b476fbb56ee93d666ef5",
@@ -52,16 +53,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "0b340890a006d6bb5ea44979e56cb1bbc07a510e350bb979729047ba8fcd5063",
-      "size": 340320
+      "sha256": "e0dccb45ad904bd6aa2760b21837723dac20cecd9f38462e7a608f47a4f50c86",
+      "size": 363266
     },
     "src/updater.csbin": {
-      "sha256": "000d3ddfb88dd0e7002e26780820b96852abac1458e02745c9bc227e27c66fb8",
-      "size": 67608
+      "sha256": "dd0f64102e83157d029a3d424245bc762dcfbb1ba44ce18f745549f172d20ab5",
+      "size": 73095
     },
     "src/wiki-preload.js": {
-      "sha256": "86732559985b6edf71ddd006c42d73e0077a2ee34f6264bc57d44d822fae2bcc",
-      "size": 9558
+      "sha256": "2d533acb95f1fb649c395db552181d6a3f3b085049a18270598e5df83617ddbb",
+      "size": 10132
     }
   }
 }
