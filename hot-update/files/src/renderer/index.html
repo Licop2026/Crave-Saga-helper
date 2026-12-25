@@ -22,7 +22,7 @@
         <span class="brand-name">神绊日服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本与 GitHub 热更新">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v2.2.2</span>
+          <span id="ver-label">v2.2.3</span>
         </button>
       </div>
       <div class="conn-pill" id="conn-pill" data-state="disconnected">
@@ -300,7 +300,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v2.2.2（内置版）</span>
+          <span id="update-current-ver">当前：v2.2.3（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -447,6 +447,20 @@
               <button class="row-action single-run" data-run="freeGemShop">领石</button>
             </li>
 
+            <li class="task-row" data-task="vipReward" title="自动领取 VIP 每日免费奖励及已达成的月度 VIP 奖励（0 消耗）">
+              <input type="checkbox" id="chk-vipReward" checked>
+              <label for="chk-vipReward" class="task-name">VIP 每日与月度奖励</label>
+              <span class="task-badge" id="badge-vipReward">待检测</span>
+              <button class="row-action single-run" data-run="vipReward">领奖</button>
+            </li>
+
+            <li class="task-row" data-task="dailyQuiz" title="自动抽取今日每日答题并 100% 选择正确答案领取奖励">
+              <input type="checkbox" id="chk-dailyQuiz" checked>
+              <label for="chk-dailyQuiz" class="task-name">每日答题必对领奖</label>
+              <span class="task-badge" id="badge-dailyQuiz">待检测</span>
+              <button class="row-action single-run" data-run="dailyQuiz">答题</button>
+            </li>
+
             <li class="task-row" data-task="freeGacha" title="严格校验 0 消耗、非付费，自动抽完每日免费单抽或活动免费 10 连">
               <input type="checkbox" id="chk-freeGacha" checked>
               <label for="chk-freeGacha" class="task-name">每日免费卡池自动抽</label>
@@ -473,6 +487,13 @@
               <label for="chk-dailyTraining" class="task-name">日常训练关卡扫荡</label>
               <span class="task-badge" id="badge-dailyTraining">待检测</span>
               <button class="row-action single-run" data-run="dailyTraining">执行</button>
+            </li>
+
+            <li class="task-row" data-task="eventDailyQuests" title="自动扫荡当前活动已通关的每日限次关卡（遵守 AP 预留，绝不花石买次数）">
+              <input type="checkbox" id="chk-eventDailyQuests">
+              <label for="chk-eventDailyQuests" class="task-name">活动每日限次关扫荡</label>
+              <span class="task-badge" id="badge-eventDailyQuests">可选</span>
+              <button class="row-action single-run" data-run="eventDailyQuests">扫荡</button>
             </li>
 
             <li class="task-row" data-task="harvest" title="每日免费抚摸增加好感度，满级自动收获并在次日续种同种道具">

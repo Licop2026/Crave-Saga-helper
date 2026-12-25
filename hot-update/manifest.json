@@ -1,47 +1,48 @@
 {
-  "version": "2.2.2",
+  "version": "2.2.3",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T10:27:00.034Z",
+  "publishedAt": "2026-12-25T10:58:18.061Z",
   "notes": [
-    "修复已知问题并提升运行稳定性（加固版加密热更新）"
+    "新增日常功能：每日答题自动作答、VIP 每日奖励领取、活动每日限次关自动清",
+    "支持 v2.2.1 / v2.2.2 加固版一键加密热更新，无需重下完整包"
   ],
   "files": {
     "package.json": {
-      "sha256": "588e1c9828008e93327ec1ea137c476b38e8f2fda76159b14c621747b08f0163",
+      "sha256": "426bd5413d3606a37a50c37e62372ad27b7e3102244434877b5b73daccf561c0",
       "size": 239
     },
     "src/engine-bridge.csbin": {
-      "sha256": "636fe5d0fdac99d150949eb0f42f801b924a07ee09aa64677ad44c69dc05e461",
-      "size": 519032
+      "sha256": "f865631fd8231b1e097449af6092571f961d00c4c4265518a142968b4db803c5",
+      "size": 561215
     },
     "src/i18n-dict.csbin": {
-      "sha256": "7013ff779e6ee670405923731f0ea07509cd879425cfe77cc9b59c7451c2aa3f",
-      "size": 15334
+      "sha256": "9245d5ee75fc6e71e715da2ed3e5b781e0ce37e0b3e583f440cf4cdeb159cedc",
+      "size": 15221
     },
     "src/main.csbin": {
-      "sha256": "acb3bd5a717b2ecb2ac3696d04f4e3d2656f50eb787df10b00474190f986ac89",
-      "size": 438102
+      "sha256": "ccdb48d4e7f95a764c784063e1a03877f2c870e2f6341103a63c029264fc43f0",
+      "size": 463225
     },
     "src/preload.js": {
-      "sha256": "d5820bde656cb23cca797cea8e652bcb06219817b4fc5b489ef66b2fb161f6e9",
-      "size": 17855
+      "sha256": "957f1305e4ee0c4a5706278331f3ae9fbfcace0197949ea479b85421c8b99c26",
+      "size": 17208
     },
     "src/renderer/app.js": {
-      "sha256": "ce23eb991168465b0b70dca5f5a0f36134b70ac7c2b49731ad208b3081064794",
-      "size": 343921
+      "sha256": "11e75b608497ac3076806a977ea05118042eee0e4bb8f9c279c3386a3293dc6c",
+      "size": 370205
     },
     "src/renderer/index.html": {
-      "sha256": "2bacbdc9691321cf88e9d56025799b35c17724f13d118b599e010f5da6a5b87c",
-      "size": 61330
+      "sha256": "ca8da36603bb0c2720961ee0e3eb3f48f12965a32a0af4684c2b050b975a9335",
+      "size": 62829
     },
     "src/renderer/styles.css": {
       "sha256": "e83b77d246c0faaa2aa02be4c357e1fea5aea74f1ef49dbf851d11d5f547bf91",
       "size": 35956
     },
     "src/updater.csbin": {
-      "sha256": "76576db8f29e80e9bb212446091a616a5b4f93f4b8fcd627d6b6770ace461fcc",
-      "size": 70221
+      "sha256": "33f00e478ae319e9f878412085fa935b50deb0920a9b2b84e0c08669e501b099",
+      "size": 73304
     }
   }
 }
