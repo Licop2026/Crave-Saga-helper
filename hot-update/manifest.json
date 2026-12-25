@@ -1,47 +1,48 @@
 {
-  "version": "2.2.16",
+  "version": "2.2.17",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T15:07:49.830Z",
+  "publishedAt": "2026-12-25T15:12:47.999Z",
   "notes": [
-    "修复自动推图通关时卡在「初次通关奖励 / 升级 / 新剧情 / 新角色」结算弹窗不动的问题"
+    "新增非纯净（原页）模式画面缩放控制（顶栏 − / 100% / + 支持 50%~150% 调节并自动记忆）",
+    "加固构建改用原子替换 app.asar，彻底杜绝运行中更新导致百科窗口样式错位问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "171d1dd52e02cd5d47fd89f7d86e06614e8e6670a49c2c495aa377e03169d81c",
+      "sha256": "ee38735ec26ee57508461ca2e8c5fa614123c9f4c62ba9458274e73e3082f479",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "72648b4c1a52f0f92a5a4cc22f611f4c29d519f57b8a514adf2523ff336f000b",
-      "size": 74327
+      "sha256": "a8609bae4cf9fb80939de75c4115768a67a7d4e8941200a7d04210616145194f",
+      "size": 70744
     },
     "src/engine-bridge.csbin": {
-      "sha256": "696f836acf0965db57d658d1c90298781049a914966a12e47a4e1abf17c9d408",
-      "size": 827850
+      "sha256": "bde7df2a35e06b0226b84a77281c20122f2f118e61e614f84127d66f64381efa",
+      "size": 834845
     },
     "src/i18n-dict.csbin": {
-      "sha256": "eb40cfb585a797c71305473fbda41d7a35ee144c70c53a00b089357ef61471bc",
-      "size": 15187
+      "sha256": "0e8b3a1cb2122b7879ffb440e5f6b28a52f0e5cc91316b9d8592566295a6a07e",
+      "size": 15159
     },
     "src/main.csbin": {
-      "sha256": "e2c149fe14bfd7bbbd9a1d281dc7e2e9a9913a153bffd74e9c47a76d47e1b3e4",
-      "size": 549917
+      "sha256": "270ec611827e4fd13607427b37c38f6f7ddd4652b556b6c16fa22fd68fcfbef9",
+      "size": 542416
     },
     "src/preload.js": {
-      "sha256": "21dde162b6a5c63e187234893368547ada3e5f3be5e387a5fef69c4b11eb5d9d",
-      "size": 19259
+      "sha256": "5f7bd08e54404e5b418a30112f10b654f1135e67fea011dbf9e629474b77ae7a",
+      "size": 19499
     },
     "src/renderer/app.js": {
-      "sha256": "773894fca0b68bc325e046af0dee44a1ef45c6bd8559a48c6da9b83ab295336a",
-      "size": 380159
+      "sha256": "98b24ad7d6bb9d531c4091039e6f3731181f56c1f32e3bd2731cd521ae712655",
+      "size": 390220
     },
     "src/renderer/index.html": {
-      "sha256": "abbea7eafc885fea1348081aa7e531b6cb0551c9fe74adf7fcf254defa7890d7",
-      "size": 70263
+      "sha256": "7346d624d9e3efe2aa354fa00a1e0d4b37d2eb7f9962b476fbb56ee93d666ef5",
+      "size": 70777
     },
     "src/renderer/styles.css": {
-      "sha256": "bb8b342ded8a2ac268d5b64deeb3b523b001ead48e0887c6221ec062a46115a2",
-      "size": 37128
+      "sha256": "604a3127e0b1f11361b141e866a6e985085e2adb00dfb0630ae4f8d012c06316",
+      "size": 38022
     },
     "src/renderer/wiki.css": {
       "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
@@ -52,16 +53,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "3f07219ba987a675d954c0227c64c2e506ad0ccf832a67958c94dc1b2572081e",
-      "size": 350518
+      "sha256": "09321b1f7fd44d96cd68695f1d8a9a671bbff6dbfe7e330692b91d66a5b0e5b8",
+      "size": 341215
     },
     "src/updater.csbin": {
-      "sha256": "70e7d5a8b7d1359dbc614c39025c50436ec40c833c13a509eeb295a66aed652f",
-      "size": 71320
+      "sha256": "a42aa8332101ffd67ba51df378bd127674917735d93c950c87dab6e43f5b5d05",
+      "size": 70957
     },
     "src/wiki-preload.js": {
-      "sha256": "c53e2409b0118c1df9c11a5867be1c2994cfdc040bc85d9d29baf9783300cc1c",
-      "size": 9556
+      "sha256": "6db919f621003d3d315bcd47c265b88823af206b7fb0fb719149fb301100d8fc",
+      "size": 9797
     }
   }
 }

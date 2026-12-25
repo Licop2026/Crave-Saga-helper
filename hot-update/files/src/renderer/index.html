@@ -46,6 +46,11 @@
           </svg>
           <span id="pure-label">纯净</span>
         </button>
+        <div class="zoom-pill" id="raw-zoom-wrap" hidden title="非纯净模式画面缩放（50% ~ 150%）">
+          <button class="zoom-step-btn" id="btn-zoom-out" type="button" title="缩小画面 (-5%)" aria-label="缩小画面">−</button>
+          <button class="zoom-val-btn" id="btn-zoom-reset" type="button" title="点击重置为 100%">100%</button>
+          <button class="zoom-step-btn" id="btn-zoom-in" type="button" title="放大画面 (+5%)" aria-label="放大画面">+</button>
+        </div>
         <button class="tool-btn" id="btn-power-saver" title="挂机省电降帧（15fps）：多开时显著降低 CPU/GPU 占用与发热">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9.2 2L4.2 8.8h3.7L6.8 14l5-6.8H8.1L9.2 2z"/>
