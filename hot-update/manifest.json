@@ -1,39 +1,40 @@
 {
-  "version": "2.2.6",
+  "version": "2.2.7",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T12:04:10.537Z",
+  "publishedAt": "2026-12-25T12:11:06.631Z",
   "notes": [
-    "修复快捷跳转「公会」时因缺少场景参数导致的黑屏问题"
+    "优化点击顶栏版本号自动即时检查最新热更新（无需重启）",
+    "修复 macOS 每次重签启动弹出钥匙串权限请求的问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "b5498cc590ba424f069a4327dbb0e2284b11634648273f4845f947a7a1721e84",
+      "sha256": "0e37f3cc4436bb8896e43914463753e9df0993eca555120ff77bf5296138f464",
       "size": 239
     },
     "src/asset-cache.csbin": {
-      "sha256": "b2a0e76c6cfd804482c5603e40e2659a2e1e6cf275a3c4372e372846d80667ef",
-      "size": 84051
+      "sha256": "bd75af6d4e0a1d6bafbea6e853bd887a575d2c3f8fb68df3001585ebba515869",
+      "size": 71906
     },
     "src/engine-bridge.csbin": {
-      "sha256": "60e787baf609218ed2c99d3f32fb285f7d1e6ef49145388a5d8666799033198e",
-      "size": 562000
+      "sha256": "bc5e86461228bfedcba46748294c7fae61c752a64973b3ed108ac7599a9701b7",
+      "size": 563379
     },
     "src/i18n-dict.csbin": {
-      "sha256": "cdbcd06bf95428af0d4b2b886027d4d48577ad67b298bead9a03353b13d51803",
-      "size": 15346
+      "sha256": "059c6cd5878e1433d45330ebe51365c36593976ea6b1781318f9286b5bc65a35",
+      "size": 15371
     },
     "src/main.csbin": {
-      "sha256": "0b054f95dafe8712f09dcc60b97a1d3f453b3a0934b6462178ff96a624faea92",
-      "size": 457952
+      "sha256": "1a348308d6c1a0baf85c618862b8369262a00b3407053a47f3c78b8c9209d2b1",
+      "size": 451524
     },
     "src/preload.js": {
-      "sha256": "77cb75575b5d251b6b745af92b35e8c5bc666a2156b9a3a1a78590ee2eb68aed",
-      "size": 18447
+      "sha256": "2e9e10f744ee7d2397748d6c3eda8456cf5aa5c14ba1be75cc263c2d4e328b3e",
+      "size": 18709
     },
     "src/renderer/app.js": {
-      "sha256": "48d9db92d0202d477d591dd3650ae73a9230793050bce86d9568df78eee2e303",
-      "size": 379446
+      "sha256": "7d392eab3dd29369f181c3e25efc23d85b798651178af8b095c040f7d97ad4d0",
+      "size": 354347
     },
     "src/renderer/index.html": {
       "sha256": "bcddec969cc7bcafb64d5297f709999bcff0fa9e90c76333e0ee13b68fd7da47",
@@ -44,8 +45,8 @@
       "size": 35956
     },
     "src/updater.csbin": {
-      "sha256": "5a7450a1a4933c8db7d68e79cf4e22ae84fc65ee6f8edc2d3adcc9fe1b00ae6b",
-      "size": 72035
+      "sha256": "e0f0f28a2ddd0f1cb24fb675fe0535a2e9e6f4133eef09d901c0b8941f877157",
+      "size": 63795
     }
   }
 }
