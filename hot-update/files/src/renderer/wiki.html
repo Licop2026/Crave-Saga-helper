@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>神绊百科全书 & 账号档案</title>
+  <link rel="stylesheet" href="./wiki.css">
+</head>
+<body>
+  <header class="wiki-header">
+    <div class="wiki-brand">
+      <span class="wiki-badge">百科</span>
+      <h1>神绊百科全书 & 账号档案</h1>
+      <span class="wiki-status" id="wiki-status">准备读取实时数据…</span>
+    </div>
+    <div class="wiki-head-actions">
+      <div class="slot-pills" id="wiki-slot-pills" hidden>
+        <button type="button" class="pill-btn" data-slot="1" data-active="true">账号 1</button>
+        <button type="button" class="pill-btn" data-slot="2" data-active="false">账号 2</button>
+      </div>
+      <button type="button" class="btn-ghost" id="btn-wiki-translate-page" title="一键批量翻译当前页面可见的名称、词条与说明并永久缓存">一键翻译当前页</button>
+      <button type="button" class="btn-primary" id="btn-wiki-refresh">刷新数据</button>
+    </div>
+  </header>
+
+  <div class="wiki-shell">
+    <aside class="wiki-nav">
+      <button type="button" class="nav-item" data-section="account" data-active="true">
+        <span>我的账号</span>
+        <em id="nav-cnt-account">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="characters">
+        <span>魂友图鉴</span>
+        <em id="nav-cnt-characters">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="summons">
+        <span>神器图鉴</span>
+        <em id="nav-cnt-summons">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="equipments">
+        <span>武器图鉴</span>
+        <em id="nav-cnt-equipments">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="effectSearch">
+        <span>技能反查</span>
+        <em>Buff</em>
+      </button>
+      <button type="button" class="nav-item" data-section="rings">
+        <span>洗练词条</span>
+        <em id="nav-cnt-rings">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="items">
+        <span>道具素材</span>
+        <em id="nav-cnt-items">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="events">
+        <span>活动交换所</span>
+        <em id="nav-cnt-events">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="pieces">
+        <span>碎片仓库</span>
+        <em id="nav-cnt-pieces">--</em>
+      </button>
+    </aside>
+
+    <main class="wiki-main">
+      <!-- Filter Toolbar (strictly hidden on account & guide sections) -->
+      <div class="wiki-toolbar" id="wiki-toolbar" hidden>
+        <input id="wiki-search" type="search" placeholder="搜索名称 / 武器类型 / 词条（支持中日文）…">
+        <select id="wiki-filter-attr" title="按属性筛选">
+          <option value="0">全部属性</option>
+          <option value="1">火属性</option>
+          <option value="2">水属性</option>
+          <option value="3">风属性</option>
+          <option value="4">土属性</option>
+          <option value="5">光属性</option>
+          <option value="6">暗属性</option>
+        </select>
+        <select id="wiki-filter-status-type" title="按物理/魔法/辅助/回复筛选">
+          <option value="0">全部类型</option>
+          <option value="1">物理</option>
+          <option value="2">魔法</option>
+          <option value="3">辅助</option>
+          <option value="4">回复</option>
+        </select>
+        <select id="wiki-filter-rarity" title="按稀有度/品质筛选">
+          <option value="0">全部稀有度</option>
+          <option value="4">SSR / R4</option>
+          <option value="3">SR / R3</option>
+          <option value="2">R / R2</option>
+          <option value="1">N / R1</option>
+        </select>
+        <select id="wiki-filter-owned" title="按持有状态筛选">
+          <option value="all">全部状态</option>
+          <option value="owned">仅看已持有</option>
+          <option value="unowned">仅看未持有</option>
+        </select>
+        <select id="wiki-sort-by" title="按面板排序" hidden>
+          <option value="default">默认排序</option>
+          <option value="total">战力降序</option>
+          <option value="atk">物攻降序</option>
+          <option value="matk">魔攻降序</option>
+          <option value="spd">速度降序</option>
+          <option value="hp">HP降序</option>
+        </select>
+        <span class="result-count" id="wiki-result-count">0 项</span>
+      </div>
+
+      <div class="wiki-content" id="wiki-content">
+        <div class="empty-state">正在连接游戏客户端读取最新百科数据…</div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Non-disruptive Overlay Detail Drawer (never squishes the list or search bar!) -->
+  <div class="detail-backdrop" id="detail-backdrop" hidden></div>
+  <aside class="wiki-detail" id="wiki-detail" hidden>
+    <div class="detail-head">
+      <div class="detail-hero">
+        <div class="detail-avatar-wrap" id="detail-avatar-wrap">
+          <img class="detail-avatar" id="detail-avatar" alt="" hidden>
+          <span class="avatar-fallback" id="detail-avatar-fallback">图</span>
+        </div>
+        <div class="detail-title-wrap">
+          <strong id="detail-name">--</strong>
+          <div class="detail-tags" id="detail-tags"></div>
+        </div>
+      </div>
+      <div class="detail-head-btns">
+        <button type="button" class="btn-ghost" id="btn-detail-translate" title="将技能与简介翻译为简体中文并缓存">译成中文</button>
+        <button type="button" class="btn-ghost" id="btn-detail-close" title="关闭 (Esc)">✕</button>
+      </div>
+    </div>
+    <div class="detail-body" id="detail-body"></div>
+  </aside>
+
+  <!-- Floating Bottom Compare Dock -->
+  <div class="compare-dock" id="compare-dock" hidden>
+    <div class="compare-dock-items" id="compare-dock-items"></div>
+    <div class="compare-dock-actions">
+      <button type="button" class="btn-ghost" id="btn-compare-clear">清空</button>
+      <button type="button" class="btn-primary" id="btn-compare-open">并排对比</button>
+    </div>
+  </div>
+
+  <!-- Compare Modal -->
+  <div class="compare-modal" id="compare-modal" hidden>
+    <div class="compare-modal-card">
+      <div class="detail-head">
+        <strong>横向面板与技能对比</strong>
+        <button type="button" class="btn-ghost" id="btn-compare-close">✕</button>
+      </div>
+      <div class="compare-modal-body" id="compare-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="./wiki.js"></script>
+</body>
+</html>

@@ -1,52 +1,68 @@
 {
-  "version": "2.2.7",
+  "version": "2.2.8",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T12:11:06.631Z",
+  "publishedAt": "2026-12-25T13:03:20.309Z",
   "notes": [
-    "优化点击顶栏版本号自动即时检查最新热更新（无需重启）",
-    "修复 macOS 每次重签启动弹出钥匙串权限请求的问题"
+    "修复常驻/活动 RAID 讨伐结束后卡在「レイド参加者一覧 / 次へ / レイド一覧へ」结算画面无法自动切下一场的问题",
+    "修复 Cocos 组件类名探测，恢复战斗中实时显示 Wave/Turn/Boss剩余HP 与自动 3倍速/Full Auto"
   ],
   "files": {
     "package.json": {
-      "sha256": "0e37f3cc4436bb8896e43914463753e9df0993eca555120ff77bf5296138f464",
+      "sha256": "cc5c165096e9bcba36473077d991d892ee03395f480b5208247e0f05534ab36f",
       "size": 239
     },
     "src/asset-cache.csbin": {
-      "sha256": "bd75af6d4e0a1d6bafbea6e853bd887a575d2c3f8fb68df3001585ebba515869",
-      "size": 71906
+      "sha256": "8af281c27595336f649f2760451c9eaf35bfe16eb6690892e4ebaf401639ad4a",
+      "size": 72765
     },
     "src/engine-bridge.csbin": {
-      "sha256": "bc5e86461228bfedcba46748294c7fae61c752a64973b3ed108ac7599a9701b7",
-      "size": 563379
+      "sha256": "110df307a5b6ca8ed1a20a97c4e7a9f94b27c0ae7a57b7c22b822362dd74c2a8",
+      "size": 706733
     },
     "src/i18n-dict.csbin": {
-      "sha256": "059c6cd5878e1433d45330ebe51365c36593976ea6b1781318f9286b5bc65a35",
-      "size": 15371
+      "sha256": "18f74b40d2879facf34d5cec39ca305f985014517f1d9f13f5691be24a2b5e2f",
+      "size": 15180
     },
     "src/main.csbin": {
-      "sha256": "1a348308d6c1a0baf85c618862b8369262a00b3407053a47f3c78b8c9209d2b1",
-      "size": 451524
+      "sha256": "05290707ff5a87b0cfe297c9592e09f10e0195a1e4b7a8b6907f6d3cb43cb486",
+      "size": 465468
     },
     "src/preload.js": {
-      "sha256": "2e9e10f744ee7d2397748d6c3eda8456cf5aa5c14ba1be75cc263c2d4e328b3e",
-      "size": 18709
+      "sha256": "86ae2e82459a208b0b4a5a052297843b413eafa101f38191c0e7ddaae3713955",
+      "size": 18799
     },
     "src/renderer/app.js": {
-      "sha256": "7d392eab3dd29369f181c3e25efc23d85b798651178af8b095c040f7d97ad4d0",
-      "size": 354347
+      "sha256": "e8f38a93ddc30f45bbf1978a3ab76e61766c1f29a8ef89a298c0c17791891f25",
+      "size": 357183
     },
     "src/renderer/index.html": {
-      "sha256": "bcddec969cc7bcafb64d5297f709999bcff0fa9e90c76333e0ee13b68fd7da47",
-      "size": 64462
+      "sha256": "101c5a10953bc7f9a57b22094134314e023cb003df76ff8dfb74f1589780d29c",
+      "size": 64984
     },
     "src/renderer/styles.css": {
       "sha256": "e83b77d246c0faaa2aa02be4c357e1fea5aea74f1ef49dbf851d11d5f547bf91",
       "size": 35956
     },
+    "src/renderer/wiki.css": {
+      "sha256": "0813cb63c7d167ccf26d6e6c502b17f6fe8bb211a72a2e9e09dabd34a4ef062b",
+      "size": 15668
+    },
+    "src/renderer/wiki.html": {
+      "sha256": "c15d0a414d381fb62de2953e794899c15f3388508414562a88aa394efcb1f933",
+      "size": 6980
+    },
+    "src/renderer/wiki.js": {
+      "sha256": "7e6845f8b743ac89879747a06a1af3f16b2b7ceb1b0b2b9110775389430679c5",
+      "size": 249436
+    },
     "src/updater.csbin": {
-      "sha256": "e0f0f28a2ddd0f1cb24fb675fe0535a2e9e6f4133eef09d901c0b8941f877157",
-      "size": 63795
+      "sha256": "c03f5a634fd6e4ff64747421945e1ee1b00a4c1ed1f7ed50e89cce569a74b2b8",
+      "size": 73231
+    },
+    "src/wiki-preload.js": {
+      "sha256": "e9882e5c7e1f4c455a563422ab1b0410f7f5cb321bafb05827a31b2e575045eb",
+      "size": 8950
     }
   }
 }
