@@ -1,38 +1,38 @@
 {
-  "version": "2.2.1",
+  "version": "2.2.2",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T09:36:17.142Z",
+  "publishedAt": "2026-12-25T10:27:00.034Z",
   "notes": [
-    "v2.2.1 加固热更新"
+    "修复已知问题并提升运行稳定性（加固版加密热更新）"
   ],
   "files": {
     "package.json": {
-      "sha256": "919d6dda16e0068382afbc170850b1d5170ab4ae73cfce6c960745a89095fc99",
+      "sha256": "588e1c9828008e93327ec1ea137c476b38e8f2fda76159b14c621747b08f0163",
       "size": 239
     },
     "src/engine-bridge.csbin": {
-      "sha256": "d5f6f784e01e4d805fc53d11d9a091e760c68a98a19355bb801e03dc283cff61",
-      "size": 522868
+      "sha256": "636fe5d0fdac99d150949eb0f42f801b924a07ee09aa64677ad44c69dc05e461",
+      "size": 519032
     },
     "src/i18n-dict.csbin": {
-      "sha256": "2a258e174e8323d9be8ef65de9845fb31f56c61906886ff7ea353b0f9e2cd48a",
-      "size": 15266
+      "sha256": "7013ff779e6ee670405923731f0ea07509cd879425cfe77cc9b59c7451c2aa3f",
+      "size": 15334
     },
     "src/main.csbin": {
-      "sha256": "f0459b48ddfa831c0070ce8680225e1db14f3c66852db6564b5a360563cb0d0d",
-      "size": 447012
+      "sha256": "acb3bd5a717b2ecb2ac3696d04f4e3d2656f50eb787df10b00474190f986ac89",
+      "size": 438102
     },
     "src/preload.js": {
-      "sha256": "09eed2ee4b9cefb221de9aec5594d62c84444107ad29bbbd1a28531d30f8c090",
-      "size": 17772
+      "sha256": "d5820bde656cb23cca797cea8e652bcb06219817b4fc5b489ef66b2fb161f6e9",
+      "size": 17855
     },
     "src/renderer/app.js": {
-      "sha256": "d4b8bde4eac8f5486a87c791bb35e6ea0cccf187f260f04327236879213e6fe4",
-      "size": 339623
+      "sha256": "ce23eb991168465b0b70dca5f5a0f36134b70ac7c2b49731ad208b3081064794",
+      "size": 343921
     },
     "src/renderer/index.html": {
-      "sha256": "8c1ce5992f4f502fe100bfcc0451b20eb6de5f07e580eaccc2330021ba1d36c9",
+      "sha256": "2bacbdc9691321cf88e9d56025799b35c17724f13d118b599e010f5da6a5b87c",
       "size": 61330
     },
     "src/renderer/styles.css": {
@@ -40,8 +40,8 @@
       "size": 35956
     },
     "src/updater.csbin": {
-      "sha256": "211811be6e2d33a4ce398aa8014e3cc64ffa7dfd4a869563da3096c04d8fa8a0",
-      "size": 72106
+      "sha256": "76576db8f29e80e9bb212446091a616a5b4f93f4b8fcd627d6b6770ace461fcc",
+      "size": 70221
     }
   }
 }
