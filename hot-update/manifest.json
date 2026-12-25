@@ -1,43 +1,44 @@
 {
-  "version": "2.2.22",
+  "version": "2.2.23",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T15:40:37.531Z",
+  "publishedAt": "2026-12-25T16:04:55.067Z",
   "notes": [
-    "修复点击「一键预下载」时因函数名拼写导致未触发后台下载的 Bug"
+    "新增「仗魂锻霸扫荡」日常模块（默认关闭，自动挑最高已通可跳过关卡扫荡剩余次数，遵守 AP 预留，绝不耗石）",
+    "修复百科全书在线翻译因共享代理节点被 Google 限流导致失败的问题（Node 原生直连 MyMemory 自动兜底）"
   ],
   "files": {
     "package.json": {
-      "sha256": "36200970417c974d82390bb3f27effbcad435d853f84938004816b0579e89624",
+      "sha256": "a6215416f3dfcee10d5e8bffeeeed89edd20a5ec79b77474abbb9b44e8ef53cb",
       "size": 240
     },
     "src/asset-cache.csbin": {
-      "sha256": "82d0186d0a2ef2dba3d0b394f199641e9e1d7f0a16f315afbd4cb0f0e2c5397c",
-      "size": 82003
+      "sha256": "ab11d19e0311bb8167ca56511266b1ce544c0cd1d44670befb560be787b15677",
+      "size": 95675
     },
     "src/engine-bridge.csbin": {
-      "sha256": "8027a1afef3f280f7ed30beb6380ae24d8653bf6a6456c768bbfa701cf9da101",
-      "size": 830793
+      "sha256": "059ffdec552f5e4d31741057138b4423e2db566aeb96efefee5dc4ed88e04716",
+      "size": 850138
     },
     "src/i18n-dict.csbin": {
-      "sha256": "e6c488a70a910d89f70fa0fe57f70b09010b4f77e2098569ffa7999199a83a9c",
-      "size": 14851
+      "sha256": "2b47ece272ee74f77ea41e3c793823f5329d6370da0073668233b683efa65354",
+      "size": 14776
     },
     "src/main.csbin": {
-      "sha256": "fe2583f79fff635fa9ebecb3ffa1f958555aacf0675dea6863b0c2dfcca12dfb",
-      "size": 547141
+      "sha256": "d41dd503d1a46083aef756d75a7a131574cd09488ea3509bee97c5c5307efde6",
+      "size": 565460
     },
     "src/preload.js": {
-      "sha256": "97ccca68c63bf8407ef8eb5a1961411a402cf7e6937d19d3393e0e1ad42495c1",
-      "size": 19437
+      "sha256": "4ba296dbbd82674cb669133a4095c44d9cee10cc8d3adb1fc92644e6ed511778",
+      "size": 19213
     },
     "src/renderer/app.js": {
-      "sha256": "1ca8a564f1608f36e22e2ef0e81920e6198c09e69dc1ac4fbe81092607806dbd",
-      "size": 408497
+      "sha256": "7409257e7e62c53d1ce0432f484dd847f61ebf90e29036a5e20ad14291329a60",
+      "size": 398808
     },
     "src/renderer/index.html": {
-      "sha256": "7346d624d9e3efe2aa354fa00a1e0d4b37d2eb7f9962b476fbb56ee93d666ef5",
-      "size": 70777
+      "sha256": "e64e3b91a3c98b6e9857513772473e7185c1cf7ce7b108f4e316e16f3e1db9c9",
+      "size": 71316
     },
     "src/renderer/styles.css": {
       "sha256": "604a3127e0b1f11361b141e866a6e985085e2adb00dfb0630ae4f8d012c06316",
@@ -52,16 +53,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "38445d1a40cd1b5d28668cc626c0ac3d53cdfd433f3d4ee49f221e9382307243",
-      "size": 329261
+      "sha256": "f5c0f3029288a94218cf4391ce6ba1dba3df443c108101c3929efd6ec753bd92",
+      "size": 334303
     },
     "src/updater.csbin": {
-      "sha256": "b4feeaa7f2b59eab759f6c68068351c7c37ff691adce9c2d0b9e9522fb53b8f9",
-      "size": 68203
+      "sha256": "c8b11fbd537be448d766a62bf56b796d477f121dfb5260e8bc294c48e8beed88",
+      "size": 73086
     },
     "src/wiki-preload.js": {
-      "sha256": "e3a89a53f038cc57572efce82eb87548ca3a67e8378d823f282548954541939c",
-      "size": 10014
+      "sha256": "5fe4dea95759a286665cee8391096c502e3fa65a2db4e52860b790a068efa7c8",
+      "size": 10080
     }
   }
 }
