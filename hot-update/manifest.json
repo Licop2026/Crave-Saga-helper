@@ -1,48 +1,52 @@
 {
-  "version": "2.2.3",
+  "version": "2.2.4",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-25T10:58:18.061Z",
+  "publishedAt": "2026-12-25T11:44:50.959Z",
   "notes": [
-    "新增日常功能：每日答题自动作答、VIP 每日奖励领取、活动每日限次关自动清",
-    "支持 v2.2.1 / v2.2.2 加固版一键加密热更新，无需重下完整包"
+    "新增游戏静态资源本地永久缓存（双开共享，进共斗0ms秒开）",
+    "新增共斗/全量静态资源后台一键预下载（支持断点续传与缓存统计）"
   ],
   "files": {
     "package.json": {
-      "sha256": "426bd5413d3606a37a50c37e62372ad27b7e3102244434877b5b73daccf561c0",
+      "sha256": "5226623315e38552689d2bfb0ff11ff0bedd18c70d216f39f3296858e09323ff",
       "size": 239
     },
+    "src/asset-cache.csbin": {
+      "sha256": "b90b83e9f8cb742ca32b37fac239216799a9242db9f7dc242b29f76e0259ab88",
+      "size": 76171
+    },
     "src/engine-bridge.csbin": {
-      "sha256": "f865631fd8231b1e097449af6092571f961d00c4c4265518a142968b4db803c5",
-      "size": 561215
+      "sha256": "df946526be6971ec1598ec7f8b56f459257305bcea8b93fff4cef302743956b5",
+      "size": 568979
     },
     "src/i18n-dict.csbin": {
-      "sha256": "9245d5ee75fc6e71e715da2ed3e5b781e0ce37e0b3e583f440cf4cdeb159cedc",
-      "size": 15221
+      "sha256": "6be31ab758ddd38c74344456cabc04e3214c29f2fd37481a38384d648d3b77a8",
+      "size": 15202
     },
     "src/main.csbin": {
-      "sha256": "ccdb48d4e7f95a764c784063e1a03877f2c870e2f6341103a63c029264fc43f0",
-      "size": 463225
+      "sha256": "b951791ef67b3c816030f3204bf8d49173e977ca3de2180353e6e63138cfd95d",
+      "size": 481193
     },
     "src/preload.js": {
-      "sha256": "957f1305e4ee0c4a5706278331f3ae9fbfcace0197949ea479b85421c8b99c26",
-      "size": 17208
+      "sha256": "bbfbaec057f2f298311c7b9184a14100d85b3f4cb41023cde8343b535963bcfa",
+      "size": 18329
     },
     "src/renderer/app.js": {
-      "sha256": "11e75b608497ac3076806a977ea05118042eee0e4bb8f9c279c3386a3293dc6c",
-      "size": 370205
+      "sha256": "68bdbf54b28200a65a69f281aaa414caf664715e082fe074ab8b0aebf0287389",
+      "size": 367780
     },
     "src/renderer/index.html": {
-      "sha256": "ca8da36603bb0c2720961ee0e3eb3f48f12965a32a0af4684c2b050b975a9335",
-      "size": 62829
+      "sha256": "bcddec969cc7bcafb64d5297f709999bcff0fa9e90c76333e0ee13b68fd7da47",
+      "size": 64462
     },
     "src/renderer/styles.css": {
       "sha256": "e83b77d246c0faaa2aa02be4c357e1fea5aea74f1ef49dbf851d11d5f547bf91",
       "size": 35956
     },
     "src/updater.csbin": {
-      "sha256": "33f00e478ae319e9f878412085fa935b50deb0920a9b2b84e0c08669e501b099",
-      "size": 73304
+      "sha256": "d3b268879a864f75e2a7689491b65d18edede7b30d5de915b2da800a87bb6791",
+      "size": 66202
     }
   }
 }

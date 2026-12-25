@@ -208,6 +208,31 @@
 
         <div class="ring-install-section">
           <div class="ring-section-head">
+            <span class="field-caption">游戏资源缓存加速 &amp; 共斗预下载</span>
+            <span class="ring-slot-hint" id="asset-cache-hint">统计中…</span>
+          </div>
+          <label class="check-line wide" title="自动将日服静态资源（图片、Spine、特效、音频）永久缓存至本地硬盘，主副双号共享，进共斗 0ms 秒加载">
+            <input type="checkbox" id="opt-assetCacheEnabled" checked>
+            <span>开启静态资源本地永久缓存（双开共享，省梯子防卡顿）</span>
+          </label>
+          <div class="field-grid compact" style="margin-top:6px;">
+            <label class="wide">
+              <span>预下载范围（需先进入游戏主页，支持断点续传）</span>
+              <select id="asset-preload-scope">
+                <option value="raid">共斗与战斗核心资源（推荐，专治进共斗卡加载）</option>
+                <option value="all">全量静态资源（不含视频，彻底告别加载条）</option>
+              </select>
+            </label>
+          </div>
+          <p class="section-desc" id="asset-preload-status" hidden style="margin-top:6px;margin-bottom:0;"></p>
+          <div class="drawer-actions" style="margin-top:8px;">
+            <button class="ghost-btn" id="btn-asset-clear" title="清空本地已缓存的游戏静态资源文件">清空缓存</button>
+            <button class="primary-btn compact-primary" id="btn-asset-preload">一键预下载</button>
+          </div>
+        </div>
+
+        <div class="ring-install-section">
+          <div class="ring-section-head">
             <span class="field-caption">底层汉化与翻译引擎</span>
             <span class="ring-slot-hint" id="cn-stats-hint">离线 -- · 缓存 --</span>
           </div>
