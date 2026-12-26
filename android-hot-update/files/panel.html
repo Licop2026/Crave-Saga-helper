@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>神绊日服助手</title>
+  <style>
+    :root {
+      --bg-deep: #07101f;
+      --bg-card: #0d1a30;
+      --bg-elev: #132542;
+      --border: rgba(56, 189, 248, 0.22);
+      --border-gold: rgba(245, 196, 81, 0.42);
+      --crystal: #38bdf8;
+      --gold: #f5c451;
+      --text: #eef6ff;
+      --muted: #8fa6c4;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      background: var(--bg-deep); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      font-size: 14px; overflow: hidden;
+    }
+
+    .app {
+      display: flex; flex-direction: column; height: 100%;
+      border-top: 1px solid var(--border-gold);
+    }
+
+    .header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 11px 14px 9px;
+      background: linear-gradient(180deg, #10213d 0%, #091529 100%);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .title-wrap { display: flex; align-items: center; gap: 8px; }
+    .brand {
+      font-size: 15.5px; font-weight: 700; letter-spacing: 0.4px;
+      background: linear-gradient(90deg, #fff5d6, var(--gold));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .badge {
+      font-size: 11px; padding: 2px 7px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted); background: rgba(15, 29, 52, 0.8);
+    }
+    .badge.ready { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+
+    .btn-close {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
+      border-radius: 8px; padding: 5px 11px; font-size: 13px; font-weight: 600;
+    }
+
+    .status-strip {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      padding: 7px 12px; background: #0a162b; border-bottom: 1px solid var(--border);
+    }
+    .stat {
+      background: var(--bg-card); border: 1px solid rgba(56, 189, 248, 0.14);
+      border-radius: 8px; padding: 5px 6px; text-align: center;
+    }
+    .stat-k { font-size: 10px; color: var(--muted); display: block; }
+    .stat-v { font-size: 13px; font-weight: 700; color: var(--text); margin-top: 2px; display: block; }
+    .stat-v.gold { color: var(--gold); }
+    .stat-v.cyan { color: var(--crystal); }
+
+    .run-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; background: rgba(56, 189, 248, 0.13);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .run-banner.show { display: flex; }
+    .run-text {
+      font-size: 12px; color: #dbeafe; flex: 1;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .btn-stop {
+      border: none; background: #dc2626; color: #fff; font-weight: 700;
+      border-radius: 7px; padding: 5px 12px; font-size: 12px; flex-shrink: 0;
+    }
+
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      background: #091426; border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      border: none; background: transparent; color: var(--muted);
+      padding: 10px 4px; font-size: 12.5px; font-weight: 600;
+      border-bottom: 2px solid transparent;
+    }
+    .tab.active {
+      color: var(--gold); border-bottom-color: var(--gold);
+      background: rgba(245, 196, 81, 0.06);
+    }
+
+    .content {
+      flex: 1; overflow-y: auto; padding: 11px 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .pane { display: none; }
+    .pane.active { display: block; }
+
+    .primary-btn {
+      width: 100%; border: 1px solid var(--border-gold);
+      background: linear-gradient(135deg, #1b4d89 0%, #123363 100%);
+      color: #fff6db; font-size: 14.5px; font-weight: 700;
+      padding: 12px; border-radius: 11px; margin-bottom: 10px;
+      box-shadow: 0 4px 14px rgba(14, 116, 144, 0.25);
+    }
+    .primary-btn.secondary {
+      background: linear-gradient(135deg, #1a3a66 0%, #0f2547 100%);
+      border-color: rgba(56, 189, 248, 0.4);
+      margin-bottom: 0;
+    }
+    .primary-btn:disabled { opacity: 0.45; }
+
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 11px; padding: 10px 12px; margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 12px; font-weight: 700; color: var(--crystal);
+      margin-bottom: 8px; letter-spacing: 0.3px;
+    }
+
+    .task-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 7px;
+    }
+    .check-item {
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(19, 37, 66, 0.55); border: 1px solid rgba(56, 189, 248, 0.14);
+      border-radius: 8px; padding: 7.5px 9px; font-size: 12.5px;
+    }
+    .check-item input { width: 16px; height: 16px; accent-color: var(--crystal); margin: 0; }
+    .check-item.running { border-color: var(--crystal); }
+    .check-item.done { border-color: rgba(52, 211, 153, 0.5); }
+    .check-item.failed { border-color: rgba(248, 113, 113, 0.6); }
+
+    .field-row {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .field-row:last-child { border-bottom: none; }
+    .field-label { font-size: 13px; color: var(--text); }
+    .field-sub { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+
+    select {
+      background: var(--bg-elev); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 9px; font-size: 13px; min-width: 118px;
+    }
+
+    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .pill {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--muted);
+      border-radius: 999px; padding: 6px 11px; font-size: 12px; font-weight: 600;
+    }
+    .pill.on {
+      background: rgba(56, 189, 248, 0.22); border-color: var(--crystal); color: #e0f2fe;
+    }
+
+    .switch-row {
+      display: flex; align-items: center; justify-content: space-between; padding: 6px 0;
+    }
+    .switch-row input { width: 18px; height: 18px; accent-color: var(--crystal); }
+
+    .safe-note {
+      font-size: 11.5px; color: var(--muted); line-height: 1.55;
+      background: rgba(245, 196, 81, 0.08); border: 1px solid rgba(245, 196, 81, 0.24);
+      border-radius: 9px; padding: 8px 10px; margin-bottom: 10px;
+    }
+    .safe-note b { color: #fde68a; }
+
+    .tp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .tp-btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
+      border-radius: 8px; padding: 8px 4px; font-size: 12px; font-weight: 600;
+    }
+
+    .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tool-btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
+      border-radius: 9px; padding: 9.5px 8px; font-size: 12.5px; font-weight: 600;
+    }
+    .tool-btn.gold { border-color: var(--border-gold); color: #fff2cc; }
+
+    .log-box {
+      background: #050c18; border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px; max-height: 210px; overflow-y: auto;
+      font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; line-height: 1.5;
+    }
+    .log-line { padding: 2px 0; border-bottom: 1px dashed rgba(255, 255, 255, 0.04); word-break: break-all; }
+    .log-line.success { color: var(--ok); }
+    .log-line.warn { color: var(--warn); }
+    .log-line.error { color: var(--err); }
+    .log-line.skip { color: #94a3b8; }
+    .log-line.info { color: #cbd5e1; }
+
+    .toast-bar {
+      display: none;
+      margin: 8px 12px 0;
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.16);
+      color: #d1fae5;
+      word-break: break-word;
+    }
+    .toast-bar.show { display: block; }
+    .toast-bar.warn {
+      border-color: rgba(251, 191, 36, 0.5);
+      background: rgba(245, 158, 11, 0.16);
+      color: #fef3c7;
+    }
+    .toast-bar.error {
+      border-color: rgba(248, 113, 113, 0.55);
+      background: rgba(239, 68, 68, 0.18);
+      color: #fee2e2;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title-wrap">
+        <span class="brand" id="brand-title">神绊日服助手 v3.0.1</span>
+        <span class="badge" id="engine-badge">等待引擎</span>
+      </div>
+      <button class="btn-close" id="btn-close">收起</button>
+    </div>
+
+    <div class="status-strip">
+      <div class="stat"><span class="stat-k">当前场景</span><span class="stat-v" id="st-scene">-</span></div>
+      <div class="stat"><span class="stat-k">体力 AP</span><span class="stat-v cyan" id="st-ap">-</span></div>
+      <div class="stat"><span class="stat-k">救援 BP</span><span class="stat-v cyan" id="st-bp">-</span></div>
+      <div class="stat"><span class="stat-k">神绊石</span><span class="stat-v gold" id="st-gem">-</span></div>
+    </div>
+
+    <div class="run-banner" id="run-banner">
+      <span class="run-text" id="run-text">运行中…</span>
+      <button class="btn-stop" id="btn-stop">停止</button>
+    </div>
+
+    <div class="toast-bar" id="toast-bar"></div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="daily">一键日常</button>
+      <button class="tab" data-tab="raid">RAID</button>
+      <button class="tab" data-tab="extra">推图挖矿</button>
+      <button class="tab" data-tab="tools">快捷日志</button>
+    </div>
+
+    <div class="content">
+      <!-- TAB 1: DAILY -->
+      <div class="pane active" id="pane-daily">
+        <button class="primary-btn" id="btn-run-daily">一键执行选中日常</button>
+
+        <div class="card">
+          <div class="card-title">日常项目勾选（零神绊石消耗）</div>
+          <div class="task-grid" id="daily-task-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">日常补充设置</div>
+          <label class="switch-row">
+            <span>日常训练自动吃 AP 药<span class="field-sub">最多 5 瓶，绝不花神绊石</span></span>
+            <input type="checkbox" id="opt-dailyUseApPotion" />
+          </label>
+        </div>
+
+        <div class="safe-note">
+          <b>安全保护</b>：绝不消耗神绊石买体力/复活；狗粮清理仅卖 N+R（不动 SSR+）；礼物箱自动跳过体力防溢出。
+        </div>
+      </div>
+
+      <!-- TAB 2: RAID -->
+      <div class="pane" id="pane-raid">
+        <button class="primary-btn" id="btn-run-raid">开始 RAID 自动挂机</button>
+
+        <div class="card">
+          <div class="card-title">RAID 基础设置</div>
+          <div class="field-row">
+            <span class="field-label">RAID 分类</span>
+            <select id="opt-raidCategory">
+              <option value="auto">智能（优先活动）</option>
+              <option value="event">仅活动 RAID</option>
+              <option value="regular">仅常驻 RAID</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">参战模式</span>
+            <select id="opt-raidMode">
+              <option value="rescue">自动抢救援车</option>
+              <option value="host">自动自发</option>
+              <option value="both">先自发后抢车</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">救援来源</span>
+            <select id="opt-raidRescueSource">
+              <option value="all">全部救援</option>
+              <option value="guild">仅公会救援</option>
+              <option value="friend">仅好友救援</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">场次上限</span>
+            <select id="opt-raidMaxBattles">
+              <option value="10">10 场</option>
+              <option value="20">20 场</option>
+              <option value="50">50 场</option>
+              <option value="100">100 场</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">切后台车策略</span>
+            <select id="opt-raidSwitchTurn">
+              <option value="0">打到底</option>
+              <option value="1">1 回合切车</option>
+              <option value="2">2 回合切车</option>
+              <option value="3">3 回合切车</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">目标难度（多选）</div>
+          <div class="pill-group" id="raid-diff-group">
+            <button type="button" class="pill" data-diff="10">EASY</button>
+            <button type="button" class="pill" data-diff="20">NORMAL</button>
+            <button type="button" class="pill" data-diff="30">HARD</button>
+            <button type="button" class="pill" data-diff="40">EXTRA</button>
+            <button type="button" class="pill" data-diff="41">EX+</button>
+            <button type="button" class="pill" data-diff="50">HELL</button>
+            <button type="button" class="pill" data-diff="60">ULTRA</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">药水与求援</div>
+          <label class="switch-row">
+            <span>自动吃 BP 药（上限 5 瓶）</span>
+            <input type="checkbox" id="opt-raidUseBpPotion" />
+          </label>
+          <label class="switch-row">
+            <span>自发自动吃 AP 药（上限 3 瓶）</span>
+            <input type="checkbox" id="opt-raidUseApPotion" />
+          </label>
+          <label class="switch-row">
+            <span>进场自动发救援请求</span>
+            <input type="checkbox" id="opt-raidAutoRescue" />
+          </label>
+        </div>
+      </div>
+
+      <!-- TAB 3: QUEST PUSH & STORY MINING -->
+      <div class="pane" id="pane-extra">
+        <div class="card">
+          <div class="card-title">自动推图（自动跳过剧情 · 败北安全停止）</div>
+          <div class="field-row">
+            <span class="field-label">推图目标</span>
+            <select id="opt-pushTarget">
+              <option value="main_normal">主线 NORMAL</option>
+              <option value="main_hard">主线 HARD</option>
+              <option value="event">当前活动关卡</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">本次推进上限</span>
+            <select id="opt-pushMaxStages">
+              <option value="10">10 场</option>
+              <option value="15">15 场</option>
+              <option value="30">30 场</option>
+              <option value="50">50 场</option>
+            </select>
+          </div>
+          <label class="switch-row">
+            <span>体力不足自动吃 AP 药（上限 5 瓶）</span>
+            <input type="checkbox" id="opt-pushUseApPotion" />
+          </label>
+          <button class="primary-btn" id="btn-run-push" style="margin-top:8px;margin-bottom:0;">开始自动推图</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">未读剧情挖矿（自动领神绊石）</div>
+          <div class="field-row">
+            <span class="field-label">当前可挖未读剧情</span>
+            <span class="field-label" id="st-unread" style="color:var(--gold);font-weight:700;">-</span>
+          </div>
+          <div class="field-row">
+            <span class="field-label">单次挖取上限</span>
+            <select id="opt-miningLimit">
+              <option value="15">15 篇</option>
+              <option value="25">25 篇</option>
+              <option value="50">50 篇</option>
+              <option value="100">100 篇</option>
+            </select>
+          </div>
+          <button class="primary-btn secondary" id="btn-run-mining" style="margin-top:8px;">一键挖未读剧情领石</button>
+        </div>
+      </div>
+
+      <!-- TAB 4: SHORTCUTS & LOGS -->
+      <div class="pane" id="pane-tools">
+        <div class="card">
+          <div class="card-title">场景快捷直达</div>
+          <div class="tp-grid">
+            <button class="tp-btn" data-tp="HOME">主页</button>
+            <button class="tp-btn" data-tp="SHOP">商店</button>
+            <button class="tp-btn" data-tp="DAILY_QUEST">日常本</button>
+            <button class="tp-btn" data-tp="HARVEST">欧特</button>
+            <button class="tp-btn" data-tp="RAID">RAID</button>
+            <button class="tp-btn" data-tp="GUILD">公会</button>
+            <button class="tp-btn" data-tp="MISSION">任务</button>
+            <button class="tp-btn" data-tp="PRESENT">礼物箱</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">懒人辅助（一键生效）</div>
+          <label class="switch-row">
+            <span>游戏界面离线中文汉化<span class="field-sub">使用内置官译词库，零网络与 API 开销</span></span>
+            <input type="checkbox" id="opt-cnPatchEnabled" />
+          </label>
+          <label class="switch-row">
+            <span>挂机省电模式（15 FPS）<span class="field-sub">显著降低手机发热与耗电，挂机推荐开启</span></span>
+            <input type="checkbox" id="opt-powerSaverMode" />
+          </label>
+          <label class="switch-row">
+            <span>挂机时保持屏幕常亮<span class="field-sub">防止锁屏暂停自动化脚本</span></span>
+            <input type="checkbox" id="opt-keepScreenOn" />
+          </label>
+          <div class="tool-grid" style="margin-top:8px;">
+            <button class="tool-btn gold" id="btn-deck-six">一键六属性配队</button>
+            <button class="tool-btn gold" id="btn-deck-event">组建活动加成队</button>
+            <button class="tool-btn gold" id="btn-deck-upgrade" style="grid-column:span 2;">一键升级当前主队（魂友/神器/武器）</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">页面、版本与热更新</div>
+          <div class="field-row">
+            <span class="field-label">游戏站点版本<span class="field-sub">R18 版支持挖寝室剧情，双版本账号互通</span></span>
+            <select id="opt-siteEdition">
+              <option value="all_ages">DMM 全年龄版</option>
+              <option value="r18">FANZA R18 版</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.1</span>
+          </div>
+          <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
+            <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
+            <button class="tool-btn" id="btn-hot-rollback">回退内置版</button>
+          </div>
+          <div class="safe-note" style="margin-bottom:8px;">
+            <b>登录提示</b>：Google 会风控拦截 App 内置浏览器登录，推荐直接用 <b>DMM 邮箱 + 密码</b>登录（如原用 Google 注册，可先在手机 Chrome 进 DMM 官网设个密码，之后在助手登录一次即可永久记住）。
+          </div>
+          <div class="tool-grid">
+            <button class="tool-btn" id="btn-reload">刷新游戏页面</button>
+            <button class="tool-btn" id="btn-login">打开 DMM 登录页</button>
+            <button class="tool-btn" id="btn-clear-cache" style="grid-column:span 2;">清除资源缓存并重进</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">实时运行日志</div>
+          <div class="log-box" id="log-box"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const bridge = () => window.AndroidPanelBridge;
+
+    const DAILY_ITEMS = [
+      ['freeGemShop', '免费神绊石'],
+      ['vipReward', 'VIP 奖励'],
+      ['dailyQuiz', '每日答题'],
+      ['freeGacha', '每日免费抽'],
+      ['goldShop', '金币商店'],
+      ['guildCheer', '公会应援'],
+      ['dailyTraining', '日常训练'],
+      ['growthQuest', '仗魂锻霸'],
+      ['eventDailyQuests', '活动每日关'],
+      ['harvest', '欧特房间'],
+      ['expedition', '远征派遣'],
+      ['missions', '任务领奖'],
+      ['battlePass', '通行证领奖'],
+      ['eventBoxGacha', '活动箱子抽完'],
+      ['equipSale', '清理狗粮武器'],
+      ['presents', '安全领礼物箱'],
+    ];
+
+    let config = {
+      tasks: {
+        freeGemShop: true,
+        vipReward: true,
+        dailyQuiz: true,
+        freeGacha: true,
+        goldShop: true,
+        guildCheer: true,
+        dailyTraining: true,
+        growthQuest: false,
+        eventDailyQuests: false,
+        harvest: true,
+        expedition: true,
+        missions: true,
+        battlePass: true,
+        eventBoxGacha: false,
+        equipSale: false,
+        presents: false,
+      },
+      options: {
+        dailyUseApPotion: false,
+        maxApPotions: 5,
+        raidCategory: 'auto',
+        raidMode: 'rescue',
+        raidRescueSource: 'all',
+        raidMaxBattles: 20,
+        raidSwitchTurn: 0,
+        raidDifficulties: [20, 30, 40, 41, 50, 60],
+        raidUseBpPotion: true,
+        raidMaxBpPotions: 5,
+        raidUseApPotion: true,
+        raidMaxApPotions: 3,
+        raidAutoRescue: true,
+        pushTarget: 'main_normal',
+        pushMaxStages: 15,
+        pushUseApPotion: true,
+        miningLimit: 25,
+      },
+      keepScreenOn: true,
+      cnPatchEnabled: false,
+      powerSaverMode: false,
+      siteEdition: 'all_ages',
+    };
+
+    let runningState = { active: false, mode: null, progressText: '', taskStatuses: {} };
+    let logs = [];
+
+    function $(id) { return document.getElementById(id); }
+
+    function saveConfig() {
+      try {
+        const b = bridge();
+        if (b && b.saveConfig) b.saveConfig(JSON.stringify(config));
+      } catch {}
+    }
+
+    function sendCommand(action, extra) {
+      try {
+        const b = bridge();
+        if (b && b.sendCommand) b.sendCommand(JSON.stringify({ action, ...(extra || {}) }));
+      } catch {}
+    }
+
+    function renderDailyTasks() {
+      const grid = $('daily-task-grid');
+      grid.innerHTML = '';
+      for (const [key, label] of DAILY_ITEMS) {
+        const st = (runningState.taskStatuses && runningState.taskStatuses[key]) || '';
+        const item = document.createElement('label');
+        item.className = 'check-item ' + st;
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = Boolean(config.tasks[key]);
+        cb.addEventListener('change', () => {
+          config.tasks[key] = cb.checked;
+          saveConfig();
+        });
+        const span = document.createElement('span');
+        span.textContent = label;
+        item.appendChild(cb);
+        item.appendChild(span);
+        grid.appendChild(item);
+      }
+    }
+
+    function syncFormFromConfig() {
+      renderDailyTasks();
+      $('opt-dailyUseApPotion').checked = Boolean(config.options.dailyUseApPotion);
+      $('opt-raidCategory').value = config.options.raidCategory || 'auto';
+      $('opt-raidMode').value = config.options.raidMode || 'rescue';
+      $('opt-raidRescueSource').value = config.options.raidRescueSource || 'all';
+      $('opt-raidMaxBattles').value = String(config.options.raidMaxBattles || 20);
+      $('opt-raidSwitchTurn').value = String(config.options.raidSwitchTurn || 0);
+      $('opt-raidUseBpPotion').checked = config.options.raidUseBpPotion !== false;
+      $('opt-raidUseApPotion').checked = config.options.raidUseApPotion !== false;
+      $('opt-raidAutoRescue').checked = config.options.raidAutoRescue !== false;
+      $('opt-pushTarget').value = config.options.pushTarget || 'main_normal';
+      $('opt-pushMaxStages').value = String(config.options.pushMaxStages || 15);
+      $('opt-pushUseApPotion').checked = config.options.pushUseApPotion !== false;
+      $('opt-miningLimit').value = String(config.options.miningLimit || 25);
+      $('opt-keepScreenOn').checked = config.keepScreenOn !== false;
+      $('opt-cnPatchEnabled').checked = Boolean(config.cnPatchEnabled);
+      $('opt-powerSaverMode').checked = Boolean(config.powerSaverMode);
+      $('opt-siteEdition').value = config.siteEdition === 'r18' ? 'r18' : 'all_ages';
+
+      const diffs = new Set((config.options.raidDifficulties || [20, 30, 40, 41, 50, 60]).map(Number));
+      for (const btn of document.querySelectorAll('#raid-diff-group .pill')) {
+        btn.classList.toggle('on', diffs.has(Number(btn.dataset.diff)));
+      }
+    }
+
+    function renderSnapshot(snap) {
+      const ready = Boolean(snap && snap.ready);
+      const badge = $('engine-badge');
+      badge.textContent = ready ? (snap.loggedIn === false ? '待进游戏' : '引擎已连接') : '等待引擎';
+      badge.classList.toggle('ready', ready && snap.loggedIn !== false);
+
+      const placeLabel = (snap && snap.place && snap.place.label) || (snap && (snap.sceneLabel || snap.scene)) || '-';
+      $('st-scene').textContent = placeLabel;
+
+      const p = snap && snap.player;
+      if (p && typeof p.ap === 'number') {
+        $('st-ap').textContent = `${p.ap}/${p.maxAp || 0}`;
+      } else {
+        $('st-ap').textContent = '-';
+      }
+      if (p && typeof p.bp === 'number') {
+        $('st-bp').textContent = `${p.bp}/${p.maxBp || 5}`;
+      } else {
+        $('st-bp').textContent = '-';
+      }
+      if (p && typeof p.totalGem === 'number') {
+        $('st-gem').textContent = p.totalGem.toLocaleString();
+      } else {
+        $('st-gem').textContent = '-';
+      }
+
+      const b = snap && snap.badges;
+      const unreadEl = $('st-unread');
+      if (unreadEl) {
+        if (b && typeof b.unreadStories === 'number') {
+          const g = b.unreadStoryGems ? `（约 +${b.unreadStoryGems} 石）` : '';
+          const adultNote = b.skippedAdultStories > 0 ? ` · 另有 ${b.skippedAdultStories} 篇 R18` : '';
+          unreadEl.textContent = `${b.unreadStories} 篇${g}${adultNote}`;
+        } else {
+          unreadEl.textContent = '-';
+        }
+      }
+    }
+
+    function renderRunning(rs) {
+      runningState = rs || { active: false };
+      const busy = Boolean(runningState.active);
+      $('run-banner').classList.toggle('show', busy);
+      $('run-text').textContent = runningState.progressText || '任务运行中…';
+      $('btn-run-daily').disabled = busy;
+      $('btn-run-raid').disabled = busy;
+      $('btn-run-push').disabled = busy;
+      $('btn-run-mining').disabled = busy;
+      $('btn-deck-six').disabled = busy;
+      $('btn-deck-event').disabled = busy;
+      $('btn-deck-upgrade').disabled = busy;
+      renderDailyTasks();
+    }
+
+    function renderLogs() {
+      const box = $('log-box');
+      if (!logs.length) {
+        box.innerHTML = '<div class="log-line info">暂无日志，等待游戏加载完成…</div>';
+        return;
+      }
+      box.innerHTML = logs
+        .slice(-80)
+        .map((l) => {
+          const d = new Date(l.ts || Date.now());
+          const hh = String(d.getHours()).padStart(2, '0');
+          const mm = String(d.getMinutes()).padStart(2, '0');
+          const ss = String(d.getSeconds()).padStart(2, '0');
+          const safe = String(l.text || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+          return `<div class="log-line ${l.level || 'info'}">[${hh}:${mm}:${ss}] ${safe}</div>`;
+        })
+        .join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    let toastTimer = null;
+    function showToast(level, text) {
+      const el = $('toast-bar');
+      if (!el || !text) return;
+      el.className = 'toast-bar show ' + (level || 'success');
+      el.textContent = text;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove('show');
+      }, 6500);
+    }
+
+    window.__ON_NATIVE_EVENT__ = function (ev) {
+      if (!ev || !ev.type) return;
+      if (ev.type === 'snapshot') renderSnapshot(ev.payload);
+      else if (ev.type === 'running') renderRunning(ev.payload);
+      else if (ev.type === 'toast') showToast(ev.payload && ev.payload.level, ev.payload && ev.payload.text);
+      else if (ev.type === 'log') {
+        logs.push(ev.payload);
+        if (logs.length > 120) logs = logs.slice(-120);
+        renderLogs();
+        if (ev.payload && (ev.payload.level === 'skip' || ev.payload.level === 'error') && /未读剧情|配队|升级/.test(ev.payload.text || '')) {
+          showToast(ev.payload.level === 'error' ? 'error' : 'warn', ev.payload.text);
+        }
+      }
+    };
+
+    // Tabs
+    for (const tab of document.querySelectorAll('.tab')) {
+      tab.addEventListener('click', () => {
+        for (const t of document.querySelectorAll('.tab')) t.classList.remove('active');
+        for (const p of document.querySelectorAll('.pane')) p.classList.remove('active');
+        tab.classList.add('active');
+        $('pane-' + tab.dataset.tab).classList.add('active');
+      });
+    }
+
+    // Primary actions
+    $('btn-close').addEventListener('click', () => bridge() && bridge().closePanel());
+    $('btn-stop').addEventListener('click', () => sendCommand('stop'));
+    $('btn-run-daily').addEventListener('click', () => sendCommand('runDaily', { config }));
+    $('btn-run-raid').addEventListener('click', () => sendCommand('runRaid', { config }));
+    $('btn-run-push').addEventListener('click', () => sendCommand('runPush', { config }));
+    $('btn-run-mining').addEventListener('click', () => sendCommand('runMining', { config }));
+    $('btn-deck-six').addEventListener('click', () => sendCommand('deckSixAttrs'));
+    $('btn-deck-event').addEventListener('click', () => sendCommand('deckEventBoost'));
+    $('btn-deck-upgrade').addEventListener('click', () => sendCommand('deckUpgradeMain'));
+
+    // Teleport buttons
+    for (const btn of document.querySelectorAll('.tp-btn')) {
+      btn.addEventListener('click', () => {
+        sendCommand('teleport', { target: btn.dataset.tp });
+        if (bridge() && bridge().closePanel) bridge().closePanel();
+      });
+    }
+
+    // Config bindings
+    $('opt-dailyUseApPotion').addEventListener('change', (e) => { config.options.dailyUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-raidCategory').addEventListener('change', (e) => { config.options.raidCategory = e.target.value; saveConfig(); });
+    $('opt-raidMode').addEventListener('change', (e) => { config.options.raidMode = e.target.value; saveConfig(); });
+    $('opt-raidRescueSource').addEventListener('change', (e) => { config.options.raidRescueSource = e.target.value; saveConfig(); });
+    $('opt-raidMaxBattles').addEventListener('change', (e) => { config.options.raidMaxBattles = Number(e.target.value) || 20; saveConfig(); });
+    $('opt-raidSwitchTurn').addEventListener('change', (e) => { config.options.raidSwitchTurn = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-raidUseBpPotion').addEventListener('change', (e) => { config.options.raidUseBpPotion = e.target.checked; saveConfig(); });
+    $('opt-raidUseApPotion').addEventListener('change', (e) => { config.options.raidUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-raidAutoRescue').addEventListener('change', (e) => { config.options.raidAutoRescue = e.target.checked; saveConfig(); });
+    $('opt-pushTarget').addEventListener('change', (e) => { config.options.pushTarget = e.target.value; saveConfig(); });
+    $('opt-pushMaxStages').addEventListener('change', (e) => { config.options.pushMaxStages = Number(e.target.value) || 15; saveConfig(); });
+    $('opt-pushUseApPotion').addEventListener('change', (e) => { config.options.pushUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-miningLimit').addEventListener('change', (e) => { config.options.miningLimit = Number(e.target.value) || 25; saveConfig(); });
+
+    $('opt-cnPatchEnabled').addEventListener('change', (e) => {
+      config.cnPatchEnabled = e.target.checked;
+      saveConfig();
+      sendCommand('setI18n', { enabled: config.cnPatchEnabled });
+    });
+
+    $('opt-powerSaverMode').addEventListener('change', (e) => {
+      config.powerSaverMode = e.target.checked;
+      saveConfig();
+      sendCommand('setPowerSaver', { enabled: config.powerSaverMode });
+    });
+
+    $('opt-keepScreenOn').addEventListener('change', (e) => {
+      config.keepScreenOn = e.target.checked;
+      saveConfig();
+      if (bridge() && bridge().setKeepScreenOn) bridge().setKeepScreenOn(config.keepScreenOn);
+    });
+
+    for (const btn of document.querySelectorAll('#raid-diff-group .pill')) {
+      btn.addEventListener('click', () => {
+        const cur = new Set((config.options.raidDifficulties || [20, 30, 40, 41, 50, 60]).map(Number));
+        const val = Number(btn.dataset.diff);
+        if (cur.has(val) && cur.size > 1) cur.delete(val);
+        else cur.add(val);
+        config.options.raidDifficulties = [...cur].sort((a, b) => a - b);
+        saveConfig();
+        syncFormFromConfig();
+      });
+    }
+
+    $('opt-siteEdition').addEventListener('change', (e) => {
+      config.siteEdition = e.target.value === 'r18' ? 'r18' : 'all_ages';
+      saveConfig();
+      if (bridge() && bridge().switchEdition) bridge().switchEdition(config.siteEdition);
+    });
+
+    $('btn-hot-update').addEventListener('click', () => bridge() && bridge().checkHotUpdate && bridge().checkHotUpdate());
+    $('btn-hot-rollback').addEventListener('click', () => bridge() && bridge().rollbackHotUpdate && bridge().rollbackHotUpdate());
+    $('btn-reload').addEventListener('click', () => bridge() && bridge().reloadGame());
+    $('btn-login').addEventListener('click', () => bridge() && bridge().goLogin());
+    $('btn-clear-cache').addEventListener('click', () => bridge() && bridge().clearCacheAndReload());
+
+    try {
+      const b = bridge();
+      if (b && b.getInitialState) {
+        const init = JSON.parse(b.getInitialState());
+        if (init.config) {
+          config = {
+            ...config,
+            ...init.config,
+            tasks: { ...config.tasks, ...(init.config.tasks || {}) },
+            options: { ...config.options, ...(init.config.options || {}) },
+          };
+        }
+        if (Array.isArray(init.logs)) logs = init.logs;
+        if (init.snapshot) renderSnapshot(init.snapshot);
+        if (init.running) renderRunning(init.running);
+        if (init.runtime) {
+          const v = init.runtime.version || '3.0.1';
+          $('brand-title').textContent = `神绊日服助手 v${v}`;
+          $('rt-version').textContent = `v${v}`;
+          $('rt-mode').textContent = init.runtime.usingHotUpdate
+            ? `热更新模式（内置 v${init.runtime.bundledVersion || v}）`
+            : '内置版本（支持在线热更新）';
+        }
+      }
+    } catch {}
+
+    syncFormFromConfig();
+    renderLogs();
+  </script>
+</body>
+</html>

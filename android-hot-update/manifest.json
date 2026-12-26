@@ -1,0 +1,26 @@
+{
+  "version": "3.0.1",
+  "publishedAt": "2026-12-26T01:00:02.042Z",
+  "notes": [
+    "神绊日服助手安卓版 v3.0.1 热更新包",
+    "同步最新引擎脚本、汉化词库与移动端控制面板"
+  ],
+  "files": {
+    "engine-bridge.js": {
+      "sha256": "fa4aca3b34cc1c5922695f77f2c6a1270e3ced39eec1571cee9bc104666fa3e3",
+      "size": 331986
+    },
+    "i18n-dict.js": {
+      "sha256": "5cf07d859d7218250de859c494a5887ab8c19c46a5c2d2852425ff8c677d03d8",
+      "size": 11733
+    },
+    "android-orchestrator.js": {
+      "sha256": "45c533233db934af37f6d4ca11509339d9b74a93e849e671fb7d057d66c26e11",
+      "size": 31266
+    },
+    "panel.html": {
+      "sha256": "aadedcbe0fcd8cf88e2034e24bb7e16706d3e603fd2cdbb517ce19c37cb18feb",
+      "size": 35607
+    }
+  }
+}
