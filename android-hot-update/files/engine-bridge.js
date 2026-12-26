@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '2.16.2') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '2.17.0') {
     return true;
   }
 
@@ -6065,7 +6065,7 @@
 
     let totalSkips = 0;
     const doneLabels = [];
-    let currentAp = basic.getStamina();
+    let currentAp = basic.getCurrentStamina();
 
     for (const st of allStages) {
       if (!st || typeof st.getStageId !== 'function') continue;
@@ -6298,6 +6298,7 @@
     const ExchangeMasterUtils = req('ExchangeMasterUtils');
     const ItemMasterUtils = req('ItemMasterUtils');
 
+    const awakeEqOwnerMap = new Map();
     for (const cm of dao.CharacterMainMasters || []) {
       if (!cm || !inRelease(cm)) continue;
       const id = safeCall(cm, 'getCharacterId', 0);
@@ -6305,8 +6306,13 @@
       const rarity = Number(safeCall(cm, 'getRarity', 0));
       const attrCode = Number(safeCall(cm, 'getAttribute', 0));
       const weaponType = Number(safeCall(cm, 'getWeaponType1', 0));
+      const weaponType2 = Number(safeCall(cm, 'getWeaponType2', 0));
       const statusType = Number(safeCall(cm, 'getStatusType', 0));
+      const awakeEqId = Number(safeCall(cm, 'getAwakeEquipmentId', 0));
+      const awakeType = Number(safeCall(cm, 'getAwakeType', 0));
+      const releaseDate = String(safeCall(cm, 'getReleaseStartDate', '') || '').slice(0, 10);
       const name = safeCall(cm, 'getName', `魂友 #${id}`);
+      if (awakeEqId) awakeEqOwnerMap.set(awakeEqId, { id, name });
       const ownedInfo = ownedCharMap.get(id) || null;
       const owned = Boolean(ownedInfo);
       if (charByRarity[rarity]) {
@@ -6317,7 +6323,7 @@
       if (owned && rarity >= 4 && ownedInfo.level < 80) {
         ssrTodoChars.push({ id, name, attr: ATTR_NAMES[attrCode] || '无', level: ownedInfo.level, exceedLimit: ownedInfo.exceedLimit });
       }
-      let pTotal = 0, pHp = 0, pAtk = 0, pMatk = 0, pSpd = 0;
+      let pTotal = 0, pHp = 0, pAtk = 0, pMatk = 0, pSpd = 0, isAwakened = false;
       try {
         const m = owned
           ? (CharacterUtils && CharacterUtils.getCharacterByCharacterId && CharacterUtils.getCharacterByCharacterId(id))
@@ -6328,6 +6334,7 @@
           pAtk = Number(safeCall(m, 'getAtkPhysics', 0));
           pMatk = Number(safeCall(m, 'getAtkMagic', 0));
           pSpd = Number(safeCall(m, 'getSpd', 0));
+          if (owned && typeof m.isAwakening === 'function') isAwakened = Boolean(m.isAwakening());
         }
       } catch {}
       characters.push({
@@ -6338,9 +6345,15 @@
         attrCode,
         attr: ATTR_NAMES[attrCode] || '无',
         weaponType,
+        weaponType2,
         weaponLabel: WEAPON_TYPE_LABELS[weaponType] || '',
+        weaponLabel2: weaponType2 && weaponType2 !== weaponType ? (WEAPON_TYPE_LABELS[weaponType2] || '') : '',
         statusType,
         statusTypeLabel: STATUS_TYPE_LABELS[statusType] || '',
+        hasAwakening: awakeType > 0,
+        isAwakened,
+        awakeEqId,
+        releaseDate,
         owned,
         level: ownedInfo ? ownedInfo.level : 0,
         exceedLimit: ownedInfo ? ownedInfo.exceedLimit : 0,
@@ -6365,6 +6378,8 @@
       if (!id) continue;
       const rarity = Number(safeCall(sm, 'getRarity', 0));
       const attrCode = Number(safeCall(sm, 'getAttribute', 0));
+      const weaponType = Number(safeCall(sm, 'getWeaponType', 0));
+      const releaseDate = String(safeCall(sm, 'getReleaseStartDate', '') || '').slice(0, 10);
       const name = safeCall(sm, 'getName', `神器 #${id}`);
       const ownedInfo = ownedSummonMap.get(id) || null;
       const owned = Boolean(ownedInfo);
@@ -6396,6 +6411,9 @@
         rarityLabel: RARITY_LABELS[rarity] || `R${rarity}`,
         attrCode,
         attr: ATTR_NAMES[attrCode] || '无',
+        weaponType,
+        weaponLabel: WEAPON_TYPE_LABELS[weaponType] || '',
+        releaseDate,
         owned,
         level: ownedInfo ? ownedInfo.level : 0,
         exceedLimit: ownedInfo ? ownedInfo.exceedLimit : 0,
@@ -6420,6 +6438,7 @@
       const eqType = Number(safeCall(em, 'getEquipmentType', 1));
       const iconName = safeCall(em, 'getIconName', '') || String(id);
       const ownedCount = ownedEquipCountMap.get(id) || 0;
+      const ownerInfo = awakeEqOwnerMap.get(id) || null;
       equipments.push({
         id,
         name: safeCall(em, 'getName', `武器 #${id}`),
@@ -6429,7 +6448,9 @@
         attr: ATTR_NAMES[attrCode] || '无',
         weaponType,
         weaponLabel: WEAPON_TYPE_LABELS[weaponType] || '',
-        isAwake: GameConst.EQUIPMENT_TYPE && eqType === GameConst.EQUIPMENT_TYPE.AWAKE,
+        isAwake: (GameConst.EQUIPMENT_TYPE && eqType === GameConst.EQUIPMENT_TYPE.AWAKE) || Boolean(ownerInfo),
+        ownerCharId: ownerInfo ? ownerInfo.id : 0,
+        ownerCharName: ownerInfo ? ownerInfo.name : '',
         owned: ownedCount > 0,
         ownedCount,
         iconPath: resolveOfficialAssetUrl(`${equipIconPrefix}${iconName}`),
@@ -7048,6 +7069,259 @@
       breakthroughReady.sort((a, b) => b.rarity - a.rarity || b.ownedPieces - a.ownedPieces);
     } catch {}
 
+    // 9. RAID & Active Event RAID Boss Guide (Weakness, Power, Level, Drops)
+    const raidBosses = [];
+    try {
+      const COUNTER_ATTR = { 1: '水', 2: '土', 3: '火', 4: '风', 5: '暗', 6: '光' };
+      const DIFF_LABELS = (GameConst && GameConst.RAID_DIFFICULTY_LABEL) || {
+        10: 'EASY', 20: 'NORMAL', 30: 'HARD', 40: 'EXTRA', 41: 'EX+', 50: 'HELL', 60: 'ULTRA',
+      };
+      const enemyStandPrefix = ILLUST_CONST.ENEMY || 'image/enemy/stand/';
+      const itemNameMap = new Map();
+      for (const im of dao.ItemMainMasters || []) {
+        const iid = safeCall(im, 'getItemId', 0);
+        if (iid) itemNameMap.set(iid, safeCall(im, 'getName', ''));
+      }
+      const buildRaidRows = (stages, waves, enemyGroups, userRaids, clearRewards, isEvent) => {
+        const waveByStage = new Map();
+        for (const w of waves || []) {
+          const sid = safeCall(w, 'getStageId', 0);
+          if (sid) waveByStage.set(sid, w);
+        }
+        const egByGroup = new Map();
+        for (const eg of enemyGroups || []) {
+          const gid = safeCall(eg, 'getEnemyGroupId', 0);
+          if (!gid) continue;
+          if (!egByGroup.has(gid) || safeCall(eg, 'getIsBoss', false)) egByGroup.set(gid, eg);
+        }
+        const urByStage = new Map();
+        for (const ur of userRaids || []) {
+          const sid = safeCall(ur, 'getStageId', 0);
+          if (sid) urByStage.set(sid, ur);
+        }
+        const rwById = new Map();
+        for (const rw of clearRewards || []) {
+          const rid = safeCall(rw, 'getRewardId', 0);
+          const iid = safeCall(rw, 'getItemId', 0);
+          const nm = itemNameMap.get(iid);
+          if (rid && nm) {
+            if (!rwById.has(rid)) rwById.set(rid, []);
+            if (!rwById.get(rid).includes(nm)) rwById.get(rid).push(nm);
+          }
+        }
+        for (const st of stages || []) {
+          if (DateTimeUtils && now && typeof st.getFromDate === 'function' && typeof st.getToDate === 'function') {
+            const fd = st.getFromDate();
+            const td = st.getToDate();
+            if ((fd || td) && !DateTimeUtils.isDateInRange(now, fd, td)) continue;
+          }
+          const sid = safeCall(st, 'getStageId', 0);
+          const ur = urByStage.get(sid);
+          if (!isEvent && (!ur || safeCall(ur, 'getIsUnreleased', false))) continue;
+          const w = waveByStage.get(sid);
+          const eg = w ? egByGroup.get(safeCall(w, 'getEnemyGroupId', 0)) : null;
+          const attrCode = eg ? Number(safeCall(eg, 'getAttribute', 0)) : 0;
+          const enemyId = eg ? Number(safeCall(eg, 'getEnemyId', 0)) : 0;
+          const diff = Number(safeCall(st, 'getDifficulty', 0));
+          const drops = (rwById.get(safeCall(st, 'getFirstClearRewardId', 0)) || []).slice(0, 4);
+          raidBosses.push({
+            stageId: sid,
+            category: isEvent ? '活动 RAID' : '常驻 RAID',
+            isEvent,
+            name: safeCall(st, 'getName', `RAID #${sid}`),
+            difficulty: diff,
+            difficultyLabel: DIFF_LABELS[diff] || `D${diff}`,
+            recommendPower: Number(safeCall(st, 'getRecommendPower', 0)),
+            stamina: Number(safeCall(st, 'getStamina', 0)),
+            battlePoint: Number(safeCall(st, 'getBattlePoint', 0)),
+            attrCode,
+            attr: ATTR_NAMES[attrCode] || '无',
+            weakAttr: COUNTER_ATTR[attrCode] || '任意',
+            bossLevel: eg ? Number(safeCall(eg, 'getLevel', 0)) : 0,
+            cleared: Boolean(ur && Number(safeCall(ur, 'getTotalClearCount', 0)) > 0),
+            drops,
+            iconPath: enemyId ? resolveOfficialAssetUrl(`${enemyStandPrefix}${enemyId}.png`) : '',
+          });
+        }
+      };
+      buildRaidRows(dao.EventRaidStageMasters, dao.EventRaidWaveMasters, dao.EventRaidEnemyGroupMasters, dao.UserEventRaids, dao.EventRaidClearRewardMasters, true);
+      buildRaidRows(dao.RaidStageMasters, dao.RaidWaveMasters, dao.RaidEnemyGroupMasters, dao.UserRegularRaids, dao.RaidClearRewardMasters, false);
+      raidBosses.sort((a, b) => Number(b.isEvent) - Number(a.isEvent) || b.difficulty - a.difficulty || a.stageId - b.stageId);
+    } catch {}
+
+    // 10. Official Daily Quiz Q&A Database
+    const quizzes = [];
+    try {
+      for (const qd of dao.QuizDetailMasters || []) {
+        const qText = String(safeCall(qd, 'getQuestionText', '') || '').trim();
+        if (!qText) continue;
+        const ansNo = Number(safeCall(qd, 'getAnswerNo', 1));
+        const choices = [
+          safeCall(qd, 'getChoices1', ''),
+          safeCall(qd, 'getChoices2', ''),
+          safeCall(qd, 'getChoices3', ''),
+          safeCall(qd, 'getChoices4', ''),
+        ].filter(Boolean);
+        quizzes.push({
+          id: safeCall(qd, 'getQuizQuestionId', 0),
+          question: qText,
+          choices,
+          answerNo: ansNo,
+          answerText: choices[ansNo - 1] || '',
+          explain: String(safeCall(qd, 'getQuizExplain', '') || '').trim(),
+        });
+      }
+    } catch {}
+
+    // 11. Awakening Roster & Material Gap Calculator
+    const awakeRoster = [];
+    try {
+      const awakeMasterByType = new Map();
+      for (const am of dao.CharacterAwakeningMasters || []) {
+        const tp = Number(safeCall(am, 'getAwakeType', 0));
+        if (tp) awakeMasterByType.set(tp, am);
+      }
+      const userGold = Number(p.gold || 0);
+      for (const cm of dao.CharacterMainMasters || []) {
+        if (!cm || !inRelease(cm)) continue;
+        const awakeType = Number(safeCall(cm, 'getAwakeType', 0));
+        if (!awakeType) continue;
+        const cid = safeCall(cm, 'getCharacterId', 0);
+        const ownedInfo = ownedCharMap.get(cid);
+        const owned = Boolean(ownedInfo);
+        const am = awakeMasterByType.get(awakeType);
+        let isAwakened = false;
+        let treeUnlocked = 0;
+        let treeTotal = 0;
+        if (owned && CharacterUtils && CharacterUtils.getCharacterByCharacterId) {
+          try {
+            const cModel = CharacterUtils.getCharacterByCharacterId(cid);
+            if (cModel) {
+              isAwakened = typeof cModel.isAwakening === 'function' ? Boolean(cModel.isAwakening()) : false;
+              if (Array.isArray(cModel.trees)) {
+                treeTotal = cModel.trees.length;
+                treeUnlocked = cModel.trees.filter((tr) => tr && tr.awakeModel && safeCall(tr.awakeModel, 'getIsEnabled', false)).length;
+              }
+            }
+          } catch {}
+        }
+        const costGold = am ? Number(safeCall(am, 'getCostGold', 0)) : 0;
+        const costPiece = am ? Number(safeCall(am, 'getCostPiece', 0)) : 0;
+        const pieceObj = (dao.UserPieces || []).find((up) => safeCall(up, 'getPieceId', 0) === cid);
+        const ownedPiece = pieceObj ? Number(safeCall(pieceObj, 'getCount', 0)) : 0;
+        const mats = [];
+        let matsEnough = userGold >= costGold && ownedPiece >= costPiece;
+        if (am) {
+          for (const idx of [1, 2]) {
+            const itype = Number(safeCall(am, `getCostItemType${idx}`, 0));
+            const iid = Number(safeCall(am, `getCostItemId${idx}`, 0));
+            const need = Number(safeCall(am, `getCostItemCount${idx}`, 0));
+            if (itype && iid && need > 0) {
+              const own = ItemUtils ? Number(ItemUtils.getItemCountByTypeAndId(itype, iid) || 0) : 0;
+              const im = ItemMasterUtils && ItemMasterUtils.getMainMaster ? ItemMasterUtils.getMainMaster(iid) : null;
+              mats.push({ name: safeCall(im, 'getName', `素材 #${iid}`), owned: own, need });
+              if (own < need) matsEnough = false;
+            }
+          }
+        }
+        const attrCode = Number(safeCall(cm, 'getAttribute', 0));
+        awakeRoster.push({
+          id: cid,
+          name: safeCall(cm, 'getName', `魂友 #${cid}`),
+          attrCode,
+          attr: ATTR_NAMES[attrCode] || '无',
+          rarityLabel: RARITY_LABELS[safeCall(cm, 'getRarity', 0)] || 'SSR',
+          iconPath: resolveOfficialAssetUrl(`${charIconPrefix}${cid}.png`),
+          owned,
+          isAwakened,
+          canAwakeNow: owned && !isAwakened && matsEnough && Number((ownedInfo && ownedInfo.exceedLimit) || 0) >= 4,
+          exceedLimit: ownedInfo ? ownedInfo.exceedLimit : 0,
+          costGold,
+          costPiece,
+          ownedPiece,
+          mats,
+          treeUnlocked,
+          treeTotal,
+        });
+      }
+      awakeRoster.sort((a, b) => Number(b.canAwakeNow) - Number(a.canAwakeNow) || Number(b.owned) - Number(a.owned) || Number(b.isAwakened) - Number(a.isAwakened) || b.id - a.id);
+    } catch {}
+
+    // 12. Top R3/R4 Ring Recommendations for Active Main Deck Units
+    const ringRecommendations = [];
+    try {
+      const DeckUtils = req('DeckUtils');
+      const mainDeckId = basic.getMainDeckId ? basic.getMainDeckId() : 0;
+      const mainDeck = DeckUtils && mainDeckId ? DeckUtils.getDeck(mainDeckId) : null;
+      if (mainDeck && RingMasterUtils && RingUtils) {
+        const inspectUnit = (unitTypeKey, uModel) => {
+          if (!uModel || !uModel.userData || !uModel.mainMaster) return;
+          const numUnitType = resolveRingUnitType(GameConst, unitTypeKey);
+          const abItemType = unitTypeKey === 'summon' ? GameConst.ITEM_TYPE.SUMMON_RING_ABILITY : GameConst.ITEM_TYPE.CHARACTER_RING_ABILITY;
+          const uid = unitTypeKey === 'summon' ? uModel.userData.getSummonId() : uModel.userData.getCharacterId();
+          const ucd = unitTypeKey === 'summon' ? uModel.userData.getSummonCd() : uModel.userData.getCharacterCd();
+          const uName = uModel.mainMaster.getName ? uModel.mainMaster.getName() : `#${uid}`;
+          const stType = Number(safeCall(uModel.mainMaster, 'getStatusType', 0));
+          const initM = RingMasterUtils.getInitMaster(uModel.mainMaster.getRingInitId());
+          const slotMax = initM && initM.getSlotMax ? Number(initM.getSlotMax() || 0) : 0;
+          const rSlot = uModel.userData.getRingSlot ? uModel.userData.getRingSlot() : null;
+          const linkings = RingUtils.getRingLinkingsByUnit(numUnitType, ucd) || [];
+          const occupied = new Set(linkings.map((lk) => Number(lk.getSlotNum() || 0)).filter((x) => x > 0));
+          const equippedIds = new Set(linkings.filter((lk) => Number(lk.getSlotNum() || 0) > 0).map((lk) => Number(lk.getRingEffectId() || 0)));
+          let emptySlot = 0;
+          for (let sn = 1; sn <= slotMax; sn++) {
+            if (isUnitSlotUnlocked(RingUtils, initM, rSlot, sn) && !occupied.has(sn)) {
+              emptySlot = sn;
+              break;
+            }
+          }
+          if (!emptySlot) return;
+          const bagItems = (ItemUtils && ItemUtils.getItemsByType ? ItemUtils.getItemsByType(abItemType) : []) || [];
+          const cands = [];
+          for (const it of bagItems) {
+            const cnt = Number(safeCall(it.userData, 'getCount', 0));
+            if (cnt <= 0) continue;
+            const eid = Number(safeCall(it.mainMaster, 'getItemId', 0));
+            if (!eid || equippedIds.has(eid)) continue;
+            const em = getRingEffectMasterForUnit(core, RingMasterUtils, eid, abItemType);
+            const rank = Number(safeCall(em, 'getRingRank', safeCall(em, 'getRank', 1)));
+            if (rank < 3) continue;
+            const eName = formatRingEffectName(RingUtils, GameConst, em, eid);
+            let sc = rank * 100;
+            if (stType === 1 && /ATK|物理|CRT|ダメージ|与ダメ/.test(eName) && !/MATK/.test(eName)) sc += 35;
+            else if (stType === 2 && /MATK|魔法|CRT|ダメージ|与ダメ/.test(eName)) sc += 35;
+            else if (stType === 4 && /MIND|回復|HP|SPD/.test(eName)) sc += 35;
+            else if (/ATK|MATK|CRT|HP|SPD|ゲージ/.test(eName)) sc += 15;
+            cands.push({ eid, rank, eName, cnt, sc });
+          }
+          cands.sort((a, b) => b.sc - a.sc || b.rank - a.rank);
+          if (cands[0]) {
+            ringRecommendations.push({
+              unitType: unitTypeKey,
+              unitLabel: unitTypeKey === 'summon' ? '神器' : '魂友',
+              unitId: uid,
+              unitName: uName,
+              slotNum: emptySlot,
+              ringEffectId: cands[0].eid,
+              effectName: cands[0].eName,
+              rank: cands[0].rank,
+              ownedCount: cands[0].cnt,
+            });
+          }
+        };
+        for (const c of mainDeck.getCharacters ? mainDeck.getCharacters() : []) inspectUnit('character', c);
+        for (const s of mainDeck.getSummons ? mainDeck.getSummons() : []) inspectUnit('summon', s);
+      }
+    } catch {}
+
+    // 13. Today's Power-Up Red-dot Checklist
+    const upgradeChecklist = {
+      breakthroughCount: breakthroughReady.length,
+      awakeReadyCount: awakeRoster.filter((x) => x.canAwakeNow).length,
+      lowLevelSsrCount: ssrTodoChars.length,
+      ringRecCount: ringRecommendations.length,
+    };
+
     return {
       assetHostUrl,
       account,
@@ -7060,6 +7334,11 @@
       exchanges: exchanges.slice(0, 30),
       pieces,
       breakthroughReady,
+      raidBosses,
+      quizzes,
+      awakeRoster,
+      ringRecommendations,
+      upgradeChecklist,
     };
   }
 
@@ -7217,6 +7496,8 @@
     };
 
     if (kind === 'character') {
+      const RingUtils = req('RingUtils');
+      const RingMasterUtils = req('RingMasterUtils');
       const mm = CharacterMasterUtils ? CharacterMasterUtils.getMainMaster(numId) : null;
       if (!mm) throw new Error('未找到该魂友数据');
       const ownedModel = CharacterUtils && CharacterUtils.getCharacterByCharacterId ? CharacterUtils.getCharacterByCharacterId(numId) : null;
@@ -7232,6 +7513,7 @@
         ? {
             isOwnedStats: Boolean(ownedModel),
             level: Number(safeCall(model.userData, 'getLevel', 1)),
+            maxLevel: Number(safeCall(model, 'getMaxLevel', 0)),
             hp: Number(safeCall(model, 'getHp', 0)),
             atk: Number(safeCall(model, 'getAtkPhysics', 0)),
             matk: Number(safeCall(model, 'getAtkMagic', 0)),
@@ -7239,38 +7521,104 @@
             mdef: Number(safeCall(model, 'getDefMagic', 0)),
             spd: Number(safeCall(model, 'getSpd', 0)),
             mind: Number(safeCall(model, 'getMind', 0)),
+            crit: Number(safeCall(model, 'getCritical', 0)),
             total: Number(safeCall(model, 'getTotalStatus', 0)),
           }
         : null;
 
+      const resistances = model
+        ? {
+            phys: Number(safeCall(model, 'getResistancePhysics', 0)),
+            magic: Number(safeCall(model, 'getResistanceMagic', 0)),
+            fire: Number(safeCall(model, 'getResistanceFire', 0)),
+            water: Number(safeCall(model, 'getResistanceWater', 0)),
+            wind: Number(safeCall(model, 'getResistanceWind', 0)),
+            thunder: Number(safeCall(model, 'getResistanceThunder', 0)),
+            light: Number(safeCall(model, 'getResistanceLight', 0)),
+            dark: Number(safeCall(model, 'getResistanceDark', 0)),
+          }
+        : null;
+
       const skills = [];
-      const pushUniqueSkill = (kindLabel, obj) => {
+      const pushUniqueSkill = (kindLabel, obj, metaTag = '') => {
         if (!obj || !obj.name) return;
         if (!skills.some((s) => s.name === obj.name && s.description === obj.description)) {
-          skills.push({ kind: kindLabel, ...obj });
+          skills.push({ kind: kindLabel, metaTag, ...obj });
         }
       };
 
-      pushUniqueSkill('普通攻击', getAbilityText(safeCall(mm, 'getNormalAbilityId', 0), attackRange));
-      pushUniqueSkill('必杀 / 奥义', getAbilityText(safeCall(mm, 'getBraveAbilityId', 0), attackRange));
-      for (const fn of ['getSkill1Id', 'getSkill2Id', 'getSkill3Id']) {
-        const sid = safeCall(mm, fn, 0);
-        pushUniqueSkill('主动技', getSkillText(sid, attackRange) || getAbilityText(sid, attackRange));
+      // 1) Normal Attack via model.abilityModel or getNormalAbilityId
+      try {
+        const am = model && model.abilityModel;
+        if (am && am.mainMaster) {
+          const hitCnt = Number(safeCall(am.mainMaster, 'getHitCount', 0));
+          const dmgLim = Number(safeCall(am.mainMaster, 'getDamageLimit', 0));
+          const mTags = [hitCnt > 1 ? `${hitCnt}连击` : '', dmgLim > 0 ? `上限 ${dmgLim.toLocaleString()}` : ''].filter(Boolean).join(' · ');
+          const desc = formatSkillDesc(safeCall(am, 'getDescription', '') || safeCall(am.effectMaster, 'getDescription', ''), am.effectMaster, attackRange);
+          pushUniqueSkill('普通攻击', { name: safeCall(am.mainMaster, 'getName', '普通攻击'), description: desc }, mTags);
+        } else {
+          pushUniqueSkill('普通攻击', getAbilityText(safeCall(mm, 'getNormalAbilityId', 0), attackRange));
+        }
+      } catch {
+        pushUniqueSkill('普通攻击', getAbilityText(safeCall(mm, 'getNormalAbilityId', 0), attackRange));
       }
-      const sgId = safeCall(mm, 'getSkillGroupId', 0);
-      if (sgId) {
-        for (const sg of (dao.CharacterSkillGroupMasters || []).filter((x) => safeCall(x, 'getSkillGroupId', 0) === sgId)) {
-          const sid = safeCall(sg, 'getSkillId', 0);
-          pushUniqueSkill('主动技', getSkillText(sid, attackRange) || getAbilityText(sid, attackRange));
+
+      // 2) Active Skills & Brave Skill via native model.skillModels (accurate formatted text + CT + damage limit!)
+      let loadedModelSkills = 0;
+      try {
+        const sModels = (model && model.skillModels) || [];
+        for (let idx = 0; idx < sModels.length; idx++) {
+          const sm = sModels[idx];
+          if (!sm || !sm.mainMaster) continue;
+          const skName = safeCall(sm, 'getName', '') || safeCall(sm.mainMaster, 'getName', '');
+          const skDesc = formatSkillDesc(
+            safeCall(sm, 'getDescription', '') || (sm.effectMaster && safeCall(sm.effectMaster, 'getDescription', '')),
+            sm.effectMaster,
+            attackRange
+          );
+          const skType = Number(safeCall(sm.mainMaster, 'getSkillType', 0));
+          const hitCnt = Number(safeCall(sm.mainMaster, 'getHitCount', 0));
+          const dmgLim = Number(safeCall(sm.mainMaster, 'getDamageLimit', 0));
+          const isBrave = skType === 2 || idx === sModels.length - 1 && sModels.length >= 3 && /奥義|ブレイブ/.test(skName);
+          const kindLabel = isBrave ? '必杀 / 奥义' : `主动技 ${idx + 1}`;
+          const mTags = [hitCnt > 1 ? `${hitCnt}连击` : '', dmgLim > 0 ? `上限 ${dmgLim.toLocaleString()}` : ''].filter(Boolean).join(' · ');
+          if (skName) {
+            pushUniqueSkill(kindLabel, { name: skName, description: skDesc }, mTags);
+            loadedModelSkills++;
+          }
+        }
+      } catch {}
+
+      // Fallback via CharacterSkillGroupMasters (getSkillGroupId1..4) if model.skillModels wasn't available
+      if (loadedModelSkills === 0) {
+        const sgIds = [
+          safeCall(mm, 'getSkillGroupId1', 0),
+          safeCall(mm, 'getSkillGroupId2', 0),
+          safeCall(mm, 'getSkillGroupId3', 0),
+          safeCall(mm, 'getSkillGroupId4', 0),
+        ].filter(Boolean);
+        let skIdx = 0;
+        for (const gid of sgIds) {
+          const rows = (dao.CharacterSkillGroupMasters || [])
+            .filter((x) => safeCall(x, 'getSkillGroupId', 0) === gid)
+            .sort((a, b) => Number(safeCall(b, 'getStep', 0)) - Number(safeCall(a, 'getStep', 0)));
+          const top = rows[0];
+          if (!top) continue;
+          skIdx++;
+          const charge = Number(safeCall(top, 'getCharge', 0));
+          const sk = getSkillText(safeCall(top, 'getSkillId', 0), attackRange);
+          if (sk) pushUniqueSkill(`主动技 ${skIdx}`, sk, charge > 0 ? `CT ${charge}` : '');
         }
       }
+
+      // 3) All Passive Skills
       try {
         const pModels = (model && model.passiveModels) || [];
         for (const pm of pModels) {
           const pname = safeCall(pm, 'getName', '') || (pm.mainMaster && safeCall(pm.mainMaster, 'getName', ''));
           const pdesc =
             safeCall(pm, 'getDescription', '') ||
-            (pm.effectMaster && safeCall(pm.effectMaster, 'getDescription', '')) ||
+            (pm.effectMaster && (safeCall(pm.effectMaster, 'getDescription', '') || safeCall(pm.effectMaster, 'getText', ''))) ||
             (pm.mainMaster && safeCall(pm.mainMaster, 'getDescription', ''));
           if (pname) {
             pushUniqueSkill('被动', {
@@ -7280,6 +7628,43 @@
           }
         }
       } catch {}
+
+      // 4) Linked Exclusive (Awake) Equipment
+      let linkedEquipment = null;
+      const awakeEqId = Number(safeCall(mm, 'getAwakeEquipmentId', 0));
+      if (awakeEqId && EquipmentMasterUtils) {
+        const eqM = EquipmentMasterUtils.getMainMaster ? EquipmentMasterUtils.getMainMaster(awakeEqId) : null;
+        if (eqM) {
+          const eqIconName = safeCall(eqM, 'getIconName', '') || String(awakeEqId);
+          linkedEquipment = {
+            id: awakeEqId,
+            name: safeCall(eqM, 'getName', `专武 #${awakeEqId}`),
+            iconPath: resolveDetailAssetUrl(`${ICON_CONST.EQUIPMENT || 'image/equipment/icon/'}${eqIconName}`),
+          };
+        }
+      }
+
+      // 5) Equipped Ring Abilities (for owned character)
+      const equippedRings = [];
+      if (ownedModel && RingUtils && RingMasterUtils && core.GameConst) {
+        try {
+          const cCd = ownedModel.userData.getCharacterCd();
+          const uType = core.GameConst.UNIT_TYPE.CHARACTER;
+          const linkings = (RingUtils.getRingLinkingsByUnit && RingUtils.getRingLinkingsByUnit(uType, cCd)) || [];
+          for (const lk of linkings) {
+            const sn = Number(safeCall(lk, 'getSlotNum', 0));
+            if (sn <= 0) continue;
+            const eid = Number(safeCall(lk, 'getRingEffectId', 0));
+            const em = getRingEffectMasterForUnit(core, RingMasterUtils, eid, core.GameConst.ITEM_TYPE.CHARACTER_RING_ABILITY);
+            equippedRings.push({
+              slotNum: sn,
+              rank: Number(safeCall(em, 'getRingRank', safeCall(em, 'getRank', 1))),
+              name: formatRingEffectName(RingUtils, core.GameConst, em, eid),
+            });
+          }
+          equippedRings.sort((a, b) => a.slotNum - b.slotNum);
+        } catch {}
+      }
 
       const RACE_LABELS = { 1: '人类', 2: '神生种', 3: '星生种', 4: '人造种', 5: '神器' };
       const bioText = String(safeCall(mm, 'getText', '') || '').trim();
@@ -7292,6 +7677,7 @@
       const bioIllustMatch = bioText.match(/(?:イラスト|Illustrator|絵師|原画|画师)[：:\s]+([^\n\r]+)/i);
       const illustrator = String(rawIllust || (bioIllustMatch ? bioIllustMatch[1] : '') || '').trim();
       const raceLabel = RACE_LABELS[Number(safeCall(mm, 'getRace', 0))] || '';
+      const releaseDate = String(safeCall(mm, 'getReleaseStartDate', '') || '').slice(0, 10);
 
       const profiles = [];
       if (bioText) profiles.push({ title: '角色简介', text: bioText });
@@ -7305,19 +7691,33 @@
 
       const attrCode = Number(safeCall(mm, 'getAttribute', 0));
       const statusType = Number(safeCall(mm, 'getStatusType', 0));
+      const wt1 = Number(safeCall(mm, 'getWeaponType1', 0));
+      const wt2 = Number(safeCall(mm, 'getWeaponType2', 0));
+      const weaponLabel = [WEAPON_TYPE_LABELS[wt1], wt2 && wt2 !== wt1 ? WEAPON_TYPE_LABELS[wt2] : ''].filter(Boolean).join(' / ');
 
-      // Growth / Exceed Limit Material Gap calculation
+      const curEx = ownedModel ? Number(safeCall(ownedModel.userData, 'getExceedLimit', 0)) : 0;
+      const maxEx = CharacterMasterUtils && CharacterMasterUtils.getMaxExceedLimit ? Number(CharacterMasterUtils.getMaxExceedLimit(numId) || 4) : 4;
+      const progressInfo = ownedModel
+        ? {
+            exceedLimit: curEx,
+            maxExceedLimit: maxEx,
+            abilityLevel: Number(safeCall(ownedModel.userData, 'getAbilityLevel', 1)),
+            maxAbilityLevel: Number(safeCall(ownedModel, 'getMaxAbilityLevel', 0)),
+            isAwakening: typeof ownedModel.isAwakening === 'function' ? Boolean(ownedModel.isAwakening()) : false,
+            hasAwakening: Number(safeCall(mm, 'getAwakeType', 0)) > 0,
+          }
+        : { hasAwakening: Number(safeCall(mm, 'getAwakeType', 0)) > 0 };
+
+      // Growth / Exceed Limit Material Gap calculation (fixed: use getExceedLimitPiece!)
       const growthGaps = [];
       try {
-        const curEx = ownedModel ? Number(safeCall(ownedModel.userData, 'getExceedLimit', 0)) : 0;
-        const maxEx = CharacterMasterUtils && CharacterMasterUtils.getMaxExceedLimit ? Number(CharacterMasterUtils.getMaxExceedLimit(numId) || 4) : 4;
         const pieceObj = (dao.UserPieces || []).find((p) => safeCall(p, 'getPieceId', 0) === numId);
         const ownedPieces = pieceObj ? Number(safeCall(pieceObj, 'getCount', 0)) : 0;
-        const exMasters = (dao.CharacterExceedLimitMasters || []).filter(
-          (e) => safeCall(e, 'getExceedLimitType', 0) === safeCall(mm, 'getExceedLimitType', 0) || safeCall(e, 'getRarity', 0) === safeCall(mm, 'getRarity', 0)
+        const exType = safeCall(mm, 'getExceedLimitType', 0);
+        const nextEx = (dao.CharacterExceedLimitMasters || []).find(
+          (e) => safeCall(e, 'getExceedLimitType', 0) === exType && Number(safeCall(e, 'getExceedLimit', 0)) === curEx + 1
         );
-        const nextEx = exMasters.find((e) => Number(safeCall(e, 'getExceedLimit', 0)) === curEx + 1);
-        const needPieces = nextEx ? Number(safeCall(nextEx, 'getNeedPieceCount', 0) || safeCall(nextEx, 'getPieceCount', 0) || 0) : 0;
+        const needPieces = nextEx ? Number(safeCall(nextEx, 'getExceedLimitPiece', 0)) : 0;
         if (curEx < maxEx) {
           growthGaps.push({
             label: `下一突破 (${curEx}→${curEx + 1}突) 专属碎片`,
@@ -7329,28 +7729,62 @@
         }
       } catch {}
 
+      // Character Skins & High-Res Stand Illustration
+      const standPath = resolveDetailAssetUrl(
+        `${ILLUST_CONST.CHARACTER || 'image/character/stand/'}${numId}.png`,
+        `${ILLUST_CONST.CHARACTER_PROFILE || 'image/character/profile/'}${numId}.png`
+      );
+      const skins = [];
+      try {
+        const formList = (model && model.formMasters) || (dao.CharacterFormMasters || []).filter((f) => safeCall(f, 'getUnitId', 0) === numId);
+        const formSkinIds = new Set(formList.map((f) => Number(safeCall(f, 'getSkinId', 0) || (f._data && f._data.skinId) || 0)).filter(Boolean));
+        const charIdx = safeCall(mm, 'getIndex', 0);
+        for (const sk of dao.SkinMainMasters || []) {
+          if (Number(safeCall(sk, 'getUnitType', 0)) !== 1) continue;
+          const sid = Number(safeCall(sk, 'getSkinId', 0));
+          const sIdx = safeCall(sk, 'getIndex', 0);
+          if (formSkinIds.has(sid) || (charIdx && sIdx === charIdx) || Math.floor(sid / 100) === Math.floor(numId / 100)) {
+            skins.push({
+              skinId: sid,
+              name: safeCall(sk, 'getName', `皮肤 #${sid}`),
+              releaseDate: String(safeCall(sk, 'getReleaseStartDate', '') || '').slice(0, 10),
+              standPath: resolveDetailAssetUrl(`${ILLUST_CONST.CHARACTER || 'image/character/stand/'}${sid}.png`),
+            });
+          }
+        }
+      } catch {}
+
       return {
         kind: 'character',
         id: numId,
         assetHostUrl,
         iconPath: resolveDetailAssetUrl(`${ICON_CONST.CHARACTER || 'image/character/icon/'}${numId}.png`),
+        standPath,
+        skins,
         name: safeCall(mm, 'getName', `魂友 #${numId}`),
         rarityLabel: RARITY_LABELS[safeCall(mm, 'getRarity', 0)] || '',
         attr: ATTR_NAMES[attrCode] || '无',
-        weaponLabel: WEAPON_TYPE_LABELS[safeCall(mm, 'getWeaponType1', 0)] || '',
+        weaponLabel,
         statusTypeLabel: STATUS_TYPE_LABELS[statusType] || '',
         raceLabel,
+        releaseDate,
         voiceActor,
         illustrator,
         owned: Boolean(ownedModel),
+        progressInfo,
         stats,
+        resistances,
         skills,
+        linkedEquipment,
+        equippedRings,
         profiles,
         growthGaps,
       };
     }
 
     if (kind === 'summon') {
+      const RingUtils = req('RingUtils');
+      const RingMasterUtils = req('RingMasterUtils');
       const mm = SummonMasterUtils ? SummonMasterUtils.getMainMaster(numId) : null;
       if (!mm) throw new Error('未找到该神器数据');
       const ownedModel = SummonUtils && SummonUtils.getSummonBySummonId ? SummonUtils.getSummonBySummonId(numId) : null;
@@ -7365,6 +7799,7 @@
         ? {
             isOwnedStats: Boolean(ownedModel),
             level: Number(safeCall(model.userData, 'getLevel', 1)),
+            maxLevel: Number(safeCall(model, 'getMaxLevel', 0)),
             hp: Number(safeCall(model, 'getHp', 0)),
             atk: Number(safeCall(model, 'getAtkPhysics', 0)),
             matk: Number(safeCall(model, 'getAtkMagic', 0)),
@@ -7372,13 +7807,58 @@
             mdef: Number(safeCall(model, 'getDefMagic', 0)),
             spd: Number(safeCall(model, 'getSpd', 0)),
             mind: Number(safeCall(model, 'getMind', 0)),
+            crit: Number(safeCall(model, 'getCritical', 0)),
             total: Number(safeCall(model, 'getTotalStatus', 0)),
           }
         : null;
 
+      const resistances = model
+        ? {
+            phys: Number(safeCall(model, 'getResistancePhysics', 0)),
+            magic: Number(safeCall(model, 'getResistanceMagic', 0)),
+            fire: Number(safeCall(model, 'getResistanceFire', 0)),
+            water: Number(safeCall(model, 'getResistanceWater', 0)),
+            wind: Number(safeCall(model, 'getResistanceWind', 0)),
+            thunder: Number(safeCall(model, 'getResistanceThunder', 0)),
+            light: Number(safeCall(model, 'getResistanceLight', 0)),
+            dark: Number(safeCall(model, 'getResistanceDark', 0)),
+          }
+        : null;
+
       const skills = [];
+      const turnCnt = model ? Number(safeCall(model, 'getTurnCount', 0)) : 0;
+      const sumLimit = model ? Number(safeCall(model, 'getSummonLimitCount', 0)) : 0;
+      const sumMeta = [turnCnt > 0 ? `CT ${turnCnt}回合` : '', sumLimit > 0 ? `可召唤 ${sumLimit}次` : ''].filter(Boolean).join(' · ');
       const mainSk = getSkillText(safeCall(mm, 'getSkillId', 0), 1);
-      if (mainSk) skills.push({ kind: '召唤技', ...mainSk });
+      if (mainSk) skills.push({ kind: '召唤技', metaTag: sumMeta, ...mainSk });
+
+      // Summon Abilities (1~3) — previously completely missing!
+      try {
+        const abModels = (model && model.abilityModels) || [];
+        if (abModels.length > 0) {
+          for (let i = 0; i < abModels.length; i++) {
+            const am = abModels[i];
+            if (!am || !am.mainMaster) continue;
+            const aname = safeCall(am, 'getName', '') || safeCall(am.mainMaster, 'getName', '');
+            const adesc = formatSkillDesc(
+              safeCall(am, 'getDescription', '') || (am.effectMaster && safeCall(am.effectMaster, 'getDescription', '')),
+              am.effectMaster,
+              1
+            );
+            if (aname && !skills.some((s) => s.name === aname && s.description === adesc)) {
+              skills.push({ kind: `神器能力 ${i + 1}`, metaTag: '', name: aname, description: adesc });
+            }
+          }
+        } else {
+          for (const [idx, fn] of ['getAbilityId1', 'getAbilityId2', 'getAbilityId3'].entries()) {
+            const ab = getAbilityText(safeCall(mm, fn, 0), 1);
+            if (ab && !skills.some((s) => s.name === ab.name)) {
+              skills.push({ kind: `神器能力 ${idx + 1}`, metaTag: '', ...ab });
+            }
+          }
+        }
+      } catch {}
+
       try {
         const pModels = (model && model.passiveModels) || [];
         for (const pm of pModels) {
@@ -7387,18 +7867,16 @@
             safeCall(pm, 'getDescription', '') ||
             (pm.effectMaster && safeCall(pm.effectMaster, 'getDescription', ''));
           if (pname && !skills.some((s) => s.name === pname)) {
-            skills.push({ kind: '被动', name: pname, description: formatSkillDesc(pdesc, pm.effectMaster, 1) });
+            skills.push({ kind: '被动', metaTag: '', name: pname, description: formatSkillDesc(pdesc, pm.effectMaster, 1) });
           }
         }
       } catch {}
+
       const fieldId = safeCall(mm, 'getFieldEffectId', 0);
       if (fieldId || (model && model.fieldEffectModel)) {
         const feModel = model && model.fieldEffectModel;
         const fm = (feModel && feModel.effectMaster) || wikiIdx.fieldTopById.get(fieldId) || null;
-        const feName =
-          safeCall(feModel, 'getName', '') ||
-          safeCall(fm, 'getName', '') ||
-          '场地效果';
+        const feName = safeCall(feModel, 'getName', '') || safeCall(fm, 'getName', '') || '场地效果';
         let feSkillDesc = '';
         try {
           if (model && model.fieldEffectSkill) {
@@ -7410,8 +7888,7 @@
           }
         } catch {}
         if (!feSkillDesc && fm) {
-          const feSkillId = safeCall(fm, 'getSkillId', 0);
-          const feSk = getSkillText(feSkillId, 1);
+          const feSk = getSkillText(safeCall(fm, 'getSkillId', 0), 1);
           if (feSk && feSk.description) feSkillDesc = feSk.description;
         }
         const comboDesc = formatSkillDesc(
@@ -7426,12 +7903,52 @@
           .filter(Boolean)
           .join('\n');
         if (feName || combinedFieldDesc) {
+          const feLv = model ? Number(safeCall(model, 'getFieldEffectLevel', 0)) : 0;
+          const feMaxLv = model ? Number(safeCall(model, 'getMaxFieldEffectLevel', 0)) : 0;
           skills.push({
             kind: '场地效果',
+            metaTag: feLv > 0 && feMaxLv > 0 ? `Lv.${feLv}/${feMaxLv}` : '',
             name: feName,
             description: combinedFieldDesc,
           });
         }
+      }
+
+      // Summon Burst Multipliers
+      let summonBurst = null;
+      try {
+        const bm = (model && model.burstModel) || (dao.SummonBurstMasters || []).find((x) => safeCall(x, 'getSummonBurstId', 0) === safeCall(mm, 'getSummonBurstId', 0));
+        if (bm) {
+          summonBurst = [
+            { label: '1阶爆裂', combo: Number(safeCall(bm, 'getBurst1ComboCount', 0)), rate: Number(safeCall(bm, 'getBurst1DamageRate', 0)) },
+            { label: '2阶爆裂', combo: Number(safeCall(bm, 'getBurst2ComboCount', 0)), rate: Number(safeCall(bm, 'getBurst2DamageRate', 0)) },
+            { label: '3阶爆裂', combo: Number(safeCall(bm, 'getBurst3ComboCount', 0)), rate: Number(safeCall(bm, 'getBurst3DamageRate', 0)) },
+            { label: '4阶爆裂', combo: Number(safeCall(bm, 'getBurst4ComboCount', 0)), rate: Number(safeCall(bm, 'getBurst4DamageRate', 0)) },
+            { label: 'Full Burst', combo: Number(safeCall(bm, 'getFullBurstComboCount', 0)), rate: Number(safeCall(bm, 'getFullBurstDamageRate', 0)) },
+          ].filter((x) => x.combo > 0 || x.rate > 0);
+        }
+      } catch {}
+
+      // Equipped Ring Abilities (for owned summon)
+      const equippedRings = [];
+      if (ownedModel && RingUtils && RingMasterUtils && core.GameConst) {
+        try {
+          const sCd = ownedModel.userData.getSummonCd();
+          const uType = core.GameConst.UNIT_TYPE.SUMMON;
+          const linkings = (RingUtils.getRingLinkingsByUnit && RingUtils.getRingLinkingsByUnit(uType, sCd)) || [];
+          for (const lk of linkings) {
+            const sn = Number(safeCall(lk, 'getSlotNum', 0));
+            if (sn <= 0) continue;
+            const eid = Number(safeCall(lk, 'getRingEffectId', 0));
+            const em = getRingEffectMasterForUnit(core, RingMasterUtils, eid, core.GameConst.ITEM_TYPE.SUMMON_RING_ABILITY);
+            equippedRings.push({
+              slotNum: sn,
+              rank: Number(safeCall(em, 'getRingRank', safeCall(em, 'getRank', 1))),
+              name: formatRingEffectName(RingUtils, core.GameConst, em, eid),
+            });
+          }
+          equippedRings.sort((a, b) => a.slotNum - b.slotNum);
+        } catch {}
       }
 
       const bioText = String(safeCall(mm, 'getText', '') || '').trim();
@@ -7443,6 +7960,7 @@
         '';
       const bioIllustMatch = bioText.match(/(?:イラスト|Illustrator|絵師|原画|画师)[：:\s]+([^\n\r]+)/i);
       const illustrator = String(rawIllust || (bioIllustMatch ? bioIllustMatch[1] : '') || '').trim();
+      const releaseDate = String(safeCall(mm, 'getReleaseStartDate', '') || '').slice(0, 10);
 
       const profiles = [];
       if (bioText) profiles.push({ title: '神器简介', text: bioText });
@@ -7454,7 +7972,41 @@
         profiles.push({ title: cleanTitle, text: safeCall(t, 'getText', '') });
       }
 
+      const curEx = ownedModel ? Number(safeCall(ownedModel.userData, 'getExceedLimit', 0)) : 0;
+      const maxEx = SummonMasterUtils && SummonMasterUtils.getMaxExceedLimit ? Number(SummonMasterUtils.getMaxExceedLimit(numId) || 4) : 4;
+      const progressInfo = ownedModel
+        ? {
+            exceedLimit: curEx,
+            maxExceedLimit: maxEx,
+            skillLevel: Number(safeCall(ownedModel.userData, 'getSkillLevel', 1)),
+          }
+        : null;
+
+      const growthGaps = [];
+      try {
+        const pieceObj = (dao.UserPieces || []).find((p) => safeCall(p, 'getPieceId', 0) === numId);
+        const ownedPieces = pieceObj ? Number(safeCall(pieceObj, 'getCount', 0)) : 0;
+        const exType = safeCall(mm, 'getExceedLimitType', 0);
+        const nextEx = (dao.SummonExceedLimitMasters || []).find(
+          (e) => safeCall(e, 'getExceedLimitType', 0) === exType && Number(safeCall(e, 'getExceedLimit', 0)) === curEx + 1
+        );
+        const needPieces = nextEx ? Number(safeCall(nextEx, 'getExceedLimitPiece', 0)) : 0;
+        if (curEx < maxEx) {
+          growthGaps.push({
+            label: `下一突破 (${curEx}→${curEx + 1}突) 专属碎片`,
+            owned: ownedPieces,
+            need: needPieces || 50,
+          });
+        } else {
+          growthGaps.push({ label: `已达最大突破 (${curEx}/${maxEx}) · 结余碎片`, owned: ownedPieces, need: 0 });
+        }
+      } catch {}
+
       const attrCode = Number(safeCall(mm, 'getAttribute', 0));
+      const standPath = resolveDetailAssetUrl(
+        `${ILLUST_CONST.SUMMON || 'image/summon/stand/'}${numId}.png`,
+        `${ILLUST_CONST.SUMMON_PROFILE || 'image/summon/profile/'}${numId}.png`
+      );
       return {
         kind: 'summon',
         id: numId,
@@ -7464,15 +8016,23 @@
           `${ILLUST_CONST.SUMMON_PROFILE || 'image/summon/profile/'}${numId}.png`,
           `${ICON_CONST.SUMMON || 'image/summon/icon/'}${numId}.png`
         ),
+        standPath,
         name: safeCall(mm, 'getName', `神器 #${numId}`),
         rarityLabel: RARITY_LABELS[safeCall(mm, 'getRarity', 0)] || '',
         attr: ATTR_NAMES[attrCode] || '无',
+        weaponLabel: WEAPON_TYPE_LABELS[safeCall(mm, 'getWeaponType', 0)] || '',
+        releaseDate,
         voiceActor,
         illustrator,
         owned: Boolean(ownedModel),
+        progressInfo,
         stats,
+        resistances,
         skills,
+        summonBurst,
+        equippedRings,
         profiles,
+        growthGaps,
       };
     }
 
@@ -7510,6 +8070,7 @@
             mdef: Number(safeCall(model, 'getDefMagic', 0)),
             spd: Number(safeCall(model, 'getSpd', 0)),
             mind: Number(safeCall(model, 'getMind', 0)),
+            crit: Number(safeCall(model, 'getCritical', 0)),
             total: Number(safeCall(model, 'getTotalStatus', 0)),
           }
         : null;
@@ -7517,11 +8078,10 @@
       const skills = [];
       const addEqSkill = (kindLabel, ab) => {
         if (ab && ab.name && !skills.some((s) => s.name === ab.name && s.description === ab.description)) {
-          skills.push({ kind: kindLabel, ...ab });
+          skills.push({ kind: kindLabel, metaTag: '', ...ab });
         }
       };
 
-      // Primary source: EquipmentAbilityGroupMasters via mainMaster.getAbilityGroupId()
       const abGroupId = Number(safeCall(mm, 'getAbilityGroupId', 0));
       if (abGroupId && wikiIdx.eqAbGroupById.has(abGroupId)) {
         const groupEntries = wikiIdx.eqAbGroupById
@@ -7537,7 +8097,6 @@
           }
         }
       }
-      // Secondary: model.abilityModel if present
       try {
         const am = model && model.abilityModel;
         if (am && am.mainMaster) {
@@ -7545,10 +8104,22 @@
           addEqSkill('武器技能', getAbilityText(aid, 1));
         }
       } catch {}
-      // Fallback: direct ability/skill getters
       for (const abFn of ['getAbility1Id', 'getAbility2Id', 'getSkillId', 'getPassiveId']) {
         const ab = getAbilityText(safeCall(mm, abFn, 0), 1) || getSkillText(safeCall(mm, abFn, 0), 1);
         addEqSkill('武器技能', ab);
+      }
+
+      // Check if this weapon is a character's Exclusive (Awake) Weapon
+      let ownerUnit = null;
+      const ownerChar = (dao.CharacterMainMasters || []).find((c) => Number(safeCall(c, 'getAwakeEquipmentId', 0)) === numId);
+      if (ownerChar) {
+        const cid = safeCall(ownerChar, 'getCharacterId', 0);
+        ownerUnit = {
+          kind: 'character',
+          id: cid,
+          name: safeCall(ownerChar, 'getName', `魂友 #${cid}`),
+          iconPath: resolveDetailAssetUrl(`${ICON_CONST.CHARACTER || 'image/character/icon/'}${cid}.png`),
+        };
       }
 
       const attrCode = Number(safeCall(mm, 'getAttribute', 0));
@@ -7565,6 +8136,7 @@
         weaponLabel: WEAPON_TYPE_LABELS[safeCall(mm, 'getWeaponType', 0)] || '',
         owned: Boolean(eqModel),
         stats,
+        ownerUnit,
         description: safeCall(mm, 'getDescription', '') || safeCall(mm, 'getText', ''),
         skills,
         profiles: [],
@@ -7581,12 +8153,10 @@
     if (!q) return { results: [] };
 
     const { dao } = core;
-    const AbilityMasterUtils = req('AbilityMasterUtils');
     const ownedCharSet = new Set((dao.UserCharacters || []).map((u) => safeCall(u, 'getCharacterId', 0)));
     const ownedSumSet = new Set((dao.UserSummons || []).map((u) => safeCall(u, 'getSummonId', 0)));
     const ownedEqSet = new Set((dao.UserEquipments || []).map((u) => safeCall(u, 'getEquipmentId', 0)));
 
-    // Expand common Chinese combat effect queries to official JP game terms
     const KEYWORD_SYNONYMS = {
       '降防': ['DEF', 'MDEF', 'DOWN', '防御', '耐性DOWN'],
       '减防': ['DEF', 'MDEF', 'DOWN', '防御'],
@@ -7595,15 +8165,18 @@
       '治疗': ['HP', '回復', '再生'],
       '护盾': ['バリア', 'シールド', '被ダメージ', 'カット', '軽減'],
       '减伤': ['被ダメージ', 'カット', '軽減', '耐性UP'],
-      '驱散': ['解除', '消去', '打ち消'],
-      '净化': ['状態異常', '回復', '解除'],
-      '充能': ['神絆ゲージ', 'ゲージ', 'BP'],
+      '驱散': ['解除', '消去', '打ち消', 'バフ'],
+      '净化': ['状態異常', '回復', '解除', '弱体'],
+      '充能': ['神絆ゲージ', 'ゲージ', 'BP', 'CT'],
       '奥义': ['神絆ゲージ', '奥義', 'ブレイブ'],
       '暴击': ['CRT', 'クリティカル'],
       '全体': ['全体'],
       '异常': ['状態異常', '毒', '麻痺', '暗闇', '睡眠', '封印', '魅了', '火傷', '凍結'],
       '加速': ['SPD', '行動速度', 'CT'],
       '增伤': ['与ダメージ', 'ダメージUP', '上限'],
+      '追击': ['追撃', '追加ダメージ'],
+      '无敌': ['無敵', '回避', 'ガッツ', '不死'],
+      '复活': ['蘇生', '復活', '戦闘不能'],
     };
     const terms = [q.toLowerCase()];
     for (const [zhKey, jpList] of Object.entries(KEYWORD_SYNONYMS)) {
@@ -7611,56 +8184,109 @@
         for (const jp of jpList) terms.push(jp.toLowerCase());
       }
     }
-
     const matchesText = (text) => {
       if (!text) return false;
       const low = String(text).toLowerCase();
       return terms.some((t) => low.includes(t));
     };
 
-    // Index ability & skill descriptions once
+    // O(1) pre-indexed maps for Abilities, Skills, Character Passives, Summon Passives & SkillGroups
+    const topAbEff = new Map();
+    for (const e of dao.AbilityEffectMasters || []) {
+      const id = safeCall(e, 'getAbilityId', 0);
+      if (!id) continue;
+      const prev = topAbEff.get(id);
+      if (!prev || Number(safeCall(e, 'getLevel', 0)) > Number(safeCall(prev, 'getLevel', 0))) topAbEff.set(id, e);
+    }
     const abDescMap = new Map();
     for (const am of dao.AbilityMainMasters || []) {
       const aid = safeCall(am, 'getAbilityId', 0);
       if (!aid) continue;
-      const effs = (dao.AbilityEffectMasters || []).filter((e) => safeCall(e, 'getAbilityId', 0) === aid);
-      const top = effs.sort((a, b) => Number(safeCall(b, 'getLevel', 0)) - Number(safeCall(a, 'getLevel', 0)))[0];
+      const top = topAbEff.get(aid);
       const desc = (top && (safeCall(top, 'getDescription', '') || safeCall(top, 'getText', ''))) || safeCall(am, 'getDescription', '');
       if (matchesText(desc) || matchesText(safeCall(am, 'getName', ''))) {
         abDescMap.set(aid, { name: safeCall(am, 'getName', ''), desc });
       }
     }
+
+    const topSkEff = new Map();
+    for (const e of dao.SkillEffectMasters || []) {
+      const id = safeCall(e, 'getSkillId', 0);
+      if (!id) continue;
+      const prev = topSkEff.get(id);
+      if (!prev || Number(safeCall(e, 'getLevel', 0)) > Number(safeCall(prev, 'getLevel', 0))) topSkEff.set(id, e);
+    }
     const skDescMap = new Map();
     for (const sm of dao.SkillMainMasters || []) {
       const sid = safeCall(sm, 'getSkillId', 0);
       if (!sid) continue;
-      const effs = (dao.SkillEffectMasters || []).filter((e) => safeCall(e, 'getSkillId', 0) === sid);
-      const top = effs.sort((a, b) => Number(safeCall(b, 'getLevel', 0)) - Number(safeCall(a, 'getLevel', 0)))[0];
+      const top = topSkEff.get(sid);
       const desc = (top && (safeCall(top, 'getDescription', '') || safeCall(top, 'getText', ''))) || safeCall(sm, 'getDescription', '');
       if (matchesText(desc) || matchesText(safeCall(sm, 'getName', ''))) {
         skDescMap.set(sid, { name: safeCall(sm, 'getName', ''), desc });
       }
     }
 
+    const charPassMap = new Map();
+    for (const pe of dao.CharacterPassiveEffectMasters || []) {
+      const pid = safeCall(pe, 'getSkillId', 0);
+      if (!pid) continue;
+      const desc = safeCall(pe, 'getText', '') || safeCall(pe, 'getDescription', '');
+      const name = safeCall(pe, 'getName', '');
+      if (matchesText(desc) || matchesText(name)) {
+        charPassMap.set(pid, { name, desc });
+      }
+    }
+
+    const sumPassMap = new Map();
+    for (const pe of dao.SummonPassiveEffectMasters || []) {
+      const pid = safeCall(pe, 'getSkillId', 0);
+      if (!pid) continue;
+      const desc = safeCall(pe, 'getText', '') || safeCall(pe, 'getDescription', '');
+      const name = safeCall(pe, 'getName', '');
+      if (matchesText(desc) || matchesText(name)) {
+        sumPassMap.set(pid, { name, desc });
+      }
+    }
+
+    const charSgMap = new Map();
+    for (const sg of dao.CharacterSkillGroupMasters || []) {
+      const gid = safeCall(sg, 'getSkillGroupId', 0);
+      const sid = safeCall(sg, 'getSkillId', 0);
+      if (!gid || !sid) continue;
+      if (!charSgMap.has(gid)) charSgMap.set(gid, []);
+      charSgMap.get(gid).push(sid);
+    }
+
+    const eqGroupMap = new Map();
+    for (const g of dao.EquipmentAbilityGroupMasters || []) {
+      const gid = safeCall(g, 'getAbilityGroupId', 0);
+      const aid = safeCall(g, 'getAbilityId', 0);
+      if (!gid || !aid) continue;
+      if (!eqGroupMap.has(gid)) eqGroupMap.set(gid, []);
+      eqGroupMap.get(gid).push(aid);
+    }
+
     const results = [];
-    // Characters
+    // Characters (Normal + SkillGroup1..4 + Passive1..3)
     for (const cm of dao.CharacterMainMasters || []) {
       const id = safeCall(cm, 'getCharacterId', 0);
       if (!id) continue;
       const hitSkills = [];
-      for (const fn of ['getNormalAbilityId', 'getBraveAbilityId', 'getSkill1Id', 'getSkill2Id', 'getSkill3Id']) {
-        const aid = safeCall(cm, fn, 0);
-        if (abDescMap.has(aid)) hitSkills.push(abDescMap.get(aid));
-        if (skDescMap.has(aid)) hitSkills.push(skDescMap.get(aid));
-      }
-      const sgId = safeCall(cm, 'getSkillGroupId', 0);
-      if (sgId) {
-        for (const sg of (dao.CharacterSkillGroupMasters || []).filter((x) => safeCall(x, 'getSkillGroupId', 0) === sgId)) {
-          const sid = safeCall(sg, 'getSkillId', 0);
-          if (skDescMap.has(sid)) hitSkills.push(skDescMap.get(sid));
+      const normId = safeCall(cm, 'getNormalAbilityId', 0);
+      if (abDescMap.has(normId)) hitSkills.push({ tag: '普攻', ...abDescMap.get(normId) });
+      for (const fn of ['getSkillGroupId1', 'getSkillGroupId2', 'getSkillGroupId3', 'getSkillGroupId4']) {
+        const gid = safeCall(cm, fn, 0);
+        for (const sid of charSgMap.get(gid) || []) {
+          if (skDescMap.has(sid)) hitSkills.push({ tag: '主动', ...skDescMap.get(sid) });
         }
       }
+      for (const fn of ['getPassiveId1', 'getPassiveId2', 'getPassiveId3']) {
+        const pid = safeCall(cm, fn, 0);
+        if (charPassMap.has(pid)) hitSkills.push({ tag: '被动', ...charPassMap.get(pid) });
+      }
       if (hitSkills.length > 0) {
+        const attrCode = Number(safeCall(cm, 'getAttribute', 0));
         results.push({
           kind: 'character',
           kindLabel: '魂友',
@@ -7668,21 +8294,32 @@
           name: safeCall(cm, 'getName', `魂友 #${id}`),
           rarity: Number(safeCall(cm, 'getRarity', 0)),
           rarityLabel: RARITY_LABELS[safeCall(cm, 'getRarity', 0)] || '',
-          attr: ATTR_NAMES[safeCall(cm, 'getAttribute', 0)] || '无',
+          attrCode,
+          attr: ATTR_NAMES[attrCode] || '无',
           owned: ownedCharSet.has(id),
-          matchedSkill: hitSkills[0].name,
-          matchedDesc: hitSkills[0].desc.replace(/\{[^}]+\}/g, '').slice(0, 100),
+          matchedSkill: `[${hitSkills[0].tag}] ${hitSkills[0].name}`,
+          matchedDesc: hitSkills[0].desc.replace(/\{[^}]+\}/g, '').slice(0, 110),
         });
       }
     }
 
-    // Summons
+    // Summons (Summon Skill + Ability1..3 + Passive1..4)
     for (const sm of dao.SummonMainMasters || []) {
       const id = safeCall(sm, 'getSummonId', 0);
       if (!id) continue;
+      const hitSkills = [];
       const sid = safeCall(sm, 'getSkillId', 0);
-      if (skDescMap.has(sid)) {
-        const hit = skDescMap.get(sid);
+      if (skDescMap.has(sid)) hitSkills.push({ tag: '召唤技', ...skDescMap.get(sid) });
+      for (const fn of ['getAbilityId1', 'getAbilityId2', 'getAbilityId3']) {
+        const aid = safeCall(sm, fn, 0);
+        if (abDescMap.has(aid)) hitSkills.push({ tag: '能力', ...abDescMap.get(aid) });
+      }
+      for (const fn of ['getPassiveId1', 'getPassiveId2', 'getPassiveId3', 'getPassiveId4']) {
+        const pid = safeCall(sm, fn, 0);
+        if (sumPassMap.has(pid)) hitSkills.push({ tag: '被动', ...sumPassMap.get(pid) });
+      }
+      if (hitSkills.length > 0) {
+        const attrCode = Number(safeCall(sm, 'getAttribute', 0));
         results.push({
           kind: 'summon',
           kindLabel: '神器',
@@ -7690,10 +8327,11 @@
           name: safeCall(sm, 'getName', `神器 #${id}`),
           rarity: Number(safeCall(sm, 'getRarity', 0)),
           rarityLabel: RARITY_LABELS[safeCall(sm, 'getRarity', 0)] || '',
-          attr: ATTR_NAMES[safeCall(sm, 'getAttribute', 0)] || '无',
+          attrCode,
+          attr: ATTR_NAMES[attrCode] || '无',
           owned: ownedSumSet.has(id),
-          matchedSkill: hit.name,
-          matchedDesc: hit.desc.replace(/\{[^}]+\}/g, '').slice(0, 100),
+          matchedSkill: `[${hitSkills[0].tag}] ${hitSkills[0].name}`,
+          matchedDesc: hitSkills[0].desc.replace(/\{[^}]+\}/g, '').slice(0, 110),
         });
       }
     }
@@ -7704,11 +8342,14 @@
       if (!id) continue;
       const abGroupId = Number(safeCall(em, 'getAbilityGroupId', 0));
       let hit = null;
-      if (abGroupId) {
-        const grp = (dao.EquipmentAbilityGroupMasters || []).find((g) => safeCall(g, 'getAbilityGroupId', 0) === abGroupId && abDescMap.has(safeCall(g, 'getAbilityId', 0)));
-        if (grp) hit = abDescMap.get(safeCall(grp, 'getAbilityId', 0));
+      for (const aid of eqGroupMap.get(abGroupId) || []) {
+        if (abDescMap.has(aid)) {
+          hit = abDescMap.get(aid);
+          break;
+        }
       }
       if (hit) {
+        const attrCode = Number(safeCall(em, 'getAttribute', 0));
         results.push({
           kind: 'equipment',
           kindLabel: '武器',
@@ -7716,16 +8357,17 @@
           name: safeCall(em, 'getName', `武器 #${id}`),
           rarity: Number(safeCall(em, 'getRarity', 0)),
           rarityLabel: RARITY_LABELS[safeCall(em, 'getRarity', 0)] || '',
-          attr: ATTR_NAMES[safeCall(em, 'getAttribute', 0)] || '无',
+          attrCode,
+          attr: ATTR_NAMES[attrCode] || '无',
           owned: ownedEqSet.has(id),
-          matchedSkill: hit.name,
-          matchedDesc: hit.desc.replace(/\{[^}]+\}/g, '').slice(0, 100),
+          matchedSkill: `[武器技] ${hit.name}`,
+          matchedDesc: hit.desc.replace(/\{[^}]+\}/g, '').slice(0, 110),
         });
       }
     }
 
     results.sort((a, b) => Number(b.owned) - Number(a.owned) || b.rarity - a.rarity || b.id - a.id);
-    return { query: q, total: results.length, results: results.slice(0, 120) };
+    return { query: q, total: results.length, results: results.slice(0, 180) };
   }
 
   async function findWikiDrops(itemType, itemId) {
@@ -7956,12 +8598,13 @@
 
     let runCount = chosenRemain;
     if (chosenUnitAp > 0) {
-      const usableAp = Math.max(0, basic.getStamina() - apReserve);
+      const curAp = basic.getCurrentStamina();
+      const usableAp = Math.max(0, curAp - apReserve);
       const maxByAp = Math.floor(usableAp / chosenUnitAp);
       if (maxByAp <= 0) {
         return {
           status: 'skipped',
-          summary: `当前可用 AP 不足（余 ${basic.getStamina()}，预留 ${apReserve}，单次需 ${chosenUnitAp} AP），已跳过仗魂锻霸`,
+          summary: `当前可用 AP 不足（余 ${curAp}，预留 ${apReserve}，单次需 ${chosenUnitAp} AP），已跳过仗魂锻霸`,
         };
       }
       runCount = Math.min(runCount, maxByAp);
@@ -8121,7 +8764,7 @@
   }
 
   window.__CS_HELPER__ = {
-    version: '2.16.2',
+    version: '2.17.0',
     getSnapshot,
     getPreloadAssetManifest,
     setPowerSaver,
