@@ -1,0 +1,30 @@
+{
+  "region": "tw",
+  "platform": "android",
+  "version": "1.0.1",
+  "minAppVersion": "1.0.0",
+  "publishedAt": "2026-12-26T16:57:31.822Z",
+  "notes": [
+    "神绊台服助手安卓版 v1.0.1 热更新包",
+    "修复 EROLABS 画布居中、台服默认日常勾选与未实装能力探测置灰",
+    "修复配队状态显示、热更 SHA-256 强制校验与文案同步"
+  ],
+  "files": {
+    "engine-bridge.js": {
+      "sha256": "52c999bbb97c118571926a468442db859f6f9f47dbad7fa9d1cae85b3fa813d8",
+      "size": 342477
+    },
+    "i18n-dict.js": {
+      "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
+      "size": 22020
+    },
+    "android-orchestrator.js": {
+      "sha256": "077b9339bff04aa0e605f9c09d429854c55512f67eea7c30ee4441bf9eb73342",
+      "size": 33542
+    },
+    "panel.html": {
+      "sha256": "e4b42cfd25922f86f54387fba55263e3fe98f9fefcab57d63dea6f83fcbeb72c",
+      "size": 38690
+    }
+  }
+}
