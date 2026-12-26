@@ -22,7 +22,7 @@
         <span class="brand-name">神绊日服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本与 GitHub 热更新">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v3.0.0</span>
+          <span id="ver-label">v3.0.1</span>
         </button>
       </div>
       <div class="conn-pill" id="conn-pill" data-state="disconnected">
@@ -241,6 +241,13 @@
         </div>
         <p class="section-desc">DMM 日服需日本节点访问（主副双号自动共享代理配置，Cookie 独立隔离）。</p>
         <div class="field-grid">
+          <label class="wide">
+            <span>游戏版本入口（账号数据互通；FANZA R18 版支持寝室剧情与 R18 挖矿）</span>
+            <select id="game-edition">
+              <option value="all">DMM 全年龄版（play.games.dmm.com）</option>
+              <option value="r18">FANZA R18 版（play.games.dmm.co.jp）</option>
+            </select>
+          </label>
           <label>
             <span>代理模式</span>
             <select id="proxy-mode">
@@ -380,7 +387,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v3.0.0（内置版）</span>
+          <span id="update-current-ver">当前：v3.0.1（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
