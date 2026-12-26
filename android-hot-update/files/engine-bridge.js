@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '2.16.0') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '2.16.1') {
     return true;
   }
 
@@ -3432,6 +3432,51 @@
         ? (SummonUtils && SummonUtils.getSummons ? SummonUtils.getSummons() : [])
         : (CharacterUtils && CharacterUtils.getCharacters ? CharacterUtils.getCharacters() : []);
 
+    const ResourceConstants = req('ResourceConstants');
+    let ringAssetHostUrl = '';
+    let ringWebLoader = null;
+    try {
+      const loader = core.Singleton && core.Singleton[core.SingletonConst.ASSET_LOADER];
+      ringAssetHostUrl =
+        (loader && typeof loader.getHostUrl === 'function' && loader.getHostUrl()) ||
+        (loader && loader._hostUrl) ||
+        '';
+      if (ringAssetHostUrl && !ringAssetHostUrl.endsWith('/')) ringAssetHostUrl += '/';
+      ringWebLoader = (loader && loader._loader) || loader || null;
+    } catch {}
+    const rIconConst = (ResourceConstants && ResourceConstants.ICON) || {};
+    const rIllustConst = (ResourceConstants && ResourceConstants.ILLUSTRATION) || {};
+    const rCharPrefix = rIconConst.CHARACTER || 'image/character/icon/';
+    const rSummonMain = rIllustConst.SUMMON_DECK_MAIN || 'image/summon/deck/main/';
+    const rSummonProf = rIllustConst.SUMMON_PROFILE || 'image/summon/profile/';
+    const rSummonIcon = rIconConst.SUMMON || 'image/summon/icon/';
+    const resolveRingIconUrl = (...relCandidates) => {
+      if (!ringAssetHostUrl) return '';
+      for (const rel of relCandidates) {
+        if (!rel) continue;
+        const cleanRel = String(rel).replace(/^\/+/, '');
+        try {
+          if (
+            ringWebLoader &&
+            typeof ringWebLoader._convertToMD5Path === 'function' &&
+            typeof ringWebLoader._makeRemoteUrl === 'function'
+          ) {
+            const fullKey = ringAssetHostUrl + cleanRel;
+            const hasHit =
+              ringWebLoader._manifest && typeof ringWebLoader._manifest.getManifestData === 'function'
+                ? Boolean(ringWebLoader._manifest.getManifestData(fullKey) || ringWebLoader._manifest.getManifestData(cleanRel))
+                : true;
+            if (!hasHit && relCandidates.length > 1) continue;
+            const md5Path = ringWebLoader._convertToMD5Path(fullKey);
+            const finalUrl = ringWebLoader._makeRemoteUrl(md5Path);
+            if (finalUrl && /^https?:\/\//i.test(finalUrl)) return finalUrl;
+          }
+        } catch {}
+      }
+      const first = relCandidates.find(Boolean);
+      return first ? `${ringAssetHostUrl}${String(first).replace(/^\/+/, '')}` : '';
+    };
+
     const units = rawUnits
       .map((u) => {
         const mm = u.mainMaster;
@@ -3455,12 +3500,17 @@
           });
         }
         const attrCode = mm.getAttribute ? Number(mm.getAttribute() || 0) : 0;
+        const iconUrl =
+          unitTypeKey === 'summon'
+            ? resolveRingIconUrl(`${rSummonMain}${unitId}.png`, `${rSummonProf}${unitId}.png`, `${rSummonIcon}${unitId}.png`)
+            : resolveRingIconUrl(`${rCharPrefix}${unitId}.png`);
         return {
           unitId,
           name: (mm.getName && mm.getName()) || `${unitTypeKey === 'summon' ? '神器' : '魂友'} #${unitId}`,
           attr: ATTR_NAMES[attrCode] || '无',
           rarity: mm.getRarity ? Number(mm.getRarity() || 0) : 0,
           level: ud.getLevel ? Number(ud.getLevel() || 1) : 1,
+          iconUrl,
           slots,
           unlockedCount: slots.filter((x) => x.unlocked).length,
         };
@@ -4729,6 +4779,8 @@
 
   // ==================== 10. RUNTIME COCOS I18N LOCALIZATION HOOK ====================
   const CN_FONT_FAMILY = 'PingFang SC, Microsoft YaHei, Hiragino Sans GB, Noto Sans CJK SC, sans-serif';
+  const MAX_SINGLE_TRANSLATE_LEN = 2400;
+  const MAX_TRANSLATE_RETRIES = 3;
   const i18nState = window.__CS_I18N_STATE__ || {
     hooked: false,
     enabled: false,
@@ -4739,11 +4791,19 @@
     translatedOutputs: new Set(),
     pendingQueue: [],
     pendingSet: new Set(),
+    retryAfter: new Map(),
+    failCount: new Map(),
     origLabelDesc: null,
     origRichDesc: null,
   };
   if (!i18nState.translatedOutputs) {
     i18nState.translatedOutputs = new Set();
+  }
+  if (!i18nState.retryAfter) {
+    i18nState.retryAfter = new Map();
+  }
+  if (!i18nState.failCount) {
+    i18nState.failCount = new Map();
   }
   window.__CS_I18N_STATE__ = i18nState;
 
@@ -4763,7 +4823,7 @@
   function shouldQueueForTranslation(str) {
     if (!i18nState.autoTranslate) return false;
     const trimmed = str.trim();
-    if (trimmed.length < 2 || trimmed.length > 260) return false;
+    if (trimmed.length < 2 || trimmed.length > MAX_SINGLE_TRANSLATE_LEN) return false;
     // Allow Japanese kana OR 2+ CJK kanji (so pure-kanji JP buttons/terms like 出撃確認/獲得報酬 also get translated!)
     if (!hasJapaneseKana(trimmed) && !hasEnoughCjk(trimmed)) return false;
     if (/^[0-9.,:/%\-+\s]+$/.test(trimmed)) return false;
@@ -4771,6 +4831,9 @@
     // Never re-queue text that is already a translated Chinese output
     if (i18nState.translatedOutputs.has(trimmed)) return false;
     if (i18nState.pendingSet.has(trimmed)) return false;
+    if ((i18nState.failCount.get(trimmed) || 0) >= MAX_TRANSLATE_RETRIES) return false;
+    const retryAt = i18nState.retryAfter.get(trimmed);
+    if (retryAt && Date.now() < retryAt) return false;
     return true;
   }
 
@@ -4800,6 +4863,26 @@
           i18nState.translatedOutputs.add(replaced);
           return lead + replaced + trail;
         }
+      }
+    }
+
+    // Fallback for ultra-long announcements (> MAX_SINGLE_TRANSLATE_LEN): split by blank lines or newlines so each paragraph translates cleanly
+    if (trimmed.length > MAX_SINGLE_TRANSLATE_LEN && trimmed.indexOf('\n') !== -1) {
+      const sep = trimmed.indexOf('\n\n') !== -1 ? '\n\n' : '\n';
+      const segs = trimmed.split(sep);
+      if (segs.length > 1) {
+        let anyChanged = false;
+        const outSegs = segs.map((seg) => {
+          const tr = translatePlainText(seg);
+          if (tr !== seg) anyChanged = true;
+          return tr;
+        });
+        if (anyChanged) {
+          const joined = outSegs.join(sep);
+          i18nState.translatedOutputs.add(joined);
+          return lead + joined + trail;
+        }
+        return raw;
       }
     }
 
@@ -4948,7 +5031,7 @@
             for (const cmd of cmds) {
               if (!cmd || !Array.isArray(cmd._arguments)) continue;
               for (const arg of cmd._arguments) {
-                if (typeof arg === 'string' && arg.length >= 2 && arg.length <= 260) {
+                if (typeof arg === 'string' && arg.length >= 2 && arg.length <= MAX_SINGLE_TRANSLATE_LEN) {
                   const cleaned = arg.replace(/<[^>]+>/g, '').trim();
                   if (cleaned && shouldQueueForTranslation(cleaned)) {
                     i18nState.pendingSet.add(cleaned);
@@ -5046,7 +5129,7 @@
           // Fast-path: only touch components whose original text matches one of the newly translated keys
           const trimmed = orig.trim();
           let hit = Boolean(onlyMatchingMap[trimmed]);
-          if (!hit && isRich && orig.indexOf('<') !== -1) {
+          if (!hit && ((isRich && orig.indexOf('<') !== -1) || trimmed.length > MAX_SINGLE_TRANSLATE_LEN)) {
             hit = Object.keys(onlyMatchingMap).some((k) => orig.indexOf(k) !== -1);
           }
           if (!hit) continue;
@@ -5102,6 +5185,8 @@
     if (payload.resetPending) {
       i18nState.pendingQueue = [];
       i18nState.pendingSet.clear();
+      i18nState.retryAfter.clear();
+      i18nState.failCount.clear();
     }
     const updated = refreshAllSceneTexts();
     return {
@@ -5132,10 +5217,28 @@
         const zh = entries[k].trim();
         i18nState.cache[k] = zh;
         i18nState.translatedOutputs.add(zh);
+        i18nState.retryAfter.delete(k);
+        i18nState.failCount.delete(k);
       }
     }
     if (!i18nState.enabled) return 0;
     return refreshAllSceneTexts(entries);
+  }
+
+  function releaseFailedTranslations(keys = [], cooldownMs = 20000) {
+    if (!Array.isArray(keys) || keys.length === 0) return 0;
+    const until = Date.now() + Math.max(5000, Number(cooldownMs) || 20000);
+    let released = 0;
+    for (const k of keys) {
+      if (typeof k !== 'string' || !k) continue;
+      if (i18nState.cache[k] || i18nState.exactDict[k]) continue;
+      i18nState.pendingSet.delete(k);
+      const count = (i18nState.failCount.get(k) || 0) + 1;
+      i18nState.failCount.set(k, count);
+      i18nState.retryAfter.set(k, until);
+      released++;
+    }
+    return released;
   }
 
   function sleepJitter(baseMs, humanized = true, minHumanMs = 700, maxHumanMs = 1600) {
@@ -8018,7 +8121,7 @@
   }
 
   window.__CS_HELPER__ = {
-    version: '2.16.0',
+    version: '2.16.1',
     getSnapshot,
     getPreloadAssetManifest,
     setPowerSaver,
@@ -8050,6 +8153,7 @@
     configureI18n,
     drainPendingTranslations,
     applyTranslations,
+    releaseFailedTranslations,
     getScoreAttackOverview,
     toggleScoreAttackOrder,
     skipScoreAttackStage,

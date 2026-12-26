@@ -751,7 +751,7 @@
     }
   }
 
-  async function executeDeckAction(kind) {
+  async function executeDeckAction(kind, opts) {
     if (running.active) {
       addLog('warn', '已有任务在运行中，请先停止后再配队');
       return;
@@ -765,7 +765,7 @@
       kind === 'event'
         ? '组建活动加成队'
         : kind === 'upgradeMain'
-          ? '一键升级当前主队'
+          ? '一键升级目标编队'
           : '一键六属性配队';
     running.active = true;
     running.mode = 'daily';
@@ -773,16 +773,35 @@
     pushRunning();
     try {
       await helper.ensureInGame();
+      const snap = helper.getSnapshot();
+      const decks = (snap && Array.isArray(snap.decks) && snap.decks) || [];
+      const selectedDeckId = Number((opts && opts.deckStartId) || 0);
+      const fallbackDeckId =
+        (snap && snap.player && Number(snap.player.mainDeckId || 0)) ||
+        (decks[0] && Number(decks[0].id || 0)) ||
+        0;
+      const targetDeckId = selectedDeckId || fallbackDeckId;
+
+      const formatSlotTag = (deckId) => {
+        const idx = decks.findIndex((d) => Number(d.id) === Number(deckId));
+        if (idx < 0) return '';
+        const grp = Math.floor(idx / 10) + 1;
+        const pos = (idx % 10) + 1;
+        return `GROUP ${grp} 部队${pos}`;
+      };
+
       addLog('info', `开始执行：${label}…`);
       let res = null;
+      let locNote = '';
       if (kind === 'event') {
-        res = await helper.buildEventBoostDeck({});
+        if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        locNote = formatSlotTag(targetDeckId);
+        res = await helper.buildEventBoostDeck({ deckId: targetDeckId });
       } else if (kind === 'upgradeMain') {
-        const snap = helper.getSnapshot();
-        const deckId = snap && snap.player && snap.player.mainDeckId ? Number(snap.player.mainDeckId) : 0;
-        if (!deckId) throw new Error('未能读取当前主队编队 ID');
+        if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        locNote = formatSlotTag(targetDeckId);
         res = await helper.upgradeAndForgeDeck({
-          deckId,
+          deckId: targetDeckId,
           autoOrganizeFirst: false,
           upgradeChars: true,
           upgradeSummons: true,
@@ -790,9 +809,18 @@
           forgeRings: false,
         });
       } else {
-        res = await helper.autoOrganizeSixAttrDecks({});
+        const startId = selectedDeckId || (decks[0] && Number(decks[0].id || 0)) || 0;
+        const startIdx = Math.max(0, decks.findIndex((d) => Number(d.id) === startId));
+        const endIdx = startIdx + 5;
+        const g1 = Math.floor(startIdx / 10) + 1;
+        const p1 = (startIdx % 10) + 1;
+        const g2 = Math.floor(endIdx / 10) + 1;
+        const p2 = (endIdx % 10) + 1;
+        locNote = g1 === g2 ? `GROUP ${g1} 部队${p1}~${p2}` : `GROUP ${g1} 部队${p1} ~ GROUP ${g2} 部队${p2}`;
+        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId });
       }
-      const summary = (res && res.summary) || `${label}完成！`;
+      const rawSummary = (res && res.summary) || `${label}完成！`;
+      const summary = locNote ? `【已保存至 ${locNote}】${rawSummary}` : rawSummary;
       addLog('success', summary);
       postEvent('toast', { level: 'success', text: summary });
     } catch (err) {
@@ -824,13 +852,13 @@
         executeStoryMining(cmd.config || {});
         break;
       case 'deckSixAttrs':
-        executeDeckAction('six');
+        executeDeckAction('six', cmd.options || {});
         break;
       case 'deckEventBoost':
-        executeDeckAction('event');
+        executeDeckAction('event', cmd.options || {});
         break;
       case 'deckUpgradeMain':
-        executeDeckAction('upgradeMain');
+        executeDeckAction('upgradeMain', cmd.options || {});
         break;
       case 'setPowerSaver':
         applyPowerSaver(Boolean(cmd.enabled));
@@ -918,6 +946,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊安卓引擎 v3.0.1 已就绪（零神绊石保护 + 静态缓存已启用）');
+    addLog('success', '神绊安卓引擎 v3.0.2 已就绪（零神绊石保护 + 静态缓存已启用）');
   }, 900);
 })();

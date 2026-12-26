@@ -439,10 +439,16 @@
             <span>挂机时保持屏幕常亮<span class="field-sub">防止锁屏暂停自动化脚本</span></span>
             <input type="checkbox" id="opt-keepScreenOn" />
           </label>
+          <div class="field-row" style="margin-top:4px;">
+            <span class="field-label">配队保存位置<span class="field-sub">六属性队从该槽起连续存 6 队</span></span>
+            <select id="opt-deckStartId" style="max-width:158px;">
+              <option value="0">默认（G1-部队1）</option>
+            </select>
+          </div>
           <div class="tool-grid" style="margin-top:8px;">
             <button class="tool-btn gold" id="btn-deck-six">一键六属性配队</button>
             <button class="tool-btn gold" id="btn-deck-event">组建活动加成队</button>
-            <button class="tool-btn gold" id="btn-deck-upgrade" style="grid-column:span 2;">一键升级当前主队（魂友/神器/武器）</button>
+            <button class="tool-btn gold" id="btn-deck-upgrade" style="grid-column:span 2;">一键升级所选编队（魂友/神器/武器）</button>
           </div>
         </div>
 
@@ -540,6 +546,7 @@
         pushMaxStages: 15,
         pushUseApPotion: true,
         miningLimit: 25,
+        deckStartId: 0,
       },
       keepScreenOn: true,
       cnPatchEnabled: false,
@@ -603,6 +610,7 @@
       $('opt-pushMaxStages').value = String(config.options.pushMaxStages || 15);
       $('opt-pushUseApPotion').checked = config.options.pushUseApPotion !== false;
       $('opt-miningLimit').value = String(config.options.miningLimit || 25);
+      $('opt-deckStartId').value = String(config.options.deckStartId || 0);
       $('opt-keepScreenOn').checked = config.keepScreenOn !== false;
       $('opt-cnPatchEnabled').checked = Boolean(config.cnPatchEnabled);
       $('opt-powerSaverMode').checked = Boolean(config.powerSaverMode);
@@ -651,6 +659,32 @@
           unreadEl.textContent = '-';
         }
       }
+
+      if (snap && Array.isArray(snap.decks) && snap.decks.length > 0) {
+        syncDeckSlotOptions(snap.decks);
+      }
+    }
+
+    let lastDeckSig = '';
+    function syncDeckSlotOptions(decks) {
+      const sel = $('opt-deckStartId');
+      if (!sel) return;
+      const sig = decks.map((d) => `${d.id}:${d.name}`).join('|');
+      if (sig === lastDeckSig) return;
+      lastDeckSig = sig;
+      const curVal = String(config.options.deckStartId || 0);
+      sel.innerHTML = '<option value="0">默认（G1-部队1）</option>';
+      decks.forEach((d, idx) => {
+        const grp = Math.floor(idx / 10) + 1;
+        const pos = (idx % 10) + 1;
+        const opt = document.createElement('option');
+        opt.value = String(d.id);
+        const nm = d.name ? ` · ${d.name}` : '';
+        opt.textContent = `G${grp}-部队${pos}${nm}`;
+        sel.appendChild(opt);
+      });
+      sel.value = curVal;
+      if (sel.value !== curVal) sel.value = '0';
     }
 
     function renderRunning(rs) {
@@ -735,9 +769,14 @@
     $('btn-run-raid').addEventListener('click', () => sendCommand('runRaid', { config }));
     $('btn-run-push').addEventListener('click', () => sendCommand('runPush', { config }));
     $('btn-run-mining').addEventListener('click', () => sendCommand('runMining', { config }));
-    $('btn-deck-six').addEventListener('click', () => sendCommand('deckSixAttrs'));
-    $('btn-deck-event').addEventListener('click', () => sendCommand('deckEventBoost'));
-    $('btn-deck-upgrade').addEventListener('click', () => sendCommand('deckUpgradeMain'));
+    $('btn-deck-six').addEventListener('click', () => sendCommand('deckSixAttrs', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
+    $('btn-deck-event').addEventListener('click', () => sendCommand('deckEventBoost', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
+    $('btn-deck-upgrade').addEventListener('click', () => sendCommand('deckUpgradeMain', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
+
+    $('opt-deckStartId').addEventListener('change', (e) => {
+      config.options.deckStartId = Number(e.target.value) || 0;
+      saveConfig();
+    });
 
     // Teleport buttons
     for (const btn of document.querySelectorAll('.tp-btn')) {
