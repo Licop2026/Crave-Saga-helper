@@ -857,3 +857,10 @@ body {
 
 .gap-ok { color: var(--ok); font-weight: 700; }
 .gap-miss { color: #dc2626; font-weight: 700; }
+
+.sm-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}

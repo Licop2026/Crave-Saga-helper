@@ -1,67 +1,69 @@
 {
-  "version": "3.0.3",
+  "version": "3.0.4",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-26T10:39:05.835Z",
+  "publishedAt": "2026-12-26T16:50:28.056Z",
   "notes": [
-    "修复自动推图因网络波动触发 12 秒同步超时直接异常中止的问题（延长同步超时至 20 秒并自动重试最多 2 次）"
+    "百科新增：觉醒缺口计算、RAID Boss 弱点指南、每日答题题库、主力洗练推荐一键装备与角色高清立绘/皮肤预览",
+    "配队新增：支持保存、一键应用与管理自定义编队预设，百科支持按实装时间排序与练度卡片导出",
+    "修复引擎桥接版本号防重入、立绘弹窗样式与切换高亮、新增百科页签一键翻译及推荐词条装备状态提示"
   ],
   "files": {
     "package.json": {
-      "sha256": "a79e69e8e16a940315f018302f352561b4fabc8dffe20b2e56d943031c5c23fc",
+      "sha256": "df9ba1297bf1c8e89c5602d8f51798c26c042a12c7a75a4ec528d6132d55946b",
       "size": 239
     },
     "src/asset-cache.csbin": {
-      "sha256": "a9df304394775583b88dca76d995f91d4a5c66c9a5be223109f6d01fb077457a",
-      "size": 79706
+      "sha256": "57dbe56534895b374d5a8dd2c56cb637e9d3287bc056fff1a206474caf0f2c86",
+      "size": 79692
     },
     "src/engine-bridge.csbin": {
-      "sha256": "934dc1ae19055ffc0c4e9ebc7a5a0f876ffe376bc8ba5ab38c450467627d8d70",
-      "size": 859391
+      "sha256": "d57f0180c224a5560d1800812546c310e1830a0191946bac92dfc47d3d53cc62",
+      "size": 950882
     },
     "src/i18n-dict.csbin": {
-      "sha256": "1333b94679321095783daeca421c9cd9305319e7463c26c7a2bc0453935b8b3e",
-      "size": 26217
+      "sha256": "1d49c543413b405cb12b0737b9783615acb9373b2f28077e79897191136e3e23",
+      "size": 26416
     },
     "src/main.csbin": {
-      "sha256": "731d2dc006d8c533b87ffdf72a0ac0181f8510e8d42484809b9c1af5b5f54292",
-      "size": 569444
+      "sha256": "8fafecdb329752b159c5d7a83a76d81e3e98d4c275a4f2d72b48066c5aaad95d",
+      "size": 590604
     },
     "src/preload.js": {
-      "sha256": "d5654b4961c5b13165c5cc5f957c50565e3558f764f4b3f0e8646ab5e4a36dad",
-      "size": 19707
+      "sha256": "ebf83306aaf11cd6a5d591ef439b0b0245e76575dd89028f7e9952be53815f01",
+      "size": 20022
     },
     "src/renderer/app.js": {
-      "sha256": "edcaa5f0b3a03dd7b1bdc8da6c7f3937a014033855ec68d765db044fc6610c91",
-      "size": 433106
+      "sha256": "43228b9305f605d97dc391f29525f7e85f937d9570caa9c3b5c17392ca38ee96",
+      "size": 420421
     },
     "src/renderer/index.html": {
-      "sha256": "1dd3c1bbbdf5da64df05f7b8251046201ed82d20a0204a237df8fcfb74abad28",
-      "size": 72708
+      "sha256": "21700e6ff62fcd50555106d5ab86ec7474d1fc5f7206c506f0ac792975c23317",
+      "size": 73445
     },
     "src/renderer/styles.css": {
       "sha256": "5120b76197fadcd0d0e76af244baffbdfa2ae783b39dc0e6828e083f6f9ef17a",
       "size": 40891
     },
     "src/renderer/wiki.css": {
-      "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
-      "size": 17243
+      "sha256": "5b291aade6b8f916038820c0d26e2b29f7671a426d43570c86fae6bc9932eca5",
+      "size": 17329
     },
     "src/renderer/wiki.html": {
-      "sha256": "515917451056c3d7e4d509724f6249ea7580f5730930890df910f5b3bc7d06b8",
-      "size": 7093
+      "sha256": "888983876d4685127768e0d2f74392338da90d43b97ac14a32addd22e832f117",
+      "size": 9075
     },
     "src/renderer/wiki.js": {
-      "sha256": "b5f912c6a1800b081e2345273953a2624703aa541c0a1ab15ae2fdbbd7a4dc85",
-      "size": 346980
+      "sha256": "6bd0d54ff2e635fa899b798930baec3eb026d50d179de8ef2d8bd6a934e402f9",
+      "size": 512020
     },
     "src/updater.csbin": {
-      "sha256": "008ffc84eab29b33dd76af1f6c7778c106a09ea596a13f15842da2884f53ef4a",
-      "size": 67652
+      "sha256": "6dc117028d26c0db54bcb23235cdcd062afe635654ac3bb4b4cfe55fbfd3364f",
+      "size": 67886
     },
     "src/wiki-preload.js": {
-      "sha256": "fb815919e59346ce2279c450f230a65f0028dd7af8d15de47b033b2001e4785f",
-      "size": 10233
+      "sha256": "82328304993bf6f6667913b62bef598a2047d810131f90775954677a4777db04",
+      "size": 10257
     }
   }
 }

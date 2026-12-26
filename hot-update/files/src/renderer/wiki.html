@@ -63,6 +63,18 @@
         <span>碎片仓库</span>
         <em id="nav-cnt-pieces">--</em>
       </button>
+      <button type="button" class="nav-item" data-section="awakening">
+        <span>觉醒缺口</span>
+        <em id="nav-cnt-awakening">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="bosses">
+        <span>Boss 弱点</span>
+        <em id="nav-cnt-bosses">--</em>
+      </button>
+      <button type="button" class="nav-item" data-section="quizzes">
+        <span>答题题库</span>
+        <em id="nav-cnt-quizzes">--</em>
+      </button>
     </aside>
 
     <main class="wiki-main">
@@ -85,6 +97,17 @@
           <option value="3">辅助</option>
           <option value="4">回复</option>
         </select>
+        <select id="wiki-filter-weapon" title="按武器种类筛选">
+          <option value="0">全部武器</option>
+          <option value="1">剑</option>
+          <option value="2">枪</option>
+          <option value="3">斧锤</option>
+          <option value="4">弓</option>
+          <option value="5">法杖</option>
+          <option value="6">魔具</option>
+          <option value="7">格斗</option>
+          <option value="8">枪械</option>
+        </select>
         <select id="wiki-filter-rarity" title="按稀有度/品质筛选">
           <option value="0">全部稀有度</option>
           <option value="4">SSR / R4</option>
@@ -97,8 +120,9 @@
           <option value="owned">仅看已持有</option>
           <option value="unowned">仅看未持有</option>
         </select>
-        <select id="wiki-sort-by" title="按面板排序" hidden>
+        <select id="wiki-sort-by" title="按面板或实装排序" hidden>
           <option value="default">默认排序</option>
+          <option value="releaseDate">最新实装</option>
           <option value="total">战力降序</option>
           <option value="atk">物攻降序</option>
           <option value="matk">魔攻降序</option>
@@ -153,6 +177,21 @@
         <button type="button" class="btn-ghost" id="btn-compare-close">✕</button>
       </div>
       <div class="compare-modal-body" id="compare-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Full-Screen HD Illustration Lightbox -->
+  <div class="compare-modal" id="illust-modal" hidden>
+    <div class="compare-modal-card" style="max-width:780px;align-items:center;">
+      <div class="detail-head" style="width:100%;">
+        <strong id="illust-modal-title">高清立绘预览</strong>
+        <button type="button" class="btn-ghost" id="btn-illust-close">关闭</button>
+      </div>
+      <div id="illust-skin-tabs" style="display:flex;gap:6px;flex-wrap:wrap;width:100%;"></div>
+      <div style="width:100%;max-height:74vh;display:flex;align-items:center;justify-content:center;overflow:auto;background:var(--surface-sub);border-radius:10px;padding:12px;">
+        <img id="illust-modal-img" alt="" style="max-width:100%;max-height:70vh;object-fit:contain;display:block;">
+        <span id="illust-modal-loading" style="color:var(--ink-muted);font-size:13px;">正在加载高清立绘…</span>
+      </div>
     </div>
   </div>
 
