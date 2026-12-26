@@ -1,48 +1,48 @@
 {
-  "version": "3.0.1",
+  "version": "3.0.2",
   "minAppVersion": "2.2.1",
   "hardened": true,
-  "publishedAt": "2026-12-26T00:58:36.401Z",
+  "publishedAt": "2026-12-26T04:30:40.358Z",
   "notes": [
-    "新增游戏版本入口切换：支持在顶栏「网络」抽屉一键切换 DMM 全年龄版 / FANZA R18 版",
-    "FANZA R18 版自动兼容纯净画布、三层 iframe、年龄确认提示与 R18 寝室剧情挖矿"
+    "修复 FANZA R18 版登录后跳转 404 的问题（修正官方入口地址 cravesagax）",
+    "洗练「安装词条」目标魂友/神器选择器升级为带高清头像与搜索过滤的可视化下拉框"
   ],
   "files": {
     "package.json": {
-      "sha256": "7bf0365096571333e6438e19b4612418d7e25ec55f7964feff694ae056dcacc6",
+      "sha256": "ffaa6df095e9209e17d71e9563d0300b4cec0c1fec313c07c6b63b537f782d5b",
       "size": 239
     },
     "src/asset-cache.csbin": {
-      "sha256": "bb1e95716b0c1dcda5ed2f82997e41909cf7937c2e33beb66e0151b8e37ce08e",
-      "size": 82040
+      "sha256": "f2ec7cb1223e8be7e425f508141e6c3b2be9352eaa4b71908acabaf1f66d881b",
+      "size": 90478
     },
     "src/engine-bridge.csbin": {
-      "sha256": "0b282d3d6af82e05695ec8b68bc507f17e418f929646c0ef8e83ae142860a64f",
-      "size": 850330
+      "sha256": "2f14165f15fe131c5cd8f5b553416434d2f1358b8df550a6c0f591cc001f70e4",
+      "size": 861330
     },
     "src/i18n-dict.csbin": {
-      "sha256": "04508cd2e8ec20b30e993042a1e556ee5a98bcb8b2e4501372315ec72de4d1c0",
-      "size": 15245
+      "sha256": "41007d20c5571cce543144a0231c5a51b20f3a2824254ebc747595b2b70c6e4c",
+      "size": 25437
     },
     "src/main.csbin": {
-      "sha256": "95f3451c70c6b8a0b90f31a89da9e6c00b60d5078e6277e65ae2f0f58ac1f9ee",
-      "size": 554121
+      "sha256": "eea944bb76385f7eef79798872d72a29f4cc0a27711fb69e99f501cd48c2e384",
+      "size": 596490
     },
     "src/preload.js": {
-      "sha256": "63920961eaf72b5605d98df5cad23f6fb679f18581848769e513cda80c41ce7a",
-      "size": 19914
+      "sha256": "40f91bb0ae20c206f16e60a87c215bf381fbe365dfecd5d84fb54c2d42fa514b",
+      "size": 19654
     },
     "src/renderer/app.js": {
-      "sha256": "0c34b41d32386779296719a017cc511b07250ebdf77f37802c58d5d69d5dbe76",
-      "size": 397180
+      "sha256": "dcbaa57f8a5c9bcf73dc0f8f3366d01b4c797f5b53efe9f990220bc9bdd16427",
+      "size": 416750
     },
     "src/renderer/index.html": {
-      "sha256": "67800fe87eee0a82efcdad909142ac6ea422b36a97d3cc2ae48f7ec804bb032b",
-      "size": 71712
+      "sha256": "1dd3c1bbbdf5da64df05f7b8251046201ed82d20a0204a237df8fcfb74abad28",
+      "size": 72708
     },
     "src/renderer/styles.css": {
-      "sha256": "604a3127e0b1f11361b141e866a6e985085e2adb00dfb0630ae4f8d012c06316",
-      "size": 38022
+      "sha256": "5120b76197fadcd0d0e76af244baffbdfa2ae783b39dc0e6828e083f6f9ef17a",
+      "size": 40891
     },
     "src/renderer/wiki.css": {
       "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
@@ -53,16 +53,16 @@
       "size": 7093
     },
     "src/renderer/wiki.js": {
-      "sha256": "71702971d6bfc8320439f6a99aafa66643262dfd425c4ac2af2caf4dd2fb7b50",
-      "size": 320527
+      "sha256": "c67586fdce08c038738d29e269d97f7ab2e030fdcd2e2b0982ff54e228254d78",
+      "size": 342347
     },
     "src/updater.csbin": {
-      "sha256": "ec161281025414fff048f77829a83ce0538598fa38c51cc97965ccf7e263f53a",
-      "size": 66938
+      "sha256": "a2eddedbe59d95f7ee581255c8eeb148421c61a4c7b5d86564e5c5777bfaad64",
+      "size": 73540
     },
     "src/wiki-preload.js": {
-      "sha256": "04578596d2fca4215ee466cfbc6313f51db4d2d9e2c852a4f1c652a7d4281491",
-      "size": 10235
+      "sha256": "cb6b652d00fea2a3c2079f4a3c8688dc1472f992d2a51d85cb98090ef3d0c05b",
+      "size": 10118
     }
   }
 }

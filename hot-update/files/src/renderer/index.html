@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>神绊日服助手</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -1127,12 +1127,24 @@
             </div>
 
             <div class="field-grid compact">
-              <label class="wide">
-                <span>目标魂友 / 神器</span>
-                <select id="ring-install-unit">
+              <div class="wide unit-picker" id="ring-unit-picker">
+                <span class="unit-picker-label">目标魂友 / 神器</span>
+                <button type="button" class="unit-picker-trigger" id="ring-unit-trigger" aria-expanded="false">
+                  <span class="unit-picker-avatar-wrap">
+                    <img class="unit-picker-avatar" id="ring-unit-avatar" alt="" hidden>
+                    <span class="unit-picker-fallback" id="ring-unit-fallback">?</span>
+                  </span>
+                  <span class="unit-picker-text" id="ring-unit-text">请先点击上方「刷新」加载列表</span>
+                  <span class="unit-picker-caret" aria-hidden="true">▾</span>
+                </button>
+                <div class="unit-picker-menu" id="ring-unit-menu" hidden>
+                  <input type="search" class="unit-picker-search" id="ring-unit-search" placeholder="搜索魂友/神器名或属性…">
+                  <ul class="unit-picker-list" id="ring-unit-list"></ul>
+                </div>
+                <select id="ring-install-unit" hidden>
                   <option value="0">请先点击上方「刷新」加载列表</option>
                 </select>
-              </label>
+              </div>
 
               <label class="wide">
                 <span>安装到槽位</span>
