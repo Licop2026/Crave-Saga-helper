@@ -1,0 +1,74 @@
+{
+  "region": "tw",
+  "version": "1.0.1",
+  "minAppVersion": "1.0.0",
+  "hardened": false,
+  "publishedAt": "2026-12-26T16:56:23.725Z",
+  "notes": [
+    "神绊台服助手 v1.0.1 热更新（独立目录 hot-update-tw，与日服完全隔离）",
+    "新增 EROLABS 镜像一键测速与快捷切换、脱敏配置导入导出与诊断包导出",
+    "加固弹窗域名白名单边界、修复热更空地址保护并优化本地缓存服务释放"
+  ],
+  "files": {
+    "package.json": {
+      "sha256": "0f87278006217b3df8d0a380aa4670d1c19511577a493f45ee739bab92c7d75e",
+      "size": 252
+    },
+    "src/asset-cache.js": {
+      "sha256": "036a32c92f234b085a538dcb10d052049f14148bc3574c938aa237e9ac7909b7",
+      "size": 17894
+    },
+    "src/engine-bridge.js": {
+      "sha256": "52c999bbb97c118571926a468442db859f6f9f47dbad7fa9d1cae85b3fa813d8",
+      "size": 342477
+    },
+    "src/i18n-dict.js": {
+      "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
+      "size": 22020
+    },
+    "src/main.js": {
+      "sha256": "8b81204e3a5e83fa95792a3d5cb3f5da46539d869f978f29a3c08a24e1ca967d",
+      "size": 144848
+    },
+    "src/preload.js": {
+      "sha256": "c00d1b98719588dddb2478ac21b1f2b81ca98b79861cf82e179f08d72f6087df",
+      "size": 5769
+    },
+    "src/region-config.js": {
+      "sha256": "18fda5dc649928ff6af15bdbd6776ceb058f115817dc323ccda3030ea479c1dc",
+      "size": 2777
+    },
+    "src/updater.js": {
+      "sha256": "dd7adb35560c2a2ef5d75931ca8196fb856c30af6ac560a2a95cf6a06253e873",
+      "size": 16660
+    },
+    "src/wiki-preload.js": {
+      "sha256": "5ad200e1cfadaa73f7ed4c51f1d8c77c76006c3f9a5cd60024d854883856637d",
+      "size": 1097
+    },
+    "src/renderer/app.js": {
+      "sha256": "829f258d13cf181f57bb508fcabe86320587b5f5b868286c8d7be336a51f12ac",
+      "size": 89041
+    },
+    "src/renderer/index.html": {
+      "sha256": "90804f4e613de2332dbfe754bd0e9ee200509aa5b881850b408acfbb25065b85",
+      "size": 75644
+    },
+    "src/renderer/styles.css": {
+      "sha256": "d3497d0406da8be580a077d75c94bfb69ec4f31a01159314938be9b11ae6c52a",
+      "size": 43450
+    },
+    "src/renderer/wiki.css": {
+      "sha256": "4ecb2f580b531851ae1ee06457b7f6e5a71449693b32e16fa0c28c08c8daa43c",
+      "size": 18298
+    },
+    "src/renderer/wiki.html": {
+      "sha256": "9802c867d67e3a48ba6cb477f62077ae76970286f54cc3febdd056c1e00d109d",
+      "size": 6942
+    },
+    "src/renderer/wiki.js": {
+      "sha256": "9c3416abc7e4fcf0bc28fd8d22231df71b63aa72955c96a3363d4ceafb1026ad",
+      "size": 63675
+    }
+  }
+}

@@ -1,0 +1,2408 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+if (window.helperApi && window.helperApi.platform) {
+  document.documentElement.dataset.platform = window.helperApi.platform;
+  if (window.helperApi.platform !== 'darwin') {
+    const dualBtn = $('btn-dual');
+    if (dualBtn) dualBtn.title = '同屏并排双开两个独立 EROLABS 账号（Ctrl+D）';
+  }
+}
+
+const TASK_KEYS = [
+  'freeGemShop',
+  'vipReward',
+  'dailyQuiz',
+  'freeGacha',
+  'goldShop',
+  'guildCheer',
+  'dailyTraining',
+  'growthQuest',
+  'eventDailyQuests',
+  'harvest',
+  'expedition',
+  'missions',
+  'battlePass',
+  'eventBoxGacha',
+  'equipSale',
+  'presents',
+];
+const TAB_KEYS = ['daily', 'push', 'raid', 'mining', 'ring', 'deck'];
+
+let latestState = null;
+let deckSignature = '';
+let eventSignature = '';
+let ringBookSignature = '';
+let ringUnitSignature = '';
+let ringSelectedUnitId = 0;
+let ringSelectedSlotNum = 0;
+let ringAutoScannedKey = '';
+const ringAvatarCache = new Map();
+
+function loadRingAvatar(imgEl, fallbackEl, url) {
+  if (!imgEl) return;
+  if (!url || !window.helperApi || typeof window.helperApi.getAssetIcon !== 'function') {
+    imgEl.hidden = true;
+    if (fallbackEl) fallbackEl.hidden = false;
+    return;
+  }
+  imgEl.dataset.iconUrl = url;
+  if (ringAvatarCache.has(url)) {
+    const dataUrl = ringAvatarCache.get(url);
+    if (dataUrl) {
+      imgEl.src = dataUrl;
+      imgEl.hidden = false;
+      if (fallbackEl) fallbackEl.hidden = true;
+    } else {
+      imgEl.hidden = true;
+      if (fallbackEl) fallbackEl.hidden = false;
+    }
+    return;
+  }
+  imgEl.hidden = true;
+  if (fallbackEl) fallbackEl.hidden = false;
+  window.helperApi
+    .getAssetIcon(url)
+    .then((dataUrl) => {
+      ringAvatarCache.set(url, dataUrl || '');
+      if (imgEl.dataset.iconUrl !== url) return;
+      if (dataUrl) {
+        imgEl.src = dataUrl;
+        imgEl.hidden = false;
+        if (fallbackEl) fallbackEl.hidden = true;
+      }
+    })
+    .catch(() => {});
+}
+
+function renderRingUnitPicker(overview) {
+  const units = (overview && overview.units) || [];
+  const textEl = $('ring-unit-text');
+  const avatarEl = $('ring-unit-avatar');
+  const fallbackEl = $('ring-unit-fallback');
+  const listEl = $('ring-unit-list');
+  const searchEl = $('ring-unit-search');
+
+  const selected = units.find((u) => u.unitId === ringSelectedUnitId) || units[0] || null;
+  if (textEl) {
+    textEl.textContent = selected
+      ? `[${selected.attr}] ${selected.name} Lv.${selected.level}（已开${selected.unlockedCount}槽）`
+      : '点击上方「刷新」加载列表';
+  }
+  if (fallbackEl) {
+    fallbackEl.textContent = selected ? selected.attr : '?';
+  }
+  loadRingAvatar(avatarEl, fallbackEl, selected && selected.iconUrl);
+
+  if (!listEl) return;
+  const kw = ((searchEl && searchEl.value) || '').trim().toLowerCase();
+  const filtered = kw
+    ? units.filter((u) => `${u.name} ${u.attr}`.toLowerCase().includes(kw))
+    : units;
+
+  listEl.replaceChildren();
+  if (filtered.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'ring-empty-tip';
+    empty.textContent = units.length === 0 ? '点击上方「刷新」加载列表' : '未匹配到相关魂友/神器';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const u of filtered) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'unit-picker-item';
+    btn.dataset.selected = String(u.unitId === ringSelectedUnitId);
+
+    const avWrap = document.createElement('span');
+    avWrap.className = 'unit-picker-avatar-wrap';
+    const img = document.createElement('img');
+    img.className = 'unit-picker-avatar';
+    img.alt = '';
+    img.hidden = true;
+    const fb = document.createElement('span');
+    fb.className = 'unit-picker-fallback';
+    fb.textContent = u.attr || '?';
+    avWrap.append(img, fb);
+
+    const meta = document.createElement('span');
+    meta.className = 'unit-picker-item-meta';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'unit-picker-item-name';
+    nameEl.textContent = u.name;
+    const subEl = document.createElement('span');
+    subEl.className = 'unit-picker-item-sub';
+    subEl.textContent = `${u.attr}属性 · Lv.${u.level} · 已开 ${u.unlockedCount} 槽`;
+    meta.append(nameEl, subEl);
+
+    btn.append(avWrap, meta);
+    btn.addEventListener('click', () => {
+      ringSelectedUnitId = u.unitId;
+      ringSelectedSlotNum = 0;
+      const sel = $('ring-install-unit');
+      if (sel) sel.value = String(u.unitId);
+      const menu = $('ring-unit-menu');
+      const trig = $('ring-unit-trigger');
+      if (menu) menu.hidden = true;
+      if (trig) trig.setAttribute('aria-expanded', 'false');
+      renderRingUnitPicker(latestState && latestState.ringOverview);
+      renderRingSlotSelect(latestState && latestState.ringOverview);
+      renderRingAbilityList(
+        latestState && latestState.ringOverview,
+        Boolean(latestState && latestState.runningState && latestState.runningState.running)
+      );
+    });
+
+    li.appendChild(btn);
+    listEl.appendChild(li);
+    loadRingAvatar(img, fb, u.iconUrl);
+  }
+}
+let deckBuilderSignature = '';
+let deckBuilderSelectedId = 0;
+let deckBuilderAutoScannedSlot = 0;
+let saSignature = '';
+let saSelectedEventId = 0;
+let saSelectedStageId = 0;
+let saAutoScannedSlot = 0;
+
+function applyTheme(theme) {
+  const normalized = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = normalized;
+  const btn = $('btn-theme');
+  if (btn) {
+    btn.title =
+      normalized === 'light'
+        ? '当前：神绊圣殿瓷白（点击切换深邃星夜）'
+        : '当前：深邃星夜（点击切换神绊圣殿瓷白）';
+  }
+}
+
+function setPrimaryBtnState(btnId, isRunning, text) {
+  const btn = $(btnId);
+  if (!btn) return;
+  btn.dataset.running = String(Boolean(isRunning));
+  const label = btn.querySelector('.btn-text');
+  if (label) {
+    label.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
+
+function formatNumber(n) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return '--';
+  return Number(n).toLocaleString('zh-CN');
+}
+
+function createLogLi(entry) {
+  const li = document.createElement('li');
+  const time = document.createElement('time');
+  time.textContent = entry.time;
+  li.append(time);
+
+  if (entry.slotId === 1 || entry.slotId === 2) {
+    const tag = document.createElement('span');
+    tag.className = 'log-slot-tag';
+    tag.dataset.slot = String(entry.slotId);
+    tag.textContent = entry.slotId === 1 ? '号1' : '号2';
+    li.append(tag);
+  }
+
+  const span = document.createElement('span');
+  span.className = `log-level-${entry.level || 'info'}`;
+  span.textContent = entry.text;
+  li.append(span);
+  return li;
+}
+
+function renderLogs(logs) {
+  const list = $('log-list');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
+  list.replaceChildren(...logs.map(createLogLi));
+  if (nearBottom) {
+    list.scrollTop = list.scrollHeight;
+  }
+}
+
+function appendSingleLog(entry) {
+  const list = $('log-list');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
+  list.append(createLogLi(entry));
+  while (list.children.length > 240) {
+    list.removeChild(list.firstChild);
+  }
+  if (nearBottom) {
+    list.scrollTop = list.scrollHeight;
+  }
+}
+
+function switchTab(tabKey, persist = true) {
+  const target = TAB_KEYS.includes(tabKey) ? tabKey : 'daily';
+  for (const k of TAB_KEYS) {
+    const btn = document.querySelector(`.tab-btn[data-tab="${k}"]`);
+    const panel = $(`panel-${k}`);
+    if (btn) btn.setAttribute('aria-selected', String(k === target));
+    if (panel) panel.hidden = k !== target;
+  }
+  if (persist) {
+    window.helperApi.updateConfig({ activeTab: target });
+  }
+  if (
+    target === 'ring' &&
+    latestState &&
+    latestState.engine &&
+    latestState.engine.connected &&
+    latestState.engine.place &&
+    latestState.engine.place.inGame
+  ) {
+    const activeSlot = latestState.config.activeSlot || 1;
+    const unitType = (latestState.config.options && latestState.config.options.ringUnitType) || 'character';
+    const scanKey = `${activeSlot}:${unitType}`;
+    if (!latestState.ringOverview || latestState.ringOverview.unitType !== unitType || ringAutoScannedKey !== scanKey) {
+      ringAutoScannedKey = scanKey;
+      window.helperApi.scanRing(unitType);
+    }
+  }
+  if (
+    target === 'deck' &&
+    latestState &&
+    latestState.engine &&
+    latestState.engine.connected &&
+    latestState.engine.place &&
+    latestState.engine.place.inGame
+  ) {
+    const activeSlot = latestState.config.activeSlot || 1;
+    if (!latestState.deckOverview || deckBuilderAutoScannedSlot !== activeSlot) {
+      deckBuilderAutoScannedSlot = activeSlot;
+      window.helperApi.scanDecks();
+    }
+  }
+}
+
+function renderBadge(taskKey, state) {
+  const badgeEl = $(`badge-${taskKey}`);
+  const rowEl = document.querySelector(`.task-row[data-task="${taskKey}"]`);
+  if (!badgeEl || !rowEl) return;
+
+  const runStatus = state.runningState.taskStatuses[taskKey];
+  rowEl.dataset.status = runStatus || 'idle';
+
+  if (runStatus === 'running') {
+    badgeEl.textContent = '执行中…';
+    badgeEl.dataset.tone = 'highlight';
+    return;
+  }
+  if (runStatus === 'done') {
+    badgeEl.textContent = '已完成';
+    badgeEl.dataset.tone = 'done';
+    return;
+  }
+  if (runStatus === 'failed') {
+    badgeEl.textContent = '失败';
+    badgeEl.dataset.tone = 'error';
+    return;
+  }
+
+  const b = state.engine && state.engine.badges;
+  if (!b) {
+    badgeEl.textContent = taskKey === 'presents' ? '可选' : '待连接';
+    badgeEl.dataset.tone = '';
+    return;
+  }
+
+  switch (taskKey) {
+    case 'freeGemShop':
+      if (b.freeShopItems > 0) {
+        badgeEl.textContent = b.freeShopGems > 0 ? `可领 ${b.freeShopGems} 石` : `可领 ${b.freeShopItems} 份`;
+        badgeEl.dataset.tone = 'gem';
+      } else {
+        badgeEl.textContent = '今日已领';
+        badgeEl.dataset.tone = 'done';
+      }
+      break;
+    case 'goldShop':
+      if (b.goldShopItems > 0) {
+        badgeEl.textContent = `可买 ${b.goldShopItems} 件`;
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '已买完';
+        badgeEl.dataset.tone = 'done';
+      }
+      break;
+    case 'guildCheer':
+      badgeEl.textContent = b.joinedGuild ? '已入公会' : '未入公会';
+      badgeEl.dataset.tone = '';
+      break;
+    case 'dailyTraining':
+      if (b.dailyAreasRemain > 0) {
+        badgeEl.textContent = `余 ${b.dailyAreasRemain} 次`;
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '今日已清';
+        badgeEl.dataset.tone = 'done';
+      }
+      break;
+    case 'harvest':
+      if (b.harvestActionable) {
+        badgeEl.textContent = '可抚摸/收';
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '今日已清';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'expedition':
+      if (b.receivableExpedition) {
+        badgeEl.textContent = '可收取';
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '探索中';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'missions':
+      if (b.receivableMissions > 0) {
+        badgeEl.textContent = `可领 ${b.receivableMissions} 项`;
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '已完成';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'presents':
+      if (b.presentCount > 0) {
+        badgeEl.textContent = `${b.presentCount} 件待领`;
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '无礼物';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'freeGacha':
+      badgeEl.textContent = '0 耗石';
+      badgeEl.dataset.tone = '';
+      break;
+    case 'vipReward':
+      if (b.vipAvailable) {
+        badgeEl.textContent = '可领取';
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '已领取';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'dailyQuiz':
+      if (b.dailyQuizAvailable) {
+        badgeEl.textContent = '待答题';
+        badgeEl.dataset.tone = 'highlight';
+      } else {
+        badgeEl.textContent = '已完成';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'growthQuest':
+      if (b.growthQuestRemain > 0) {
+        badgeEl.textContent = `余 ${b.growthQuestRemain} 次`;
+        badgeEl.dataset.tone = '';
+      } else {
+        badgeEl.textContent = '已完成';
+        badgeEl.dataset.tone = '';
+      }
+      break;
+    case 'eventDailyQuests':
+      badgeEl.textContent = '可选';
+      badgeEl.dataset.tone = '';
+      break;
+    case 'battlePass':
+      badgeEl.textContent = '可自动领';
+      badgeEl.dataset.tone = '';
+      break;
+    case 'eventBoxGacha':
+      badgeEl.textContent = '可选';
+      badgeEl.dataset.tone = '';
+      break;
+    case 'equipSale':
+      badgeEl.textContent = '防误卖';
+      badgeEl.dataset.tone = '';
+      break;
+  }
+}
+
+function populateDeckSelects(activeSlot, decks, opts) {
+  const sig =
+    `${activeSlot}:` +
+    JSON.stringify(decks) +
+    `:${opts.deckId || 0}:${opts.pushDeckId || 0}:${opts.raidDeckId || 0}`;
+  if (sig === deckSignature) return;
+  deckSignature = sig;
+
+  const configs = [
+    ['opt-deckId', '默认日常扫荡队 / 主力队', opts.deckId || 0],
+    ['opt-pushDeckId', '沿用主力编队', opts.pushDeckId || 0],
+    ['opt-raidDeckId', '沿用主力编队', opts.raidDeckId || 0],
+    ['sa-deck-id', '沿用主力编队', 0],
+  ];
+
+  for (const [id, defaultLabel, currentVal] of configs) {
+    const sel = $(id);
+    if (!sel) continue;
+    sel.replaceChildren(new Option(defaultLabel, '0'));
+    for (const d of decks) {
+      const suffix = d.isDefault ? '（主力）' : '';
+      sel.add(new Option(`${d.name}${suffix}`, String(d.id)));
+    }
+    sel.value = String(currentVal || 0);
+  }
+}
+
+function populateActiveEvents(activeSlot, events, selectedEventId) {
+  const sig = `${activeSlot}:` + JSON.stringify(events || []) + ':' + (selectedEventId || 0);
+  if (sig === eventSignature) return;
+  eventSignature = sig;
+
+  const sel = $('opt-pushEventId');
+  sel.replaceChildren(new Option('自动依次推进全部开放活动', '0'));
+  for (const ev of events || []) {
+    sel.add(new Option(ev.name || `当前活动`, String(ev.eventId)));
+  }
+  sel.value = String(selectedEventId || 0);
+}
+
+function getSlotCountFromConfig(cfg) {
+  if (!cfg) return 1;
+  const n = Number(cfg.slotCount);
+  if (n === 3) return 3;
+  if (n === 2) return 2;
+  return cfg.dualMode ? 2 : 1;
+}
+
+function getActiveSlotFromConfig(cfg) {
+  const count = getSlotCountFromConfig(cfg);
+  const cur = Number(cfg && cfg.activeSlot) || 1;
+  return cur >= 1 && cur <= count ? cur : 1;
+}
+
+function renderDualControls(state) {
+  const slotCount = getSlotCountFromConfig(state.config);
+  const multiMode = slotCount >= 2;
+  const activeSlot = getActiveSlotFromConfig(state.config);
+  const slotsInfo = state.slots || {};
+
+  $('btn-dual').dataset.active = String(multiMode);
+  $('dual-label').textContent = slotCount === 3 ? '三开中' : slotCount === 2 ? '双开中' : '多开';
+  if ($('btn-mute-all')) {
+    $('btn-mute-all').hidden = !multiMode;
+    let allMuted = true;
+    for (let sid = 1; sid <= slotCount; sid++) {
+      if (!slotsInfo[sid] || !slotsInfo[sid].muted) allMuted = false;
+    }
+    $('btn-mute-all').dataset.active = String(allMuted);
+    $('mute-all-label').textContent = allMuted ? '已全静' : '全静';
+  }
+
+  $('dual-strip').hidden = !multiMode;
+  $('dual-strip-sep-2').hidden = slotCount < 3;
+  $('pane-head-3').hidden = slotCount < 3;
+  $('game-slot').dataset.slotCount = String(slotCount);
+  $('dual-divider').hidden = !multiMode;
+  $('dual-divider-2').hidden = slotCount < 3;
+  $('slot-switcher').hidden = !multiMode;
+  $('slot-switcher').dataset.count = String(slotCount);
+  $('slot-tab-3').hidden = slotCount < 3;
+  $('btn-run-dual-daily').hidden = !multiMode;
+  $('btn-run-dual-daily').textContent = slotCount === 3 ? '三号齐跑日常' : '双号齐跑日常';
+
+  const overviewEl = $('multi-slot-overview');
+  if (overviewEl) {
+    overviewEl.hidden = !multiMode;
+  }
+
+  if (!multiMode) return;
+
+  const overviewCards = [];
+
+  const defaultLabels = { 1: '主号', 2: '副号', 3: '三号' };
+  let anyReady = false;
+  for (let slotId = 1; slotId <= slotCount; slotId++) {
+    const s = slotsInfo[slotId] || {};
+    const eng = s.engine || {};
+    const p = eng.player;
+    const rs = s.runningState || {};
+    const isSelected = activeSlot === slotId;
+
+    const head = $(`pane-head-${slotId}`);
+    if (head) {
+      head.dataset.active = String(isSelected);
+      head.dataset.running = String(Boolean(rs.running));
+    }
+
+    const pName = p ? `${p.name} Lv.${p.level}` : ((eng.place && eng.place.label) || `账号 ${slotId}`);
+    $(`pane-name-${slotId}`).textContent = pName;
+
+    let statusText = '';
+    if (rs.running) {
+      const modeMap = { daily: '日常中', push: '推图中', raid: 'RAID中', mining: '挖矿中', ring: '洗练中', scoreAttack: '武斗会' };
+      statusText = `● ${modeMap[rs.mode] || '运行中'}`;
+    } else if (p) {
+      statusText = `AP ${p.ap} · RP ${p.bp}`;
+    }
+    $(`pane-status-${slotId}`).textContent = statusText;
+    const muteBtn = $(`pane-mute-${slotId}`);
+    if (muteBtn) {
+      muteBtn.dataset.muted = String(Boolean(s.muted));
+      muteBtn.title = s.muted ? `账号 ${slotId} 已静音（点击开启声音）` : `账号 ${slotId} 声音开启（点击静音）`;
+    }
+
+    const tabBtn = $(`slot-tab-${slotId}`);
+    if (tabBtn) {
+      tabBtn.dataset.selected = String(isSelected);
+      tabBtn.dataset.running = String(Boolean(rs.running));
+    }
+    const tabLabel = $(`slot-tab-label-${slotId}`);
+    if (tabLabel) {
+      tabLabel.textContent = p
+        ? (slotCount === 3 ? `${slotId}·${p.name}` : `账号 ${slotId} · ${p.name}`)
+        : (slotCount === 3 ? `账号 ${slotId}` : `账号 ${slotId} · ${defaultLabels[slotId]}`);
+    }
+
+    if (eng.connected && !rs.running) anyReady = true;
+
+    const apFull = p && p.maxAp > 0 && p.ap >= Math.floor(p.maxAp * 0.85);
+    const rpFull = p && p.bp >= 4;
+    const expReady = Boolean(eng.badges && eng.badges.receivableExpedition);
+    const badges = [];
+    if (rs.running) badges.push('<span class="mso-pill mso-run">运行中</span>');
+    if (expReady) badges.push('<span class="mso-pill mso-exp">远征可收</span>');
+    if (apFull) badges.push('<span class="mso-pill mso-warn">AP将满</span>');
+    if (rpFull) badges.push('<span class="mso-pill mso-warn">RP满</span>');
+    const shortName = p ? p.name : ((eng.place && eng.place.label) || defaultLabels[slotId]);
+    const resLine = p ? `AP ${p.ap}/${p.maxAp} · RP ${p.bp}/${p.maxBp}` : '等待进游戏';
+    overviewCards.push(
+      `<button type="button" class="mso-card" data-select-slot="${slotId}" data-active="${isSelected}" data-running="${Boolean(rs.running)}" title="点击切换到账号 ${slotId}">` +
+        `<div class="mso-top"><span class="slot-chip slot-${slotId}">${slotId}</span><span class="mso-name">${shortName}</span></div>` +
+        `<div class="mso-res">${resLine}</div>` +
+        (badges.length ? `<div class="mso-pills">${badges.join('')}</div>` : '') +
+      `</button>`
+    );
+  }
+  if (overviewEl) {
+    overviewEl.dataset.count = String(slotCount);
+    overviewEl.innerHTML = overviewCards.join('');
+    for (const cardBtn of overviewEl.querySelectorAll('[data-select-slot]')) {
+      cardBtn.addEventListener('click', () => {
+        window.helperApi.selectSlot(Number(cardBtn.dataset.selectSlot));
+      });
+    }
+  }
+
+  $('btn-run-dual-daily').disabled = !anyReady;
+}
+
+function renderStoryMiningPanel(state) {
+  const opts = state.config.options || {};
+  const selectedCats = Array.isArray(opts.miningCategories)
+    ? opts.miningCategories
+    : ['character', 'summon', 'main', 'side', 'event'];
+  const b = state.engine && state.engine.badges;
+  const scan = state.storyScan;
+  const counts = (scan && scan.counts) || (b && b.unreadStoryCounts) || {};
+
+  for (const btn of document.querySelectorAll('#mining-cat-group .pill-toggle')) {
+    const cat = btn.dataset.cat;
+    btn.dataset.on = String(selectedCats.includes(cat));
+    const cntEl = $(`cat-cnt-${cat}`);
+    if (cntEl) cntEl.textContent = String(counts[cat] || 0);
+  }
+
+  let filteredCount = 0;
+  for (const c of selectedCats) {
+    filteredCount += Number(counts[c] || 0);
+  }
+  const hasEngineData = Boolean((state.engine && state.engine.player) || scan);
+  const estGems = filteredCount * 50;
+
+  $('mining-count').textContent = hasEngineData ? `${filteredCount} 篇` : '-- 篇';
+  $('mining-gems').textContent = hasEngineData ? `≈ ${formatNumber(estGems)} 石` : '-- 石';
+
+  const totalUnread = b ? Number(b.unreadStories || 0) : 0;
+  const miningPill = $('tab-pill-mining');
+  miningPill.hidden = totalUnread <= 0;
+  miningPill.textContent = totalUnread > 99 ? '99+' : String(totalUnread);
+
+  const preview = (scan && scan.preview) || [];
+  const pBox = $('mining-preview-box');
+  const pList = $('mining-preview-list');
+  if (preview.length > 0) {
+    pBox.hidden = false;
+    pList.replaceChildren(
+      ...preview.slice(0, 6).map((item) => {
+        const li = document.createElement('li');
+        const t = document.createElement('span');
+        t.className = 'p-title';
+        t.textContent = item.title;
+        const g = document.createElement('span');
+        g.className = 'p-gem';
+        g.textContent = item.gemReward > 0 ? `+${item.gemReward}石` : '已解锁';
+        li.append(t, g);
+        return li;
+      })
+    );
+  } else {
+    pBox.hidden = true;
+  }
+}
+
+function renderRingSlotSelect(overview) {
+  const slotSel = $('ring-install-slot');
+  if (!slotSel) return;
+  const units = (overview && overview.units) || [];
+  const unit = units.find((u) => u.unitId === ringSelectedUnitId) || null;
+  slotSel.replaceChildren();
+  if (!unit || !unit.slots || unit.slots.length === 0) {
+    slotSel.add(new Option('请先选择目标单位', '0'));
+    ringSelectedSlotNum = 0;
+    return;
+  }
+
+  let firstUnlocked = 0;
+  for (const s of unit.slots) {
+    const equippedText = s.effectName ? `R${s.effectRank} ${s.effectName}` : '空槽';
+    const label = s.unlocked
+      ? `槽位 ${s.slotNum} · ${equippedText}`
+      : `槽位 ${s.slotNum}（未解锁 · 不可安装）`;
+    const opt = new Option(label, String(s.slotNum));
+    opt.disabled = !s.unlocked;
+    slotSel.add(opt);
+    if (s.unlocked && !firstUnlocked) firstUnlocked = s.slotNum;
+  }
+
+  const stillValid = unit.slots.some((s) => s.slotNum === ringSelectedSlotNum && s.unlocked);
+  ringSelectedSlotNum = stillValid ? ringSelectedSlotNum : firstUnlocked;
+  slotSel.value = String(ringSelectedSlotNum || 0);
+}
+
+function renderRingAbilityList(overview, busy) {
+  const listEl = $('ring-ability-list');
+  if (!listEl) return;
+  if (!overview) {
+    listEl.replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'ring-empty-tip';
+    li.textContent = '点击上方「刷新」读取背包中已抽到的词条库存';
+    listEl.append(li);
+    return;
+  }
+
+  const kw = String(($('ring-filter-kw') && $('ring-filter-kw').value) || '').trim().toLowerCase();
+  const minRank = Number(($('ring-filter-rank') && $('ring-filter-rank').value) || 0);
+  const abilities = (overview.ownedAbilities || []).filter((a) => {
+    if (minRank > 0 && Number(a.rank || 0) < minRank) return false;
+    if (kw && !String(a.name || '').toLowerCase().includes(kw) && !String(a.groupLabel || '').toLowerCase().includes(kw)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (abilities.length === 0) {
+    listEl.replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'ring-empty-tip';
+    li.textContent = overview.totalOwnedAbilities > 0 ? '当前筛选条件下无匹配词条' : '背包暂无可安装的洗练词条，请先抽取';
+    listEl.append(li);
+    return;
+  }
+
+  const canInstall = Boolean(!busy && ringSelectedUnitId > 0 && ringSelectedSlotNum > 0);
+  const rows = abilities.slice(0, 80).map((ab) => {
+    const li = document.createElement('li');
+    li.className = 'ring-ability-row';
+
+    const rankTag = document.createElement('span');
+    rankTag.className = 'ring-rank-tag';
+    rankTag.dataset.rank = String(ab.rank || 1);
+    rankTag.textContent = `R${ab.rank || 1}`;
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'ring-ability-name';
+    nameEl.title = `[${ab.groupLabel}] R${ab.rank} ${ab.name}`;
+    nameEl.textContent = `${ab.name}`;
+
+    const cntEl = document.createElement('span');
+    cntEl.className = 'ring-ability-cnt';
+    cntEl.textContent = `×${ab.count}`;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ghost-btn ring-install-btn';
+    btn.textContent = '安装';
+    btn.disabled = !canInstall;
+    btn.addEventListener('click', () => {
+      if (!ringSelectedUnitId || !ringSelectedSlotNum) return;
+      btn.disabled = true;
+      window.helperApi
+        .installRingAbility({
+          unitType: overview.unitType,
+          unitId: ringSelectedUnitId,
+          slotNum: ringSelectedSlotNum,
+          ringEffectId: ab.ringEffectId,
+        })
+        .finally(() => {
+          btn.disabled = false;
+        });
+    });
+
+    li.append(rankTag, nameEl, cntEl, btn);
+    return li;
+  });
+  listEl.replaceChildren(...rows);
+}
+
+function renderRingPanel(state) {
+  const opts = state.config.options || {};
+  const busy = Boolean(state.runningState && state.runningState.running);
+  const activeSlot = getActiveSlotFromConfig(state.config);
+  const overview = state.ringOverview || null;
+
+  $('ring-books-total').textContent = overview ? `${formatNumber(overview.totalBooks)} 本` : '-- 本';
+  $('ring-abilities-total').textContent = overview ? `${formatNumber(overview.totalOwnedAbilities)} 个` : '-- 个';
+
+  const setValIfIdle = (id, val) => {
+    const el = $(id);
+    if (el && document.activeElement !== el) el.value = String(val);
+  };
+  setValIfIdle('opt-ringUnitType', opts.ringUnitType || 'character');
+  setValIfIdle('opt-ringBatchSize', opts.ringBatchSize ?? 50);
+  setValIfIdle('opt-ringMaxDraws', opts.ringMaxDraws ?? 100);
+  setValIfIdle('opt-ringStopMinRank', opts.ringStopMinRank ?? 0);
+  setValIfIdle('opt-ringStopKeyword', opts.ringStopKeyword || '');
+  $('opt-ringDrawAll').checked = Boolean(opts.ringDrawAll);
+  $('opt-ringMaxDraws').disabled = Boolean(opts.ringDrawAll);
+
+  const books = (overview && overview.books) || [];
+  const bookSig = `${activeSlot}:${overview ? overview.unitType : ''}:${books.map((b) => `${b.itemType}:${b.itemId}:${b.count}`).join(',')}:${opts.ringBookKey || ''}`;
+  if (bookSig !== ringBookSignature) {
+    ringBookSignature = bookSig;
+    const bookSel = $('opt-ringBookKey');
+    bookSel.replaceChildren();
+    if (books.length === 0) {
+      bookSel.add(new Option('点击上方「刷新」加载洗练书', ''));
+    } else {
+      for (const b of books) {
+        const key = `${b.itemType}:${b.itemId}`;
+        bookSel.add(new Option(`[${b.groupLabel}] ${b.name}（余 ${b.count}）`, key));
+      }
+      const preferred =
+        opts.ringBookKey && books.some((b) => `${b.itemType}:${b.itemId}` === opts.ringBookKey)
+          ? opts.ringBookKey
+          : (() => {
+              const firstOwned = books.find((b) => b.count > 0) || books[0];
+              return firstOwned ? `${firstOwned.itemType}:${firstOwned.itemId}` : '';
+            })();
+      bookSel.value = preferred;
+    }
+  }
+
+  const units = (overview && overview.units) || [];
+  const unitSig = `${activeSlot}:${overview ? overview.unitType : ''}:${units.map((u) => `${u.unitId}:${u.unlockedCount}:${u.slots.map((s) => s.effectId).join('.')}`).join(',')}`;
+  if (unitSig !== ringUnitSignature) {
+    ringUnitSignature = unitSig;
+    const unitSel = $('ring-install-unit');
+    unitSel.replaceChildren();
+    if (units.length === 0) {
+      unitSel.add(new Option('点击上方「刷新」加载列表', '0'));
+      ringSelectedUnitId = 0;
+    } else {
+      for (const u of units) {
+        unitSel.add(new Option(`[${u.attr}] ${u.name} Lv.${u.level}（已开${u.unlockedCount}槽）`, String(u.unitId)));
+      }
+      const exists = units.some((u) => u.unitId === ringSelectedUnitId);
+      ringSelectedUnitId = exists ? ringSelectedUnitId : units[0].unitId;
+      unitSel.value = String(ringSelectedUnitId);
+    }
+    renderRingUnitPicker(overview);
+    renderRingSlotSelect(overview);
+  }
+
+  renderRingAbilityList(overview, busy);
+}
+
+function renderDeckPreview(overview) {
+  const decks = (overview && overview.decks) || [];
+  const d = decks.find((x) => x.deckId === deckBuilderSelectedId) || null;
+  const nameEl = $('deck-preview-name');
+  const powerEl = $('deck-preview-power');
+  const charsEl = $('deck-preview-chars');
+  const summonsEl = $('deck-preview-summons');
+  if (!nameEl || !charsEl) return;
+
+  if (!d) {
+    nameEl.textContent = '未选择编队';
+    powerEl.textContent = '战力 --';
+    charsEl.replaceChildren();
+    const tip = document.createElement('span');
+    tip.className = 'ring-empty-tip';
+    tip.textContent = '点击「刷新」查看当前队伍魂友与神器';
+    charsEl.append(tip);
+    summonsEl.hidden = true;
+    return;
+  }
+
+  nameEl.textContent = `${d.name}${d.isDefault ? '（主力）' : ''}`;
+  powerEl.textContent = `战力 ${formatNumber(d.totalStatus)}`;
+
+  if (d.characters.length === 0) {
+    charsEl.replaceChildren();
+    const empty = document.createElement('span');
+    empty.className = 'ring-empty-tip';
+    empty.textContent = '当前编队暂无上阵魂友';
+    charsEl.append(empty);
+  } else {
+    const chips = d.characters.map((c) => {
+      const sp = document.createElement('span');
+      sp.className = 'deck-member-chip';
+      sp.textContent = `${c.position}.[${c.attr}]${c.name} Lv.${c.level}(武${c.equipCount})`;
+      return sp;
+    });
+    charsEl.replaceChildren(...chips);
+  }
+
+  if (d.summons.length > 0) {
+    summonsEl.hidden = false;
+    summonsEl.textContent = `神器：${d.summons.map((s) => `${s.position === 1 ? '★' : ''}[${s.attr}]${s.name}`).join(' / ')}`;
+  } else {
+    summonsEl.hidden = true;
+  }
+}
+
+function renderDeckPresets(state) {
+  const listEl = $('deck-preset-list');
+  if (!listEl) return;
+  const presets = (state.config && state.config.deckPresets) || [];
+  const busy = Boolean(state.runningState && state.runningState.running);
+  const canApply = Boolean(
+    !busy &&
+    state.engine &&
+    state.engine.connected &&
+    state.engine.place &&
+    state.engine.place.inGame &&
+    deckBuilderSelectedId > 0
+  );
+
+  if (presets.length === 0) {
+    listEl.replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'ring-empty-tip';
+    li.textContent = '暂无本地预设，可将常用编队保存以便随时一键恢复';
+    listEl.append(li);
+    return;
+  }
+
+  const rows = presets.map((p) => {
+    const li = document.createElement('li');
+    li.className = 'ring-ability-row';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'ring-ability-name';
+    nameEl.title = `${p.name}（魂友 ${(p.characters || []).map((c) => c.name).join('、')}）`;
+    nameEl.textContent = p.name;
+
+    const cntEl = document.createElement('span');
+    cntEl.className = 'ring-ability-cnt';
+    cntEl.textContent = `${(p.characters || []).length}角/${(p.summons || []).length}神`;
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'ghost-btn ring-install-btn';
+    applyBtn.textContent = '套用';
+    applyBtn.disabled = !canApply;
+    applyBtn.addEventListener('click', () => {
+      if (!deckBuilderSelectedId) return;
+      applyBtn.disabled = true;
+      window.helperApi.deckApplyPreset({ deckId: deckBuilderSelectedId, presetId: p.id }).finally(() => {
+        applyBtn.disabled = false;
+      });
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'ghost-btn ring-install-btn danger-text';
+    delBtn.textContent = '删';
+    delBtn.addEventListener('click', () => {
+      window.helperApi.deckDeletePreset(p.id);
+    });
+
+    li.append(nameEl, cntEl, applyBtn, delBtn);
+    return li;
+  });
+  listEl.replaceChildren(...rows);
+}
+
+function renderDeckPanel(state) {
+  const activeSlot = getActiveSlotFromConfig(state.config);
+  const overview = state.deckOverview || null;
+  const busy = Boolean(state.runningState && state.runningState.running);
+  const inGame = Boolean(state.engine && state.engine.connected && state.engine.place && state.engine.place.inGame);
+  const canAct = Boolean(inGame && !busy);
+
+  const decks = (overview && overview.decks) || [];
+  const events = (overview && overview.activeEvents) || [];
+  const sig =
+    `${activeSlot}:` +
+    decks.map((d) => `${d.deckId}:${d.name}:${d.totalStatus}:${d.characters.length}`).join('|') +
+    '#' +
+    events.map((e) => `${e.eventId}:${e.boostUnitCount}`).join(',');
+
+  if (sig !== deckBuilderSignature) {
+    deckBuilderSignature = sig;
+    const sel = $('deck-target-select');
+    const copySel = $('deck-copy-source');
+    sel.replaceChildren();
+    copySel.replaceChildren(new Option('选择源编队…', '0'));
+
+    if (decks.length === 0) {
+      sel.add(new Option('点击右侧「刷新」加载编队列表', '0'));
+      deckBuilderSelectedId = 0;
+    } else {
+      for (const d of decks) {
+        const label = `${d.name}${d.isDefault ? '（主力）' : ''} · 战力 ${formatNumber(d.totalStatus)}`;
+        sel.add(new Option(label, String(d.deckId)));
+        copySel.add(new Option(`${d.name}（${d.characters.length}魂/${d.summons.length}神）`, String(d.deckId)));
+      }
+      const exists = decks.some((d) => d.deckId === deckBuilderSelectedId);
+      if (!exists) {
+        const def = decks.find((d) => d.isDefault) || decks[0];
+        deckBuilderSelectedId = def ? def.deckId : 0;
+      }
+      sel.value = String(deckBuilderSelectedId);
+    }
+
+    const evSel = $('deck-event-select');
+    evSel.replaceChildren();
+    if (events.length === 0) {
+      evSel.add(new Option('当前无开放活动', '0'));
+    } else {
+      for (const ev of events) {
+        const bHint = ev.boostUnitCount > 0 ? `（加成 ${ev.boostUnitCount} 单位）` : '';
+        evSel.add(new Option(`${ev.name}${bHint}`, String(ev.eventId)));
+      }
+    }
+  }
+
+  renderDeckPreview(overview);
+  renderDeckPresets(state);
+
+  const hasDeck = Boolean(canAct && deckBuilderSelectedId > 0);
+  $('btn-scan-decks').disabled = !canAct;
+  $('btn-deck-auto').disabled = !hasDeck;
+  $('btn-deck-equips-only').disabled = !hasDeck;
+  if ($('btn-deck-upgrade-only')) $('btn-deck-upgrade-only').disabled = !hasDeck;
+  if ($('btn-deck-organize-upgrade')) $('btn-deck-organize-upgrade').disabled = !hasDeck;
+  $('btn-deck-six-attrs').disabled = !hasDeck;
+  $('btn-deck-event-boost').disabled = !(hasDeck && events.length > 0);
+  $('btn-deck-copy').disabled = !hasDeck;
+  $('btn-deck-rename').disabled = !hasDeck;
+  $('btn-deck-clear-equips').disabled = !hasDeck;
+  $('btn-deck-clear-all').disabled = !hasDeck;
+  $('btn-deck-save-preset').disabled = !hasDeck;
+}
+
+function renderScoreAttackPanel(state) {
+  const overview = state.scoreAttackOverview || null;
+  const events = (overview && overview.events) || [];
+  const activeSlot = getActiveSlotFromConfig(state.config);
+  const busy = Boolean(state.runningState && state.runningState.running);
+  const inGame = Boolean(state.engine && state.engine.connected && state.engine.place && state.engine.place.inGame);
+  const canAct = Boolean(inGame && !busy);
+
+  const sig =
+    `${activeSlot}:` +
+    events
+      .map(
+        (e) =>
+          `${e.eventId}:${e.remainDailyCount}:${e.stages.map((s) => `${s.stageId}.${s.bestScore}`).join(',')}:${e.orders.map((o) => `${o.orderUniqueId}.${o.selected ? 1 : 0}`).join(',')}`
+      )
+      .join('|');
+
+  if (sig !== saSignature) {
+    saSignature = sig;
+    const evSel = $('sa-event-select');
+    evSel.replaceChildren();
+    if (events.length === 0) {
+      evSel.add(new Option(overview ? '当前没有开放中的武斗会 / 积分战' : '点击上方「刷新」检测开放中的武斗会', '0'));
+      saSelectedEventId = 0;
+    } else {
+      for (const e of events) {
+        evSel.add(new Option(`[${e.typeLabel}] ${e.name}`, String(e.eventId)));
+      }
+      if (!events.some((e) => e.eventId === saSelectedEventId)) {
+        saSelectedEventId = events[0].eventId;
+      }
+      evSel.value = String(saSelectedEventId);
+    }
+  }
+
+  const curEv = events.find((e) => e.eventId === saSelectedEventId) || null;
+  const stageSel = $('sa-stage-select');
+  const stageList = (curEv && curEv.stages) || [];
+  if (stageSel) {
+    const prevStage = saSelectedStageId;
+    stageSel.replaceChildren();
+    if (stageList.length === 0) {
+      stageSel.add(new Option('暂无开放关卡', '0'));
+      saSelectedStageId = 0;
+    } else {
+      for (const st of stageList) {
+        stageSel.add(new Option(`[${st.attr}] ${st.name}${st.canSkip ? '（可扫荡）' : ''}`, String(st.stageId)));
+      }
+      saSelectedStageId = stageList.some((s) => s.stageId === prevStage) ? prevStage : stageList[0].stageId;
+      stageSel.value = String(saSelectedStageId);
+    }
+  }
+
+  const curStage = stageList.find((s) => s.stageId === saSelectedStageId) || null;
+  $('sa-remain-cnt').textContent = curEv
+    ? curEv.maxDailyCount > 0
+      ? `${curEv.remainDailyCount} / ${curEv.maxDailyCount} 次`
+      : '不限次'
+    : '-- 次';
+  $('sa-best-score').textContent = curStage ? formatNumber(curStage.bestScore) : '--';
+
+  const ordersBox = $('sa-orders-box');
+  const orderList = $('sa-order-list');
+  const orders = (curEv && curEv.orders) || [];
+  if (orders.length > 0 && ordersBox && orderList) {
+    ordersBox.hidden = false;
+    orderList.replaceChildren(
+      ...orders.map((o) => {
+        const li = document.createElement('li');
+        li.className = 'ring-ability-row';
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = Boolean(o.selected);
+        chk.disabled = !canAct;
+        chk.addEventListener('change', () => {
+          window.helperApi.saToggleOrder({
+            eventId: curEv.eventId,
+            orderUniqueId: o.orderUniqueId,
+            isSelected: chk.checked,
+          });
+        });
+        const nameEl = document.createElement('span');
+        nameEl.className = 'ring-ability-name';
+        nameEl.title = o.name;
+        nameEl.textContent = o.name;
+        const rateEl = document.createElement('span');
+        rateEl.className = 'ring-ability-cnt';
+        rateEl.textContent = o.bonus > 0 ? `+${o.bonus}%` : '';
+        li.append(chk, nameEl, rateEl);
+        return li;
+      })
+    );
+  } else if (ordersBox) {
+    ordersBox.hidden = true;
+  }
+
+  $('btn-scan-sa').disabled = !canAct;
+  $('btn-run-sa').disabled = !(canAct && curEv && curStage);
+  setPrimaryBtnState(
+    'btn-run-sa',
+    busy && state.runningState.mode === 'scoreAttack',
+    busy && state.runningState.mode === 'scoreAttack' ? '武斗会挑战中…' : '自动 FULL AUTO 出击'
+  );
+  $('btn-sa-skip').disabled = !(canAct && curEv && curStage && curStage.canSkip);
+  $('wrap-sa-deck-id').hidden = $('sa-deck-strategy').value !== 'fixed';
+}
+
+function renderState(state) {
+  const firstLoad = !latestState;
+  latestState = state;
+  const { config, runningState, engine } = state;
+  const opts = config.options || {};
+  const busy = Boolean(runningState.running);
+  const activeSlot = getActiveSlotFromConfig(config);
+  const slotTag = getSlotCountFromConfig(config) >= 2 ? `号${activeSlot} · ` : '';
+
+  if (firstLoad) {
+    switchTab(config.activeTab || 'daily', false);
+  }
+  applyTheme(config.theme || 'light');
+
+  renderDualControls(state);
+  renderUpdater(state.updater);
+
+  // Topbar controls
+  $('btn-pure').dataset.active = String(Boolean(config.pureCanvas));
+  $('pure-label').textContent = config.pureCanvas ? '纯净' : '原页';
+  if ($('raw-zoom-wrap')) {
+    $('raw-zoom-wrap').hidden = Boolean(config.pureCanvas);
+  }
+  if ($('btn-zoom-reset')) {
+    const pct = Math.round((Number(config.rawPageZoom) || 1) * 100);
+    $('btn-zoom-reset').textContent = `${pct}%`;
+  }
+  if ($('btn-power-saver')) {
+    $('btn-power-saver').dataset.active = String(Boolean(config.powerSaverMode));
+    $('power-saver-label').textContent = config.powerSaverMode ? '15fps' : '省电';
+  }
+  const rep = state.dailyReport;
+  const repBar = $('daily-report-bar');
+  const repItems = $('daily-report-items');
+  if (rep && repBar && repItems) {
+    const chunks = [];
+    if (rep.gemsMined > 0) chunks.push(`<span>挖矿 <strong>+${formatNumber(rep.gemsMined)}石</strong></span>`);
+    if (rep.dailyTasksDone > 0) chunks.push(`<span>日常 <strong>${rep.dailyTasksDone}</strong>项</span>`);
+    if (rep.raidBattles > 0) chunks.push(`<span>RAID <strong>${rep.raidBattles}</strong>场</span>`);
+    if (rep.ringDraws > 0) chunks.push(`<span>洗练 <strong>${rep.ringDraws}</strong>抽</span>`);
+    if ((rep.unitsUpgraded || 0) + (rep.unitsBroken || 0) > 0) {
+      chunks.push(`<span>养成 <strong>${(rep.unitsUpgraded || 0) + (rep.unitsBroken || 0)}</strong>次</span>`);
+    }
+    if (chunks.length > 0) {
+      repBar.hidden = false;
+      repItems.innerHTML = chunks.join('<span style="opacity:.4">·</span>');
+    } else {
+      repBar.hidden = true;
+    }
+  }
+  if ($('btn-cn-patch')) {
+    $('btn-cn-patch').dataset.active = String(Boolean(config.cnPatchEnabled));
+    $('cn-label').textContent = config.cnPatchEnabled ? '转简' : '原文';
+  }
+  if ($('cn-stats-hint') && state.i18nStats) {
+    $('cn-stats-hint').textContent = `离线 ${state.i18nStats.dictCount} · 缓存 ${state.i18nStats.cacheCount}`;
+  }
+  if ($('opt-assetCacheEnabled')) {
+    $('opt-assetCacheEnabled').checked = config.assetCacheEnabled !== false;
+  }
+  if ($('asset-cache-hint') && state.assetCache) {
+    const ac = state.assetCache;
+    const mb = (ac.totalBytes / (1024 * 1024)).toFixed(1);
+    const hitText = ac.sessionHits > 0 ? ` · 命中 ${ac.sessionHits} 次` : '';
+    $('asset-cache-hint').textContent = ac.scanned
+      ? `${ac.fileCount} 文件 / ${mb} MB${hitText}`
+      : '扫描中…';
+    const pl = ac.preload || {};
+    const statusEl = $('asset-preload-status');
+    const preloadBtn = $('btn-asset-preload');
+    const clearBtn = $('btn-asset-clear');
+    if (statusEl) {
+      statusEl.hidden = !pl.text;
+      if (pl.text) statusEl.textContent = pl.text;
+    }
+    if (preloadBtn) {
+      preloadBtn.textContent = pl.running ? '停止预下载' : '一键预下载';
+      preloadBtn.dataset.running = String(Boolean(pl.running));
+    }
+    if (clearBtn) {
+      clearBtn.disabled = Boolean(pl.running);
+    }
+  }
+  if ($('guard-next-hint')) {
+    if (config.autoGuardEnabled && state.autoGuardNextAt) {
+      const dt = new Date(state.autoGuardNextAt);
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      $('guard-next-hint').textContent = `下次 ${hh}:${mm}`;
+    } else {
+      $('guard-next-hint').textContent = '未开启';
+    }
+  }
+  const muteBtn = $('btn-mute');
+  muteBtn.dataset.muted = String(Boolean(config.muted));
+  muteBtn.title = config.muted ? '当前操控账号已静音（点击开启声音）' : '当前操控账号声音开启（点击静音）';
+  $('mute-label').textContent = config.muted ? '已静音' : '声音开启';
+
+  // Connection pill (clean, concise)
+  const pill = $('conn-pill');
+  const place = (engine && engine.place) || { key: 'DISCONNECTED', label: '等待进入游戏…', inGame: false };
+  const shortPlace = String(place.label || '').split(' · ')[0];
+  if (engine && engine.connected && place.inGame) {
+    pill.dataset.state = 'ready';
+    $('conn-text').textContent = `${slotTag}${shortPlace || '已连接'}`;
+  } else if (engine && engine.connected && place.onTitle) {
+    pill.dataset.state = 'title';
+    $('conn-text').textContent = `${slotTag}标题画面就绪`;
+  } else {
+    pill.dataset.state = 'disconnected';
+    $('conn-text').textContent = `${slotTag}${shortPlace || '等待进入游戏…'}`;
+  }
+
+  // Player stats — STRICT PRIVACY: never display account ID / userCd!
+  const p = engine && engine.player;
+  if (p) {
+    $('player-name').textContent = p.name || '导师';
+    $('player-rank').hidden = false;
+    $('player-rank').textContent = `Rank ${p.level}`;
+    $('potion-pill').hidden = false;
+    $('potion-pill').textContent = `AP药 ${p.apPotions ?? 0} · RP药 ${p.bpPotions ?? 0}`;
+    $('player-place').textContent = `当前场景：${shortPlace || place.label}`;
+    $('stat-ap').textContent = `${p.ap} / ${p.maxAp || '--'}`;
+    $('stat-bp').textContent = `${p.bp} / ${p.maxBp || '--'}`;
+    $('stat-gold').textContent = formatNumber(p.gold);
+    $('stat-gem').textContent = formatNumber(p.totalGem);
+  } else {
+    $('player-name').textContent = config.dualMode ? `账号 ${activeSlot} 待连接` : '等待读取角色数据';
+    $('player-rank').hidden = true;
+    $('potion-pill').hidden = true;
+    $('player-place').textContent = place.label || '请在左侧登录 EROLABS 并进入游戏';
+    $('stat-ap').textContent = '-- / --';
+    $('stat-bp').textContent = '-- / --';
+    $('stat-gold').textContent = '--';
+    $('stat-gem').textContent = '--';
+  }
+
+  const onTitle = Boolean(engine && engine.connected && place.onTitle);
+  $('btn-enter-title').hidden = !onTitle;
+  $('btn-enter-title').disabled = busy;
+
+  // Live running progress banner (single unified stop control)
+  $('run-banner').hidden = !busy;
+  if (busy) {
+    $('run-banner-text').textContent = runningState.progressText || '正在执行自动化任务…';
+    $('btn-banner-stop').disabled = Boolean(runningState.stopping);
+  }
+
+  // Teleport buttons
+  const canTeleport = Boolean(engine && engine.connected && place.inGame && !busy && place.key !== 'BATTLE');
+  for (const btn of document.querySelectorAll('.chip-btn[data-tp]')) {
+    btn.disabled = !canTeleport;
+  }
+
+  // Daily tab pending pill (includes free 50 gems!)
+  const b = engine && engine.badges;
+  if (b) {
+    let pendingDaily = 0;
+    if (b.freeShopItems > 0) pendingDaily++;
+    if (b.vipAvailable) pendingDaily++;
+    if (b.dailyQuizAvailable) pendingDaily++;
+    if (b.goldShopItems > 0) pendingDaily++;
+    if (b.dailyAreasRemain > 0) pendingDaily++;
+    if (b.harvestActionable) pendingDaily++;
+    if (b.receivableExpedition) pendingDaily++;
+    if (b.receivableMissions > 0) pendingDaily++;
+    const dailyPill = $('tab-pill-daily');
+    dailyPill.hidden = pendingDaily <= 0;
+    dailyPill.textContent = String(pendingDaily);
+  }
+
+  // Primary Action buttons across 4 tabs
+  const canRun = Boolean(engine && engine.connected && (place.inGame || place.onTitle) && !busy);
+  $('btn-run-all').disabled = !canRun;
+  setPrimaryBtnState(
+    'btn-run-all',
+    busy && runningState.mode === 'daily',
+    busy && runningState.mode === 'daily'
+      ? '正在执行日常流水线…'
+      : config.dualMode
+        ? `一键完成账号 ${activeSlot} 日常`
+        : '一键完成今日日常'
+  );
+
+  $('btn-run-push').disabled = !canRun;
+  setPrimaryBtnState(
+    'btn-run-push',
+    busy && runningState.mode === 'push',
+    busy && runningState.mode === 'push' ? '正在自动推图…' : '开始自动推图'
+  );
+
+  $('btn-run-raid').disabled = !canRun;
+  setPrimaryBtnState(
+    'btn-run-raid',
+    busy && runningState.mode === 'raid',
+    busy && runningState.mode === 'raid' ? 'RAID 自动挂机中…' : '开始 RAID 挂机'
+  );
+
+  $('btn-run-mining').disabled = !canRun;
+  setPrimaryBtnState(
+    'btn-run-mining',
+    busy && runningState.mode === 'mining',
+    busy && runningState.mode === 'mining' ? '正在挖掘未读剧情…' : '一键挖掘未读剧情'
+  );
+
+  $('btn-scan-stories').disabled = !canRun;
+
+  $('btn-run-ring-draw').disabled = !canRun;
+  setPrimaryBtnState(
+    'btn-run-ring-draw',
+    busy && runningState.mode === 'ring',
+    busy && runningState.mode === 'ring' ? '正在批量抽词条…' : '开始批量抽词条'
+  );
+  $('btn-scan-ring').disabled = !canRun;
+
+  // Task checkboxes & single-run buttons (with TW runtime capability gating)
+  const caps = (engine && engine.capabilities) || null;
+  if ($('tw-cap-hint')) {
+    if (caps) {
+      const vals = Object.values(caps);
+      const okCnt = vals.filter((v) => v && v.supported).length;
+      const missingCnt = vals.filter((v) => v && v.supported === false).length;
+      $('tw-cap-hint').textContent = `已支持 ${okCnt} · 未实装 ${missingCnt}`;
+    } else {
+      $('tw-cap-hint').textContent = '进游戏后自动探测';
+    }
+  }
+  for (const key of TASK_KEYS) {
+    const cap = caps && caps[key];
+    const unsupported = Boolean(cap && cap.supported === false);
+    const chk = $(`chk-${key}`);
+    const row = chk ? chk.closest('.task-row, .task-item, li, label') : null;
+    if (chk && document.activeElement !== chk) {
+      chk.checked = unsupported ? false : Boolean(config.tasks[key]);
+    }
+    if (chk) chk.disabled = busy || unsupported;
+    if (row) {
+      row.style.opacity = unsupported ? '0.48' : '';
+      if (unsupported && cap.reason) row.title = cap.reason;
+    }
+    renderBadge(key, state);
+    if (unsupported) {
+      const badgeEl = $(`badge-${key}`);
+      if (badgeEl) {
+        badgeEl.textContent = '台服未实装';
+        badgeEl.dataset.tone = '';
+      }
+    }
+  }
+  for (const btn of document.querySelectorAll('.single-run')) {
+    const tKey = btn.dataset.task || '';
+    const cap = tKey && caps && caps[tKey];
+    const unsupported = Boolean(cap && cap.supported === false);
+    btn.disabled = !canRun || unsupported;
+  }
+  // Major module capability hints (e.g., Ring Forge / Score Attack)
+  const ringTabBtn = document.querySelector('.tab-btn[data-tab="ring"]');
+  if (ringTabBtn && caps && caps.ringForge && caps.ringForge.supported === false) {
+    ringTabBtn.title = caps.ringForge.reason || '台服暂未实装戒指洗练';
+    ringTabBtn.style.opacity = '0.55';
+  } else if (ringTabBtn) {
+    ringTabBtn.style.opacity = '';
+  }
+
+  // Dynamic selects
+  populateDeckSelects(activeSlot, (engine && engine.decks) || [], opts);
+  populateActiveEvents(activeSlot, (b && b.activeEvents) || [], opts.pushEventId);
+
+  // Sync Daily inputs
+  const setValIfIdle = (id, val) => {
+    const el = $(id);
+    if (el && document.activeElement !== el) el.value = String(val);
+  };
+  setValIfIdle('opt-trainingScope', opts.trainingScope || 'all');
+  setValIfIdle('opt-trainingLimit', opts.trainingLimit ?? 10);
+  setValIfIdle('opt-apReserve', opts.apReserve ?? 0);
+  setValIfIdle('opt-equipSaleMaxRarity', opts.equipSaleMaxRarity ?? 2);
+  $('opt-onlyZeroAp').checked = Boolean(opts.onlyZeroAp);
+  $('opt-dailyUseApPotion').checked = Boolean(opts.dailyUseApPotion);
+  $('opt-harvestAutoReceive').checked = opts.harvestAutoReceive !== false;
+  $('opt-claimEventMissions').checked = opts.claimEventMissions !== false;
+  $('opt-allowApOverflow').checked = Boolean(opts.allowApOverflow);
+
+  // Sync Push inputs
+  setValIfIdle('opt-pushTarget', opts.pushTarget || 'main_normal');
+  setValIfIdle('opt-pushDeckStrategy', opts.pushDeckStrategy || 'counter');
+  setValIfIdle('opt-pushMaxStages', opts.pushMaxStages ?? 15);
+  setValIfIdle('opt-pushMaxApPotions', opts.pushMaxApPotions ?? 5);
+  $('opt-pushUseApPotion').checked = opts.pushUseApPotion !== false;
+  $('wrap-pushEventId').hidden = (opts.pushTarget || 'main_normal') !== 'event';
+  $('wrap-pushDeckId').hidden = (opts.pushDeckStrategy || 'counter') !== 'fixed';
+
+  // Sync RAID inputs
+  const raidCat = opts.raidCategory || 'auto';
+  setValIfIdle('opt-raidCategory', raidCat);
+  setValIfIdle('opt-raidMode', opts.raidMode || 'rescue');
+  setValIfIdle('opt-raidRescueSource', opts.raidRescueSource || 'all');
+  setValIfIdle('opt-raidMaxBattles', opts.raidMaxBattles ?? 20);
+  setValIfIdle('opt-raidHostAttr', opts.raidHostAttr ?? 0);
+  setValIfIdle('opt-raidSwitchTurn', opts.raidSwitchTurn ?? 0);
+  setValIfIdle('opt-raidDeckStrategy', opts.raidDeckStrategy || 'counter');
+  setValIfIdle('opt-raidMaxBpPotions', opts.raidMaxBpPotions ?? 5);
+  setValIfIdle('opt-raidMaxApPotions', opts.raidMaxApPotions ?? 3);
+  $('opt-raidUseBpPotion').checked = opts.raidUseBpPotion !== false;
+  $('opt-raidUseApPotion').checked = opts.raidUseApPotion !== false;
+  $('opt-raidAutoRescue').checked = opts.raidAutoRescue !== false;
+  $('wrap-raidHostAttr').style.opacity = raidCat !== 'event' ? '1' : '0.45';
+  $('opt-raidDeckId').disabled = (opts.raidDeckStrategy || 'counter') !== 'fixed';
+
+  const selectedDiffs = Array.isArray(opts.raidDifficulties)
+    ? opts.raidDifficulties.map(Number)
+    : [20, 30, 40, 41, 50, 60];
+  for (const btn of document.querySelectorAll('#raid-diff-group .pill-toggle')) {
+    btn.dataset.on = String(selectedDiffs.includes(Number(btn.dataset.diff)));
+  }
+
+  // Sync Mining inputs
+  setValIfIdle('opt-miningLimit', opts.miningLimit ?? 25);
+  renderStoryMiningPanel(state);
+
+  // Sync Ring Forging panel
+  renderRingPanel(state);
+
+  // Sync Smart Deck Builder panel
+  renderDeckPanel(state);
+
+  // Sync Score Attack / Budokai panel
+  renderScoreAttackPanel(state);
+
+  if (firstLoad) {
+    if ($('tw-entry-url')) {
+      const entryUrl = config.twEntryUrl || 'https://www.ero-labs.com/zh/game/crave-saga-x';
+      $('tw-entry-url').value = entryUrl;
+      if ($('tw-entry-preset')) {
+        const presetOpt = Array.from($('tw-entry-preset').options).find((o) => o.value === entryUrl);
+        $('tw-entry-preset').value = presetOpt ? entryUrl : 'custom';
+      }
+    }
+    $('proxy-mode').value = config.proxyMode || 'auto';
+    $('proxy-rules').value = config.proxyRules || 'http://127.0.0.1:7897';
+    $('proxy-rules-wrap').style.display = config.proxyMode === 'custom' ? 'flex' : 'none';
+    if ($('cn-provider')) {
+      const prov = config.cnProvider || 'free';
+      $('cn-provider').value = prov;
+      $('cn-api-base').value = config.cnApiBaseUrl || 'https://api.openai.com/v1';
+      $('cn-api-model').value = config.cnApiModel || 'gpt-4o-mini';
+      $('cn-api-key').value = config.cnApiKey || '';
+      const showLlm = prov === 'openai';
+      $('cn-api-base-wrap').hidden = !showLlm;
+      $('cn-api-model-wrap').hidden = !showLlm;
+      $('cn-api-key-wrap').hidden = !showLlm;
+    }
+    if ($('opt-humanizedDelay')) {
+      $('opt-humanizedDelay').checked = config.humanizedDelay !== false;
+    }
+    if ($('opt-desktopNotifyEnabled')) {
+      $('opt-desktopNotifyEnabled').checked = config.desktopNotifyEnabled !== false;
+    }
+    if ($('opt-autoGuardEnabled')) {
+      $('opt-autoGuardEnabled').checked = Boolean(config.autoGuardEnabled);
+      $('opt-autoGuardIntervalMin').value = String(config.autoGuardIntervalMin || 60);
+      $('opt-autoGuardExpedition').checked = config.autoGuardExpedition !== false;
+      $('opt-autoGuardDailyAp').checked = Boolean(config.autoGuardDailyAp);
+      $('opt-autoGuardRaidRp').checked = Boolean(config.autoGuardRaidRp);
+    }
+    renderLogs(state.logs || []);
+  }
+}
+
+// Topbar & Dual-Screen events
+$('btn-dual').addEventListener('click', () => window.helperApi.toggleDualMode());
+$('btn-pure').addEventListener('click', () => window.helperApi.togglePureCanvas());
+if ($('btn-zoom-out')) {
+  $('btn-zoom-out').addEventListener('click', () => {
+    const cur = Number(latestState && latestState.config && latestState.config.rawPageZoom) || 1;
+    window.helperApi.setRawZoom(Math.max(0.5, Math.round((cur - 0.05) * 100) / 100));
+  });
+}
+if ($('btn-zoom-in')) {
+  $('btn-zoom-in').addEventListener('click', () => {
+    const cur = Number(latestState && latestState.config && latestState.config.rawPageZoom) || 1;
+    window.helperApi.setRawZoom(Math.min(1.5, Math.round((cur + 0.05) * 100) / 100));
+  });
+}
+if ($('btn-zoom-reset')) {
+  $('btn-zoom-reset').addEventListener('click', () => window.helperApi.setRawZoom(1));
+}
+if ($('btn-power-saver')) {
+  $('btn-power-saver').addEventListener('click', () => window.helperApi.togglePowerSaver());
+}
+if ($('btn-mute-all')) {
+  $('btn-mute-all').addEventListener('click', () => window.helperApi.toggleMuteAll());
+}
+$('btn-mute').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  window.helperApi.toggleMuteAll();
+});
+$('btn-cn-patch').addEventListener('click', () => window.helperApi.toggleCnPatch());
+$('btn-wiki').addEventListener('click', () => window.helperApi.openWiki());
+$('btn-cn-patch').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  $('proxy-drawer').hidden = false;
+});
+$('cn-provider').addEventListener('change', () => {
+  const showLlm = $('cn-provider').value === 'openai';
+  $('cn-api-base-wrap').hidden = !showLlm;
+  $('cn-api-model-wrap').hidden = !showLlm;
+  $('cn-api-key-wrap').hidden = !showLlm;
+});
+$('btn-cn-save').addEventListener('click', async () => {
+  await window.helperApi.updateConfig({
+    cnProvider: $('cn-provider').value,
+    cnApiBaseUrl: ($('cn-api-base').value || '').trim(),
+    cnApiModel: ($('cn-api-model').value || '').trim(),
+    cnApiKey: ($('cn-api-key').value || '').trim(),
+  });
+});
+$('btn-cn-clear-cache').addEventListener('click', () => window.helperApi.clearI18nCache());
+$('opt-assetCacheEnabled').addEventListener('change', (e) => {
+  window.helperApi.updateConfig({ assetCacheEnabled: e.target.checked });
+});
+$('btn-asset-clear').addEventListener('click', async () => {
+  const res = await window.helperApi.clearAssetCache();
+  if (res && !res.ok && res.error) {
+    const statusEl = $('asset-preload-status');
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = res.error;
+    }
+  }
+});
+$('btn-asset-preload').addEventListener('click', async () => {
+  const running = $('btn-asset-preload').dataset.running === 'true';
+  if (running) {
+    await window.helperApi.stopPreloadAssets();
+    return;
+  }
+  const scope = $('asset-preload-scope') ? $('asset-preload-scope').value : 'raid';
+  const statusEl = $('asset-preload-status');
+  if (statusEl) {
+    statusEl.hidden = false;
+    statusEl.textContent = '正在读取游戏资源清单…';
+  }
+  try {
+    const activeSlot = getActiveSlotFromConfig(latestState && latestState.config);
+    const res = await window.helperApi.preloadAssets(scope, activeSlot);
+    if (res && !res.ok && res.error && statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = res.error;
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = `预下载启动异常：${(err && err.message) || err}`;
+    }
+  }
+});
+$('opt-humanizedDelay').addEventListener('change', (e) => {
+  window.helperApi.updateConfig({ humanizedDelay: e.target.checked });
+});
+if ($('opt-desktopNotifyEnabled')) {
+  $('opt-desktopNotifyEnabled').addEventListener('change', (e) => {
+    window.helperApi.updateConfig({ desktopNotifyEnabled: e.target.checked });
+  });
+}
+
+function pushAutoGuardConfig() {
+  window.helperApi.updateConfig({
+    autoGuardEnabled: $('opt-autoGuardEnabled').checked,
+    autoGuardIntervalMin: Math.max(15, Math.min(360, Number($('opt-autoGuardIntervalMin').value) || 60)),
+    autoGuardExpedition: $('opt-autoGuardExpedition').checked,
+    autoGuardDailyAp: $('opt-autoGuardDailyAp').checked,
+    autoGuardRaidRp: $('opt-autoGuardRaidRp').checked,
+  });
+}
+for (const gid of ['opt-autoGuardEnabled', 'opt-autoGuardIntervalMin', 'opt-autoGuardExpedition', 'opt-autoGuardDailyAp', 'opt-autoGuardRaidRp']) {
+  const el = $(gid);
+  if (el) el.addEventListener('change', pushAutoGuardConfig);
+}
+$('btn-mute').addEventListener('click', () => window.helperApi.toggleMute());
+$('btn-reload').addEventListener('click', () => window.helperApi.reloadGame());
+$('btn-dmm-login').addEventListener('click', () => {
+  window.helperApi.goDmmLogin();
+  $('proxy-drawer').hidden = true;
+  $('btn-proxy').dataset.active = 'false';
+});
+$('btn-logout-relogin').addEventListener('click', async () => {
+  const activeSlot = getActiveSlotFromConfig(latestState && latestState.config);
+  const ok = window.confirm(`确定要退出「账号 ${activeSlot}」的当前 EROLABS 登录态并重新登录吗？（双开模式下不会影响另一个账号）`);
+  if (!ok) return;
+  await window.helperApi.logoutRelogin();
+  $('proxy-drawer').hidden = true;
+  $('btn-proxy').dataset.active = 'false';
+});
+$('btn-dmm-home').addEventListener('click', () => window.helperApi.goDmmEntry());
+$('btn-theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  applyTheme(next);
+  window.helperApi.updateConfig({ theme: next });
+});
+
+for (const btn of document.querySelectorAll('[data-select-slot]')) {
+  btn.addEventListener('click', () => {
+    window.helperApi.selectSlot(Number(btn.dataset.selectSlot));
+  });
+}
+
+for (const btn of document.querySelectorAll('[data-slot-mute]')) {
+  btn.addEventListener('click', () => {
+    window.helperApi.toggleMute(Number(btn.dataset.slotMute));
+  });
+}
+
+for (const btn of document.querySelectorAll('[data-slot-reload]')) {
+  btn.addEventListener('click', () => {
+    window.helperApi.reloadGame(Number(btn.dataset.slotReload));
+  });
+}
+
+$('btn-close-slot2').addEventListener('click', () => {
+  window.helperApi.closeSlot(2);
+});
+if ($('btn-close-slot3')) {
+  $('btn-close-slot3').addEventListener('click', () => {
+    window.helperApi.closeSlot(3);
+  });
+}
+
+$('btn-proxy').addEventListener('click', () => {
+  const drawer = $('proxy-drawer');
+  drawer.hidden = !drawer.hidden;
+  $('btn-proxy').dataset.active = String(!drawer.hidden);
+});
+$('btn-proxy-close').addEventListener('click', () => {
+  $('proxy-drawer').hidden = true;
+  $('btn-proxy').dataset.active = 'false';
+});
+if ($('tw-entry-preset')) {
+  $('tw-entry-preset').addEventListener('change', () => {
+    const v = $('tw-entry-preset').value;
+    if (v && v !== 'custom' && $('tw-entry-url')) {
+      $('tw-entry-url').value = v;
+    }
+  });
+}
+if ($('tw-entry-url')) {
+  $('tw-entry-url').addEventListener('input', () => {
+    if (!$('tw-entry-preset')) return;
+    const v = $('tw-entry-url').value.trim();
+    const match = Array.from($('tw-entry-preset').options).find((o) => o.value === v);
+    $('tw-entry-preset').value = match ? v : 'custom';
+  });
+}
+if ($('btn-test-mirrors')) {
+  $('btn-test-mirrors').addEventListener('click', async () => {
+    const btn = $('btn-test-mirrors');
+    const box = $('mirror-test-result');
+    btn.disabled = true;
+    btn.textContent = '测速中…';
+    try {
+      const res = await window.helperApi.testMirrors();
+      if (box && res && Array.isArray(res.results)) {
+        box.hidden = false;
+        box.innerHTML = res.results
+          .map((r) => {
+            const isFastest = res.fastest && res.fastest.url === r.url;
+            const badge = r.ok ? `${r.latencyMs}ms` : (r.error || '超时');
+            const cls = r.ok ? (isFastest ? 'mirror-chip fastest' : 'mirror-chip ok') : 'mirror-chip fail';
+            return `<button type="button" class="${cls}" data-pick-mirror="${r.url}" title="点击填入该镜像网址">${r.key === 'com' ? '主站' : r.key === 'cloud' ? '备用镜像' : '自定义'} · ${badge}${isFastest ? ' ★' : ''}</button>`;
+          })
+          .join('');
+        for (const chip of box.querySelectorAll('[data-pick-mirror]')) {
+          chip.addEventListener('click', () => {
+            const picked = chip.dataset.pickMirror;
+            if ($('tw-entry-url')) $('tw-entry-url').value = picked;
+            if ($('tw-entry-preset')) {
+              const match = Array.from($('tw-entry-preset').options).find((o) => o.value === picked);
+              $('tw-entry-preset').value = match ? picked : 'custom';
+            }
+          });
+        }
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '一键测速';
+    }
+  });
+}
+if ($('btn-export-diagnostics')) {
+  $('btn-export-diagnostics').addEventListener('click', async () => {
+    const btn = $('btn-export-diagnostics');
+    btn.disabled = true;
+    btn.textContent = '🩺 正在打包…';
+    try {
+      await window.helperApi.exportDiagnostics();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🩺 导出诊断包';
+    }
+  });
+}
+if ($('btn-export-config')) {
+  $('btn-export-config').addEventListener('click', async () => {
+    const btn = $('btn-export-config');
+    btn.disabled = true;
+    try {
+      await window.helperApi.exportConfig();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+if ($('btn-import-config')) {
+  $('btn-import-config').addEventListener('click', async () => {
+    const btn = $('btn-import-config');
+    btn.disabled = true;
+    try {
+      const res = await window.helperApi.importConfig();
+      if (res && res.ok && res.state) {
+        latestState = null; // trigger full form re-sync
+        renderState(res.state);
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+if ($('btn-tw-diagnostics')) {
+  $('btn-tw-diagnostics').addEventListener('click', async () => {
+    const btn = $('btn-tw-diagnostics');
+    btn.disabled = true;
+    btn.textContent = '🔍 正在扫描台服模块…';
+    try {
+      await window.helperApi.runDiagnostics();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔍 运行台服兼容探针';
+    }
+  });
+}
+$('proxy-mode').addEventListener('change', () => {
+  $('proxy-rules-wrap').style.display = $('proxy-mode').value === 'custom' ? 'flex' : 'none';
+});
+$('btn-proxy-save').addEventListener('click', async () => {
+  await window.helperApi.applyProxy({
+    twEntryUrl: $('tw-entry-url') ? $('tw-entry-url').value.trim() : '',
+    proxyMode: $('proxy-mode').value,
+    proxyRules: $('proxy-rules').value,
+  });
+  $('proxy-drawer').hidden = true;
+  $('btn-proxy').dataset.active = 'false';
+});
+
+// Tab navigation
+for (const btn of document.querySelectorAll('.tab-btn[data-tab]')) {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab, true));
+}
+
+// Run & Stop triggers
+$('btn-enter-title').addEventListener('click', () => window.helperApi.runSingleTask('enter'));
+$('btn-run-all').addEventListener('click', () => window.helperApi.runDailyAll());
+$('btn-run-dual-daily').addEventListener('click', () => window.helperApi.runDualDailyAll());
+$('btn-run-push').addEventListener('click', () => window.helperApi.runQuestPush());
+$('btn-run-raid').addEventListener('click', () => window.helperApi.runRaidFarm());
+$('btn-run-mining').addEventListener('click', () => window.helperApi.runStoryMining());
+$('btn-scan-stories').addEventListener('click', () => window.helperApi.scanStories());
+$('btn-run-ring-draw').addEventListener('click', () => window.helperApi.runRingDraw());
+$('btn-scan-ring').addEventListener('click', () => {
+  const unitType = $('opt-ringUnitType') ? $('opt-ringUnitType').value : 'character';
+  window.helperApi.scanRing(unitType);
+});
+$('btn-banner-stop').addEventListener('click', () => window.helperApi.stopRun());
+
+$('opt-ringUnitType').addEventListener('change', () => {
+  const nextType = $('opt-ringUnitType').value === 'summon' ? 'summon' : 'character';
+  ringSelectedUnitId = 0;
+  ringSelectedSlotNum = 0;
+  pushOptionsPatch();
+  if (
+    latestState &&
+    latestState.engine &&
+    latestState.engine.connected &&
+    latestState.engine.place &&
+    latestState.engine.place.inGame
+  ) {
+    window.helperApi.scanRing(nextType);
+  }
+});
+
+$('ring-install-unit').addEventListener('change', () => {
+  ringSelectedUnitId = Number($('ring-install-unit').value) || 0;
+  ringSelectedSlotNum = 0;
+  const overview = latestState && latestState.ringOverview;
+  renderRingUnitPicker(overview);
+  renderRingSlotSelect(overview);
+  renderRingAbilityList(overview, Boolean(latestState && latestState.runningState && latestState.runningState.running));
+});
+
+if ($('ring-unit-trigger')) {
+  $('ring-unit-trigger').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = $('ring-unit-menu');
+    if (!menu) return;
+    const willOpen = menu.hidden;
+    menu.hidden = !willOpen;
+    $('ring-unit-trigger').setAttribute('aria-expanded', String(willOpen));
+    if (willOpen) {
+      renderRingUnitPicker(latestState && latestState.ringOverview);
+      if ($('ring-unit-search')) $('ring-unit-search').focus();
+    }
+  });
+}
+if ($('ring-unit-search')) {
+  $('ring-unit-search').addEventListener('input', () => {
+    renderRingUnitPicker(latestState && latestState.ringOverview);
+  });
+}
+document.addEventListener('click', (e) => {
+  const picker = $('ring-unit-picker');
+  const menu = $('ring-unit-menu');
+  const trig = $('ring-unit-trigger');
+  if (picker && menu && !menu.hidden && !picker.contains(e.target)) {
+    menu.hidden = true;
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+  }
+});
+
+$('ring-install-slot').addEventListener('change', () => {
+  ringSelectedSlotNum = Number($('ring-install-slot').value) || 0;
+  const overview = latestState && latestState.ringOverview;
+  renderRingAbilityList(overview, Boolean(latestState && latestState.runningState && latestState.runningState.running));
+});
+
+$('ring-filter-kw').addEventListener('input', () => {
+  const overview = latestState && latestState.ringOverview;
+  renderRingAbilityList(overview, Boolean(latestState && latestState.runningState && latestState.runningState.running));
+});
+
+$('ring-filter-rank').addEventListener('change', () => {
+  const overview = latestState && latestState.ringOverview;
+  renderRingAbilityList(overview, Boolean(latestState && latestState.runningState && latestState.runningState.running));
+});
+
+// Smart Deck Builder events
+$('btn-scan-decks').addEventListener('click', () => window.helperApi.scanDecks());
+
+$('deck-target-select').addEventListener('change', () => {
+  deckBuilderSelectedId = Number($('deck-target-select').value) || 0;
+  if (latestState) {
+    renderDeckPreview(latestState.deckOverview);
+    renderDeckPresets(latestState);
+  }
+});
+
+for (const btn of document.querySelectorAll('#deck-scope-group .pill-toggle')) {
+  btn.addEventListener('click', () => {
+    const isOn = btn.dataset.on === 'true';
+    const allBtns = [...document.querySelectorAll('#deck-scope-group .pill-toggle')];
+    const onCount = allBtns.filter((b) => b.dataset.on === 'true').length;
+    if (isOn && onCount <= 1) return;
+    btn.dataset.on = String(!isOn);
+  });
+}
+
+for (const btn of document.querySelectorAll('#deck-lock-char-group .pill-toggle')) {
+  btn.addEventListener('click', () => {
+    btn.dataset.on = String(btn.dataset.on !== 'true');
+  });
+}
+
+$('btn-deck-auto').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  const attr = Number($('deck-opt-attr').value) || 0;
+  const unitTypes = [...document.querySelectorAll('#deck-scope-group .pill-toggle')]
+    .filter((b) => b.dataset.on === 'true')
+    .map((b) => Number(b.dataset.unit));
+  const excludeCharacterPositions = [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
+    .filter((b) => b.dataset.on === 'true')
+    .map((b) => Number(b.dataset.pos));
+  window.helperApi.deckAutoOrganize({
+    deckId: deckBuilderSelectedId,
+    unitTypes,
+    attributes: attr > 0 ? [attr] : [],
+    excludeCharacterPositions,
+  });
+});
+
+function runDeckUpgradeForge(autoOrganizeFirst) {
+  if (!deckBuilderSelectedId) return;
+  const attr = Number($('deck-opt-attr').value) || 0;
+  const unitTypes = [...document.querySelectorAll('#deck-scope-group .pill-toggle')]
+    .filter((b) => b.dataset.on === 'true')
+    .map((b) => Number(b.dataset.unit));
+  const excludeCharacterPositions = [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
+    .filter((b) => b.dataset.on === 'true')
+    .map((b) => Number(b.dataset.pos));
+  window.helperApi.deckUpgradeAndForge({
+    deckId: deckBuilderSelectedId,
+    autoOrganizeFirst,
+    unitTypes,
+    attributes: attr > 0 ? [attr] : [],
+    excludeCharacterPositions,
+    upgradeChars: $('deck-upg-chars').checked,
+    upgradeCharAbilities: $('deck-upg-abilities').checked,
+    upgradeSummons: $('deck-upg-summons').checked,
+    upgradeEquips: $('deck-upg-equips').checked,
+    autoInstallRings: $('deck-upg-rings').checked,
+  });
+}
+
+if ($('btn-deck-upgrade-only')) {
+  $('btn-deck-upgrade-only').addEventListener('click', () => runDeckUpgradeForge(false));
+}
+if ($('btn-deck-organize-upgrade')) {
+  $('btn-deck-organize-upgrade').addEventListener('click', () => runDeckUpgradeForge(true));
+}
+
+$('btn-deck-equips-only').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  window.helperApi.deckOrganizeEquips({ deckId: deckBuilderSelectedId });
+});
+
+$('btn-deck-six-attrs').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  window.helperApi.deckSixAttrs({ startDeckId: deckBuilderSelectedId, autoRename: true });
+});
+
+$('btn-deck-event-boost').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  const eventId = Number($('deck-event-select').value) || 0;
+  window.helperApi.deckEventBoost({ deckId: deckBuilderSelectedId, eventId });
+});
+
+$('btn-deck-copy').addEventListener('click', () => {
+  const sourceDeckId = Number($('deck-copy-source').value) || 0;
+  if (!deckBuilderSelectedId || !sourceDeckId) return;
+  window.helperApi.deckCopy({ sourceDeckId, targetDeckId: deckBuilderSelectedId });
+});
+
+$('btn-deck-rename').addEventListener('click', () => {
+  const name = ($('deck-rename-input').value || '').trim();
+  if (!deckBuilderSelectedId || !name) return;
+  window.helperApi.deckRename({ deckId: deckBuilderSelectedId, name }).then((res) => {
+    if (res && res.ok) $('deck-rename-input').value = '';
+  });
+});
+
+$('btn-deck-clear-equips').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  window.helperApi.deckClear({ deckId: deckBuilderSelectedId, releaseType: 2 });
+});
+
+$('btn-deck-clear-all').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  window.helperApi.deckClear({ deckId: deckBuilderSelectedId, releaseType: 1 });
+});
+
+$('btn-deck-save-preset').addEventListener('click', () => {
+  if (!deckBuilderSelectedId) return;
+  const presetName = ($('deck-preset-name').value || '').trim();
+  window.helperApi.deckSavePreset({ deckId: deckBuilderSelectedId, presetName }).then((res) => {
+    if (res && res.ok) $('deck-preset-name').value = '';
+  });
+});
+
+// Push / Budokai sub-tab switcher & Score Attack events
+function switchPushSubTab(sub) {
+  const isBudokai = sub === 'budokai';
+  $('subtab-quest').setAttribute('aria-selected', String(!isBudokai));
+  $('subtab-budokai').setAttribute('aria-selected', String(isBudokai));
+  $('subpanel-quest').hidden = isBudokai;
+  $('subpanel-budokai').hidden = !isBudokai;
+  if (
+    isBudokai &&
+    latestState &&
+    latestState.engine &&
+    latestState.engine.connected &&
+    latestState.engine.place &&
+    latestState.engine.place.inGame
+  ) {
+    const activeSlot = latestState.config.activeSlot || 1;
+    if (!latestState.scoreAttackOverview || saAutoScannedSlot !== activeSlot) {
+      saAutoScannedSlot = activeSlot;
+      window.helperApi.scanScoreAttack();
+    }
+  }
+}
+
+$('subtab-quest').addEventListener('click', () => switchPushSubTab('quest'));
+$('subtab-budokai').addEventListener('click', () => switchPushSubTab('budokai'));
+$('btn-scan-sa').addEventListener('click', () => window.helperApi.scanScoreAttack());
+
+$('sa-event-select').addEventListener('change', () => {
+  saSelectedEventId = Number($('sa-event-select').value) || 0;
+  saSelectedStageId = 0;
+  if (latestState) renderScoreAttackPanel(latestState);
+});
+
+$('sa-stage-select').addEventListener('change', () => {
+  saSelectedStageId = Number($('sa-stage-select').value) || 0;
+  if (latestState) renderScoreAttackPanel(latestState);
+});
+
+$('sa-deck-strategy').addEventListener('change', () => {
+  $('wrap-sa-deck-id').hidden = $('sa-deck-strategy').value !== 'fixed';
+});
+
+$('btn-run-sa').addEventListener('click', () => {
+  window.helperApi.runScoreAttack({
+    eventId: saSelectedEventId,
+    stageId: saSelectedStageId,
+    deckStrategy: $('sa-deck-strategy').value,
+    deckId: Number($('sa-deck-id').value) || 0,
+    maxBattles: Math.max(1, Math.min(30, Number($('sa-max-battles').value) || 3)),
+  });
+});
+
+$('btn-sa-skip').addEventListener('click', () => {
+  window.helperApi.saSkip({
+    eventId: saSelectedEventId,
+    stageId: saSelectedStageId,
+    deckId: Number($('sa-deck-id').value) || 0,
+  });
+});
+
+$('btn-sa-order-all').addEventListener('click', () => {
+  const ev = ((latestState && latestState.scoreAttackOverview && latestState.scoreAttackOverview.events) || []).find(
+    (e) => e.eventId === saSelectedEventId
+  );
+  if (!ev || !ev.orders || !ev.orders.length) return;
+  window.helperApi.saToggleOrder({
+    eventId: ev.eventId,
+    items: ev.orders.filter((o) => !o.selected).map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: true })),
+  });
+});
+
+$('btn-sa-order-clear').addEventListener('click', () => {
+  const ev = ((latestState && latestState.scoreAttackOverview && latestState.scoreAttackOverview.events) || []).find(
+    (e) => e.eventId === saSelectedEventId
+  );
+  if (!ev || !ev.orders || !ev.orders.length) return;
+  window.helperApi.saToggleOrder({
+    eventId: ev.eventId,
+    items: ev.orders.filter((o) => o.selected).map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: false })),
+  });
+});
+
+$('btn-clear-log').addEventListener('click', () => {
+  $('log-list').replaceChildren();
+  window.helperApi.clearLogs();
+});
+
+const copyQqBtn = $('btn-copy-qq');
+if (copyQqBtn) {
+  copyQqBtn.addEventListener('click', () => {
+    const qq = '1077029593';
+    const done = () => {
+      copyQqBtn.textContent = '已复制 ✓';
+      setTimeout(() => {
+        copyQqBtn.textContent = '复制';
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(qq).then(done).catch(done);
+    } else {
+      done();
+    }
+  });
+}
+
+for (const key of TASK_KEYS) {
+  const chk = $(`chk-${key}`);
+  if (chk) {
+    chk.addEventListener('change', (e) => {
+      window.helperApi.updateConfig({ tasks: { [key]: e.target.checked } });
+    });
+  }
+}
+
+for (const btn of document.querySelectorAll('.single-run')) {
+  btn.addEventListener('click', () => {
+    window.helperApi.runSingleTask(btn.dataset.run);
+  });
+}
+
+for (const btn of document.querySelectorAll('.chip-btn[data-tp]')) {
+  btn.addEventListener('click', () => {
+    window.helperApi.teleport(btn.dataset.tp);
+  });
+}
+
+// Pill multi-select toggles (RAID Difficulties & Story Mining Categories)
+for (const btn of document.querySelectorAll('#raid-diff-group .pill-toggle')) {
+  btn.addEventListener('click', () => {
+    const cur = new Set(
+      ((latestState && latestState.config.options.raidDifficulties) || [20, 30, 40, 41, 50, 60]).map(Number)
+    );
+    const val = Number(btn.dataset.diff);
+    if (cur.has(val) && cur.size > 1) cur.delete(val);
+    else cur.add(val);
+    window.helperApi.updateConfig({
+      options: { raidDifficulties: [...cur].sort((a, b) => a - b) },
+    });
+  });
+}
+
+for (const btn of document.querySelectorAll('#mining-cat-group .pill-toggle')) {
+  btn.addEventListener('click', () => {
+    const cur = new Set(
+      (latestState && latestState.config.options.miningCategories) || [
+        'character',
+        'summon',
+        'main',
+        'side',
+        'event',
+      ]
+    );
+    const cat = btn.dataset.cat;
+    if (cur.has(cat) && cur.size > 1) cur.delete(cat);
+    else cur.add(cat);
+    window.helperApi.updateConfig({
+      options: { miningCategories: [...cur] },
+    });
+  });
+}
+
+function pushOptionsPatch() {
+  window.helperApi.updateConfig({
+    options: {
+      // Daily
+      trainingScope: $('opt-trainingScope').value,
+      trainingLimit: Math.max(1, Math.min(20, Number($('opt-trainingLimit').value) || 10)),
+      deckId: Number($('opt-deckId').value) || 0,
+      apReserve: Math.max(0, Math.min(900, Number($('opt-apReserve').value) || 0)),
+      equipSaleMaxRarity: Math.max(1, Math.min(3, Number($('opt-equipSaleMaxRarity').value) || 2)),
+      onlyZeroAp: $('opt-onlyZeroAp').checked,
+      dailyUseApPotion: $('opt-dailyUseApPotion').checked,
+      harvestAutoReceive: $('opt-harvestAutoReceive').checked,
+      harvestAutoReplant: $('opt-harvestAutoReceive').checked,
+      claimEventMissions: $('opt-claimEventMissions').checked,
+      allowApOverflow: $('opt-allowApOverflow').checked,
+
+      // Push
+      pushTarget: $('opt-pushTarget').value,
+      pushEventId: Number($('opt-pushEventId').value) || 0,
+      pushDeckStrategy: $('opt-pushDeckStrategy').value,
+      pushDeckId: Number($('opt-pushDeckId').value) || 0,
+      pushMaxStages: Math.max(1, Math.min(100, Number($('opt-pushMaxStages').value) || 15)),
+      pushUseApPotion: $('opt-pushUseApPotion').checked,
+      pushMaxApPotions: Math.max(0, Math.min(50, Number($('opt-pushMaxApPotions').value) ?? 5)),
+
+      // RAID
+      raidCategory: $('opt-raidCategory').value,
+      raidMode: $('opt-raidMode').value,
+      raidRescueSource: $('opt-raidRescueSource').value,
+      raidMaxBattles: Math.max(1, Math.min(200, Number($('opt-raidMaxBattles').value) || 20)),
+      raidHostAttr: Number($('opt-raidHostAttr').value) || 0,
+      raidSwitchTurn: Number($('opt-raidSwitchTurn').value) || 0,
+      raidDeckStrategy: $('opt-raidDeckStrategy').value,
+      raidDeckId: Number($('opt-raidDeckId').value) || 0,
+      raidUseBpPotion: $('opt-raidUseBpPotion').checked,
+      raidMaxBpPotions: Math.max(0, Math.min(100, Number($('opt-raidMaxBpPotions').value) ?? 5)),
+      raidUseApPotion: $('opt-raidUseApPotion').checked,
+      raidMaxApPotions: Math.max(0, Math.min(50, Number($('opt-raidMaxApPotions').value) ?? 3)),
+      raidAutoRescue: $('opt-raidAutoRescue').checked,
+
+      // Mining
+      miningLimit: Math.max(1, Math.min(200, Number($('opt-miningLimit').value) || 25)),
+
+      // Ring Forging
+      ringUnitType: $('opt-ringUnitType').value === 'summon' ? 'summon' : 'character',
+      ringBookKey: $('opt-ringBookKey').value || '',
+      ringBatchSize: Math.max(1, Math.min(999, Number($('opt-ringBatchSize').value) || 50)),
+      ringMaxDraws: Math.max(1, Math.min(9999, Number($('opt-ringMaxDraws').value) || 100)),
+      ringDrawAll: $('opt-ringDrawAll').checked,
+      ringStopMinRank: Math.max(0, Math.min(10, Number($('opt-ringStopMinRank').value) || 0)),
+      ringStopKeyword: ($('opt-ringStopKeyword').value || '').trim(),
+    },
+  });
+}
+
+const OPTION_INPUT_IDS = [
+  'opt-trainingScope',
+  'opt-trainingLimit',
+  'opt-deckId',
+  'opt-apReserve',
+  'opt-equipSaleMaxRarity',
+  'opt-onlyZeroAp',
+  'opt-dailyUseApPotion',
+  'opt-harvestAutoReceive',
+  'opt-claimEventMissions',
+  'opt-allowApOverflow',
+  'opt-pushTarget',
+  'opt-pushEventId',
+  'opt-pushDeckStrategy',
+  'opt-pushDeckId',
+  'opt-pushMaxStages',
+  'opt-pushUseApPotion',
+  'opt-pushMaxApPotions',
+  'opt-raidCategory',
+  'opt-raidMode',
+  'opt-raidRescueSource',
+  'opt-raidMaxBattles',
+  'opt-raidHostAttr',
+  'opt-raidSwitchTurn',
+  'opt-raidDeckStrategy',
+  'opt-raidDeckId',
+  'opt-raidUseBpPotion',
+  'opt-raidMaxBpPotions',
+  'opt-raidUseApPotion',
+  'opt-raidMaxApPotions',
+  'opt-raidAutoRescue',
+  'opt-miningLimit',
+  'opt-ringBookKey',
+  'opt-ringBatchSize',
+  'opt-ringMaxDraws',
+  'opt-ringDrawAll',
+  'opt-ringStopMinRank',
+  'opt-ringStopKeyword',
+];
+
+for (const id of OPTION_INPUT_IDS) {
+  const el = $(id);
+  if (el) el.addEventListener('change', pushOptionsPatch);
+}
+
+function renderUpdater(u) {
+  if (!u) return;
+  const verBtn = $('btn-version');
+  const verLabel = $('ver-label');
+  const banner = $('update-banner');
+  const drawer = $('update-drawer');
+  const hasNotice = u.status === 'available' || u.status === 'ready' || u.status === 'full-required';
+
+  if (verLabel) verLabel.textContent = `v${u.currentVersion}`;
+  if (verBtn) {
+    verBtn.dataset.hasUpdate = String(hasNotice);
+    verBtn.title = hasNotice
+      ? `发现新版本 v${u.latestVersion}（点击查看与更新）`
+      : `当前版本 v${u.currentVersion}（${u.runtimeMode === 'hot' ? '热更版' : '内置版'}，点击检查更新）`;
+  }
+
+  if (banner) {
+    const drawerOpen = drawer && !drawer.hidden;
+    banner.hidden = !hasNotice || drawerOpen;
+    if (hasNotice) {
+      const txt =
+        u.status === 'ready'
+          ? `v${u.latestVersion} 已就绪，点击重启生效`
+          : u.status === 'full-required'
+            ? `发现大版本 v${u.latestVersion}（需下载完整包）`
+            : `发现热更新 v${u.latestVersion}`;
+      $('update-banner-text').textContent = txt;
+    }
+  }
+
+  const curEl = $('update-current-ver');
+  if (curEl) {
+    const modeLabel =
+      u.runtimeMode === 'hot'
+        ? `热更版，内置 v${u.bundledVersion}`
+        : '内置版';
+    curEl.textContent = `当前：v${u.currentVersion}（${modeLabel}）`;
+  }
+
+  const statusEl = $('update-status-text');
+  if (statusEl) {
+    if (u.progress && u.progress.text) {
+      statusEl.textContent = u.progress.text;
+    } else if (u.status === 'up-to-date') {
+      statusEl.textContent = `当前 v${u.currentVersion} 已是最新版本（来源：${u.sourceName || 'GitHub'}）。`;
+    } else {
+      statusEl.textContent = '点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。';
+    }
+  }
+
+  const progWrap = $('update-progress');
+  const progBar = $('update-progress-bar');
+  if (progWrap && progBar) {
+    const showProg = u.status === 'downloading' || u.status === 'ready';
+    progWrap.hidden = !showProg;
+    progBar.style.width = `${Math.max(0, Math.min(100, (u.progress && u.progress.percent) || 0))}%`;
+  }
+
+  const notesEl = $('update-notes');
+  if (notesEl) {
+    const notes = Array.isArray(u.notes) ? u.notes : [];
+    const showNotes = notes.length > 0 && u.status !== 'up-to-date' && u.status !== 'idle';
+    notesEl.hidden = !showNotes;
+    if (showNotes) {
+      notesEl.replaceChildren(
+        ...notes.map((line) => {
+          const li = document.createElement('li');
+          li.textContent = line;
+          return li;
+        })
+      );
+    }
+  }
+
+  const isWorking = u.status === 'checking' || u.status === 'downloading';
+  const btnCheck = $('btn-update-check');
+  const btnApply = $('btn-update-apply');
+  const btnRestart = $('btn-update-restart');
+  const btnReleases = $('btn-update-releases');
+  const btnRollback = $('btn-update-rollback');
+
+  if (btnCheck) {
+    btnCheck.disabled = isWorking;
+    btnCheck.textContent = u.status === 'checking' ? '检查中…' : '检查更新';
+  }
+  if (btnApply) {
+    btnApply.hidden = u.status !== 'available';
+    btnApply.disabled = isWorking;
+  }
+  if (btnRestart) {
+    btnRestart.hidden = u.status !== 'ready';
+  }
+  if (btnReleases) {
+    btnReleases.hidden = u.status !== 'full-required';
+  }
+  if (btnRollback) {
+    btnRollback.hidden = u.runtimeMode !== 'hot';
+    btnRollback.disabled = isWorking;
+  }
+}
+
+// Hot-Update Drawer & Button Controls
+function setUpdateDrawerOpen(open) {
+  const drawer = $('update-drawer');
+  if (!drawer) return;
+  drawer.hidden = !open;
+  if (open) {
+    const proxyDrawer = $('proxy-drawer');
+    if (proxyDrawer) proxyDrawer.hidden = true;
+  }
+  if (latestState && latestState.updater) {
+    renderUpdater(latestState.updater);
+  }
+}
+
+if ($('btn-version')) {
+  $('btn-version').addEventListener('click', () => {
+    const drawer = $('update-drawer');
+    const willOpen = drawer ? drawer.hidden : true;
+    setUpdateDrawerOpen(willOpen);
+    const u = latestState && latestState.updater;
+    const busyStatus = u && (u.status === 'checking' || u.status === 'downloading' || u.status === 'ready');
+    if (willOpen && !busyStatus) {
+      window.helperApi.checkUpdate();
+    }
+  });
+}
+
+if ($('btn-update-banner-open')) {
+  $('btn-update-banner-open').addEventListener('click', () => setUpdateDrawerOpen(true));
+}
+if ($('btn-update-close')) {
+  $('btn-update-close').addEventListener('click', () => setUpdateDrawerOpen(false));
+}
+if ($('btn-update-check')) {
+  $('btn-update-check').addEventListener('click', () => {
+    window.helperApi.checkUpdate();
+  });
+}
+if ($('btn-update-apply')) {
+  $('btn-update-apply').addEventListener('click', () => {
+    window.helperApi.downloadUpdate();
+  });
+}
+if ($('btn-update-restart')) {
+  $('btn-update-restart').addEventListener('click', () => {
+    window.helperApi.restartUpdate();
+  });
+}
+if ($('btn-update-rollback')) {
+  $('btn-update-rollback').addEventListener('click', () => {
+    window.helperApi.rollbackUpdate();
+  });
+}
+if ($('btn-update-releases')) {
+  $('btn-update-releases').addEventListener('click', () => {
+    window.helperApi.openReleases();
+  });
+}
+
+window.helperApi.onState(renderState);
+window.helperApi.onLog(appendSingleLog);
+window.helperApi.getState().then(renderState);

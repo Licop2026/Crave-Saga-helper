@@ -1,0 +1,8 @@
+{
+  "name": "cravesaga-tw-helper",
+  "productName": "神绊台服助手",
+  "version": "1.0.1",
+  "description": "《神绊的导师》EROLABS 台服网页版原生免校准桌面助手 (macOS arm64)",
+  "main": "src/bootstrap.js",
+  "private": true
+}
