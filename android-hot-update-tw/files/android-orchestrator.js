@@ -970,6 +970,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊台服安卓引擎 v1.0.1-tw 已就绪（零神绊石保护 + 静态缓存已启用）');
+    addLog('success', '神绊台服安卓引擎 v1.0.2-tw 已就绪（零神绊石保护 + 静态缓存已启用）');
   }, 900);
 })();
