@@ -946,6 +946,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊安卓引擎 v3.0.2 已就绪（零神绊石保护 + 静态缓存已启用）');
+    addLog('success', '神绊安卓引擎 v3.0.3 已就绪（零神绊石保护 + 静态缓存已启用）');
   }, 900);
 })();

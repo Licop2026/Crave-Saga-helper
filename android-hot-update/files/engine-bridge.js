@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '2.16.1') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '2.16.2') {
     return true;
   }
 
@@ -2438,16 +2438,16 @@
     const maxApPotions = Math.max(0, Number(options.pushMaxApPotions ?? 5) - (Number(budgetState.apPotionsUsed) || 0));
 
     if (storyService) {
-      await withTimeout(callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
+      await withTimeout(callCb(storyService.getUserData, storyService), 20000, '同步关卡剧情记录');
     }
 
     if (targetMode === 'main_normal' || targetMode === 'main_hard') {
       const questService = Singleton[SingletonConst.SERVICE_QUEST];
       if (!questService) throw new Error('主线关卡服务未就绪');
 
-      const questModel = await withTimeout(callCb(questService.getQuestData, questService), 15000, '同步主线进度');
+      const questModel = await withTimeout(callCb(questService.getQuestData, questService), 20000, '同步主线进度');
       Singleton[SingletonConst.QUEST_DATA] = { questModel };
-      await withTimeout(callCb(questService.getUserData, questService), 12000, '同步主线通关次数');
+      await withTimeout(callCb(questService.getUserData, questService), 20000, '同步主线通关次数');
 
       const diff = targetMode === 'main_hard' ? GameConst.DIFFICULTY.HARD : GameConst.DIFFICULTY.NORMAL;
       const worldId = GameConst.WORLD_ID.MAIN_QUEST;
@@ -2504,9 +2504,9 @@
     const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
     if (!eqService || !EventMasterUtils) throw new Error('活动关卡服务未就绪');
 
-    const eventQuestModel = await withTimeout(callCb(eqService.getQuestData, eqService), 15000, '同步活动关卡进度');
+    const eventQuestModel = await withTimeout(callCb(eqService.getQuestData, eqService), 20000, '同步活动关卡进度');
     Singleton[SingletonConst.EVENT_QUEST_DATA] = { eventQuestModel };
-    await withTimeout(callCb(eqService.getUserData, eqService), 12000, '同步活动通关记录');
+    await withTimeout(callCb(eqService.getUserData, eqService), 20000, '同步活动通关记录');
 
     const availableEvents = (EventMasterUtils.getMainMasterAvailable() || []).filter((ev) => {
       const et = ev.getEventType();
@@ -8121,7 +8121,7 @@
   }
 
   window.__CS_HELPER__ = {
-    version: '2.16.1',
+    version: '2.16.2',
     getSnapshot,
     getPreloadAssetManifest,
     setPowerSaver,

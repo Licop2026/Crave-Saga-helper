@@ -232,7 +232,7 @@
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊日服助手 v3.0.1</span>
+        <span class="brand" id="brand-title">神绊日服助手 v3.0.3</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -463,7 +463,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.1</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.3</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -859,7 +859,7 @@
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '3.0.1';
+          const v = init.runtime.version || '3.0.3';
           $('brand-title').textContent = `神绊日服助手 v${v}`;
           $('rt-version').textContent = `v${v}`;
           $('rt-mode').textContent = init.runtime.usingHotUpdate
