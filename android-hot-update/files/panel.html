@@ -235,7 +235,7 @@
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊日服助手 v3.0.5</span>
+        <span class="brand" id="brand-title">神绊日服助手 v3.0.6</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -337,6 +337,20 @@
               <option value="3">3 回合切车</option>
             </select>
           </div>
+          <div class="field-row">
+            <span class="field-label">出战编队策略<span class="field-sub">默认沿用该关上次使用的编队</span></span>
+            <select id="opt-raidDeckStrategy">
+              <option value="last">上次/默认编队（推荐）</option>
+              <option value="counter">智能克制属性</option>
+              <option value="fixed">手动指定编队</option>
+            </select>
+          </div>
+          <div class="field-row" id="row-raidDeckId" style="display:none;">
+            <span class="field-label">指定出战编队</span>
+            <select id="opt-raidDeckId" style="max-width:168px;">
+              <option value="0">默认主队</option>
+            </select>
+          </div>
         </div>
 
         <div class="card">
@@ -408,6 +422,20 @@
               <option value="15">15 场</option>
               <option value="30">30 场</option>
               <option value="50">50 场</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">推图出战编队</span>
+            <select id="opt-pushDeckStrategy">
+              <option value="counter">智能克制属性</option>
+              <option value="last">上次/默认编队</option>
+              <option value="fixed">手动指定编队</option>
+            </select>
+          </div>
+          <div class="field-row" id="row-pushDeckId" style="display:none;">
+            <span class="field-label">指定推图编队</span>
+            <select id="opt-pushDeckId" style="max-width:168px;">
+              <option value="0">默认主队</option>
             </select>
           </div>
           <label class="switch-row">
@@ -494,7 +522,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.5</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.6</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -569,6 +597,8 @@
         raidMinHpPct: 0,
         raidMaxBattles: 20,
         raidSwitchTurn: 0,
+        raidDeckStrategy: 'last',
+        raidDeckId: 0,
         raidDifficulties: [20, 30, 40, 41, 50, 60],
         raidUseBpPotion: true,
         raidMaxBpPotions: 10,
@@ -577,6 +607,8 @@
         raidAutoRescue: true,
         pushTarget: 'main_normal',
         pushMaxStages: 15,
+        pushDeckStrategy: 'counter',
+        pushDeckId: 0,
         pushUseApPotion: true,
         pushMaxApPotions: 10,
         miningLimit: 25,
@@ -640,6 +672,9 @@
       $('opt-raidMinHpPct').value = String(config.options.raidMinHpPct || 0);
       $('opt-raidMaxBattles').value = String(config.options.raidMaxBattles || 20);
       $('opt-raidSwitchTurn').value = String(config.options.raidSwitchTurn || 0);
+      $('opt-raidDeckStrategy').value = config.options.raidDeckStrategy || 'last';
+      $('opt-raidDeckId').value = String(config.options.raidDeckId || 0);
+      $('row-raidDeckId').style.display = $('opt-raidDeckStrategy').value === 'fixed' ? 'flex' : 'none';
       $('opt-raidUseBpPotion').checked = config.options.raidUseBpPotion !== false;
       $('opt-raidMaxBpPotions').value = String(config.options.raidMaxBpPotions || 10);
       $('opt-raidUseApPotion').checked = config.options.raidUseApPotion !== false;
@@ -647,6 +682,9 @@
       $('opt-raidAutoRescue').checked = config.options.raidAutoRescue !== false;
       $('opt-pushTarget').value = config.options.pushTarget || 'main_normal';
       $('opt-pushMaxStages').value = String(config.options.pushMaxStages || 15);
+      $('opt-pushDeckStrategy').value = config.options.pushDeckStrategy || 'counter';
+      $('opt-pushDeckId').value = String(config.options.pushDeckId || 0);
+      $('row-pushDeckId').style.display = $('opt-pushDeckStrategy').value === 'fixed' ? 'flex' : 'none';
       $('opt-pushUseApPotion').checked = config.options.pushUseApPotion !== false;
       $('opt-pushMaxApPotions').value = String(config.options.pushMaxApPotions || 10);
       $('opt-miningLimit').value = String(config.options.miningLimit || 25);
@@ -707,24 +745,30 @@
 
     let lastDeckSig = '';
     function syncDeckSlotOptions(decks) {
-      const sel = $('opt-deckStartId');
-      if (!sel) return;
       const sig = decks.map((d) => `${d.id}:${d.name}`).join('|');
       if (sig === lastDeckSig) return;
       lastDeckSig = sig;
-      const curVal = String(config.options.deckStartId || 0);
-      sel.innerHTML = '<option value="0">默认（G1-部队1）</option>';
-      decks.forEach((d, idx) => {
-        const grp = Math.floor(idx / 10) + 1;
-        const pos = (idx % 10) + 1;
-        const opt = document.createElement('option');
-        opt.value = String(d.id);
-        const nm = d.name ? ` · ${d.name}` : '';
-        opt.textContent = `G${grp}-部队${pos}${nm}`;
-        sel.appendChild(opt);
-      });
-      sel.value = curVal;
-      if (sel.value !== curVal) sel.value = '0';
+
+      const targets = [
+        { el: $('opt-deckStartId'), cur: String(config.options.deckStartId || 0), defLabel: '默认（G1-部队1）' },
+        { el: $('opt-raidDeckId'), cur: String(config.options.raidDeckId || 0), defLabel: '默认主队' },
+        { el: $('opt-pushDeckId'), cur: String(config.options.pushDeckId || 0), defLabel: '默认主队' },
+      ];
+      for (const t of targets) {
+        if (!t.el) continue;
+        t.el.innerHTML = `<option value="0">${t.defLabel}</option>`;
+        decks.forEach((d, idx) => {
+          const grp = Math.floor(idx / 10) + 1;
+          const pos = (idx % 10) + 1;
+          const opt = document.createElement('option');
+          opt.value = String(d.id);
+          const nm = d.name ? ` · ${d.name}` : '';
+          opt.textContent = `G${grp}-部队${pos}${nm}`;
+          t.el.appendChild(opt);
+        });
+        t.el.value = t.cur;
+        if (t.el.value !== t.cur) t.el.value = '0';
+      }
     }
 
     function renderRunning(rs) {
@@ -842,6 +886,12 @@
     $('opt-raidMinHpPct').addEventListener('change', (e) => { config.options.raidMinHpPct = clampInt(e.target.value, 0, 100, 0); e.target.value = String(config.options.raidMinHpPct); saveConfig(); });
     $('opt-raidMaxBattles').addEventListener('change', (e) => { config.options.raidMaxBattles = Number(e.target.value) || 20; saveConfig(); });
     $('opt-raidSwitchTurn').addEventListener('change', (e) => { config.options.raidSwitchTurn = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-raidDeckStrategy').addEventListener('change', (e) => {
+      config.options.raidDeckStrategy = e.target.value;
+      $('row-raidDeckId').style.display = e.target.value === 'fixed' ? 'flex' : 'none';
+      saveConfig();
+    });
+    $('opt-raidDeckId').addEventListener('change', (e) => { config.options.raidDeckId = Number(e.target.value) || 0; saveConfig(); });
     $('opt-raidUseBpPotion').addEventListener('change', (e) => { config.options.raidUseBpPotion = e.target.checked; saveConfig(); });
     $('opt-raidMaxBpPotions').addEventListener('change', (e) => { config.options.raidMaxBpPotions = clampInt(e.target.value, 1, 999, 10); e.target.value = String(config.options.raidMaxBpPotions); saveConfig(); });
     $('opt-raidUseApPotion').addEventListener('change', (e) => { config.options.raidUseApPotion = e.target.checked; saveConfig(); });
@@ -849,6 +899,12 @@
     $('opt-raidAutoRescue').addEventListener('change', (e) => { config.options.raidAutoRescue = e.target.checked; saveConfig(); });
     $('opt-pushTarget').addEventListener('change', (e) => { config.options.pushTarget = e.target.value; saveConfig(); });
     $('opt-pushMaxStages').addEventListener('change', (e) => { config.options.pushMaxStages = Number(e.target.value) || 15; saveConfig(); });
+    $('opt-pushDeckStrategy').addEventListener('change', (e) => {
+      config.options.pushDeckStrategy = e.target.value;
+      $('row-pushDeckId').style.display = e.target.value === 'fixed' ? 'flex' : 'none';
+      saveConfig();
+    });
+    $('opt-pushDeckId').addEventListener('change', (e) => { config.options.pushDeckId = Number(e.target.value) || 0; saveConfig(); });
     $('opt-pushUseApPotion').addEventListener('change', (e) => { config.options.pushUseApPotion = e.target.checked; saveConfig(); });
     $('opt-pushMaxApPotions').addEventListener('change', (e) => { config.options.pushMaxApPotions = clampInt(e.target.value, 1, 999, 10); e.target.value = String(config.options.pushMaxApPotions); saveConfig(); });
     $('opt-miningLimit').addEventListener('change', (e) => { config.options.miningLimit = Number(e.target.value) || 25; saveConfig(); });
@@ -911,7 +967,7 @@
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '3.0.5';
+          const v = init.runtime.version || '3.0.6';
           $('brand-title').textContent = `神绊日服助手 v${v}`;
           $('rt-version').textContent = `v${v}`;
           $('rt-mode').textContent = init.runtime.usingHotUpdate

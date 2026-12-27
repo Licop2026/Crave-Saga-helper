@@ -403,8 +403,8 @@
       raidAutoRescue: rawOpts.raidAutoRescue !== false,
       raidRescueScope: 'all',
       raidSwitchTurn: Number(rawOpts.raidSwitchTurn) || 0,
-      raidDeckStrategy: 'counter',
-      raidDeckId: 0,
+      raidDeckStrategy: rawOpts.raidDeckStrategy || 'last',
+      raidDeckId: Number(rawOpts.raidDeckId) || 0,
       raidUseBpPotion: rawOpts.raidUseBpPotion !== false,
       raidMaxBpPotions: Math.max(1, Math.min(999, Number(rawOpts.raidMaxBpPotions) || 10)),
       raidUseApPotion: rawOpts.raidUseApPotion !== false,
@@ -579,8 +579,8 @@
       pushTarget: rawOpts.pushTarget || 'main_normal',
       pushEventId: 0,
       pushMaxStages: Math.max(1, Math.min(100, Number(rawOpts.pushMaxStages) || 15)),
-      pushDeckStrategy: 'counter',
-      pushDeckId: 0,
+      pushDeckStrategy: rawOpts.pushDeckStrategy || 'counter',
+      pushDeckId: Number(rawOpts.pushDeckId) || 0,
       pushUseApPotion: rawOpts.pushUseApPotion !== false,
       pushMaxApPotions: Math.max(1, Math.min(999, Number(rawOpts.pushMaxApPotions) || 10)),
     };
@@ -972,6 +972,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊安卓引擎 v3.0.5 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
+    addLog('success', '神绊安卓引擎 v3.0.6 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
   }, 900);
 })();
