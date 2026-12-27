@@ -861,7 +861,7 @@
     const bpOk = hasSvc('SERVICE_BATTLE_PASS') || hasDao('UserBattlePasses');
     const harvestOk = hasSvc('SERVICE_HARVEST') && hasMod('HarvestMasterUtils');
     const expeditionOk = hasMod('ExpeditionUtils') && (hasSvc('SERVICE_EXPEDITION') || hasDao('UserExpeditions'));
-    const boxGachaOk = hasSvc('SERVICE_EVENT_GACHA') && hasMod('EventGachaMasterUtils');
+    const boxGachaOk = hasSvc('SERVICE_EVENT_GACHA') && hasMod('EventGachaMasterUtils') && hasMod('EventBoxGachaViewModel');
     const equipSaleOk = hasSvc('SERVICE_EQUIPMENT') && hasMod('EquipmentUtils');
     const shopOk = hasMod('ShopUtils') && hasMod('ShopSceneConst');
     const guildOk = hasSvc('SERVICE_GUILD') || hasMod('GuildUtils');
@@ -6510,171 +6510,141 @@
     const eventGachaService = Singleton[SingletonConst.SERVICE_EVENT_GACHA];
     const EventMasterUtils = req('EventMasterUtils');
     const EventGachaMasterUtils = req('EventGachaMasterUtils');
-    if (!eventGachaService || !EventMasterUtils || !EventGachaMasterUtils) {
-      return { status: 'skipped', summary: '活动箱子服务未就绪' };
+    const BoxModel = req('EventBoxGachaViewModel');
+    const skip = summary => ({ status: 'skipped', summary });
+    if (!eventGachaService || !EventMasterUtils || !EventGachaMasterUtils || typeof BoxModel !== 'function') {
+      return skip('活动箱子模块尚未就绪，请进入活动箱子页面后再试');
+    }
+    const positive = n => Number.isSafeInteger(n) && n > 0;
+    const target = Number(options.eventId ?? 0);
+    const cap = Number(options.maxDraws ?? 0);
+    if ((!positive(target) && target !== 0) || (!positive(cap) && cap !== 0)) {
+      return skip('活动或抽取上限无效，请重新选择');
+    }
+    const maxDraws = cap || Infinity;
+    const allowReset = options.allowBoxReset !== false;
+    const seen = new Set();
+    const balances = new Map();
+    const parts = [];
+    let draws = 0, resets = 0;
+    function finish(reason = '') {
+      if (!draws && !resets) return skip(reason || (seen.size ? '活动箱子币不足或没有可抽取的奖励' : '当前没有匹配的活动箱子池'));
+      refreshGlobalHeader();
+      const progress = '活动箱子共抽 ' + draws + ' 次，重置 ' + resets + ' 箱';
+      return { status: 'done', summary: reason ? progress + '。' + reason : progress,
+        details: parts.map(p => p.name + '：抽 ' + p.draws + ' 次 / 重置 ' + p.resets + ' 箱').join('；') };
     }
 
-    if (stopRequested) return { status: 'skipped', summary: '已停止活动箱子抽取' };
-    const availEvents = (EventMasterUtils.getMainMasterAvailable && EventMasterUtils.getMainMasterAvailable()) || [];
-    const targetEventId = Number(options.eventId) || 0;
-    const allowBoxReset = options.allowBoxReset !== false;
-    const maxDrawsCap =
-      Number.isFinite(Number(options.maxDraws)) && Number(options.maxDraws) > 0
-        ? Math.floor(Number(options.maxDraws))
-        : Infinity;
-
-    const boxEvents = availEvents.filter((ev) => {
-      try {
-        const eid = ev.getEventId();
-        if (targetEventId > 0 && eid !== targetEventId) return false;
-        return Boolean(
-          (EventGachaMasterUtils.getMainMaster && EventGachaMasterUtils.getMainMaster(eid)) ||
-          (EventGachaMasterUtils.getEventGachaMainMaster && EventGachaMasterUtils.getEventGachaMainMaster(eid)) ||
-          ev.getEventType() === GameConst.EVENT_TYPE.RAID_BOX
-        );
-      } catch {
-        return false;
-      }
-    });
-
-    if (boxEvents.length === 0) {
-      return {
-        status: 'skipped',
-        summary: targetEventId > 0 ? '所选活动未开放或没有活动箱子池' : '当前没有开放中的活动箱子池',
-      };
-    }
-
-    let grandTotalDraws = 0;
-    let grandTotalResets = 0;
-    let blockedByNoReset = false;
-    const summaryParts = [];
-
-    for (const ev of boxEvents) {
-      if (stopRequested || grandTotalDraws >= maxDrawsCap) break;
-      const eventId = ev.getEventId();
-      const eventName = (ev.getName && ev.getName()) || `活动 #${eventId}`;
-      const gachaMaster =
-        (EventGachaMasterUtils.getMainMaster && EventGachaMasterUtils.getMainMaster(eventId)) ||
-        (EventGachaMasterUtils.getEventGachaMainMaster && EventGachaMasterUtils.getEventGachaMainMaster(eventId));
-      if (!gachaMaster) continue;
-
-      const costItemType = Number(gachaMaster.getCostItemType ? gachaMaster.getCostItemType() : 0);
-      const costItemId = Number(gachaMaster.getCostItemId ? gachaMaster.getCostItemId() : 0);
-      const costPerOnce = Number(gachaMaster.getCostCountPerOnce ? gachaMaster.getCostCountPerOnce() : 0);
-
-      // STRICT GEM SAFETY CHECK
-      if (
-        !costItemType ||
-        !costPerOnce ||
-        costItemType === GameConst.ITEM_TYPE.BALANCE_GEM ||
-        costItemType === GameConst.ITEM_TYPE.FREE_GEM ||
-        costItemType === GameConst.ITEM_TYPE.PAID_GEM
-      ) {
-        continue;
-      }
-
-      let data = await withTimeout(callCb(eventGachaService.getData, eventGachaService, eventId), 15000, '读取活动箱子数据');
-      if (stopRequested) break;
-      if (!data || !data.eventBoxGachaSession) continue;
-
-      let evDraws = 0;
-      let evResets = 0;
-
-      for (let loop = 0; loop < 120; loop++) {
-        if (stopRequested || grandTotalDraws >= maxDrawsCap) break;
-        const sessionObj = data.eventBoxGachaSession || {};
-        const lineups = data.currentBoxLineups;
-        if (!Array.isArray(lineups) || !lineups.length ||
-            lineups.some(item => {
-              const left = item?.remainCount ?? item?.stock;
-              return !(Number.isSafeInteger(left) && left >= 0) &&
-                !(typeof left === 'string' && /^\d+$/.test(left) && Number.isSafeInteger(Number(left)));
-            })) {
-          const warning = eventName + '箱内库存未同步，已停止，请刷新后再试';
-          if (!grandTotalDraws && !grandTotalResets) return { status: 'skipped', summary: warning };
-          refreshGlobalHeader();
-          return {
-            status: 'done',
-            summary: '已抽 ' + grandTotalDraws + ' 次，重置 ' + grandTotalResets + ' 箱。' + warning,
-            details: [...summaryParts, eventName + '：抽 ' + evDraws + ' 次 / 重置 ' + evResets + ' 箱'].join('；')
-          };
+    const events = EventMasterUtils.getMainMasterAvailable?.() || [];
+    for (const ev of events) {
+      if (stopRequested || draws >= maxDraws) break;
+      const id = Number(ev.getEventId());
+      if (!positive(id) || (target && id !== target) || seen.has(id)) continue;
+      const master = EventGachaMasterUtils.getEventGachaMainMaster?.(id) || EventGachaMasterUtils.getMainMaster?.(id);
+      if (!master) continue;
+      const type = Number(master.getCostItemType?.());
+      const item = Number(master.getCostItemId?.());
+      const unit = Number(master.getCostCountPerOnce?.());
+      const types = GameConst.ITEM_TYPE;
+      if (![type, item, unit].every(positive) ||
+          [types.BALANCE_GEM, types.FREE_GEM, types.PAID_GEM].some(t => Number(t) === type)) continue;
+      seen.add(id);
+      const name = ev.getName?.() || '活动 #' + id;
+      const part = { name, draws: 0, resets: 0 };
+      const halt = msg => finish(name + '：' + msg);
+      const key = type + ':' + item;
+      const request = (fn, ...args) => withTimeout(callCb(fn, eventGachaService, id, ...args), 20000, '活动箱子');
+      let data = await request(eventGachaService.getData);
+      for (let step = 0; ; step++) {
+        if (step >= 120) return halt('已达本轮操作上限，请核对剩余库存');
+        if (stopRequested || draws >= maxDraws) break;
+        const session = data?.eventBoxGachaSession;
+        const rows = data?.currentBoxLineups;
+        if (!session || Number(session.eventId) !== id || !positive(Number(session.currentBoxNo))) {
+          return halt('活动或箱号未同步，已停止，请重新进入活动');
         }
-        const currentBoxNo = Number(sessionObj.currentBoxNo || sessionObj.boxNo || 1);
-        const boxRemain = lineups.reduce((sum, l) => sum + Number(l.remainCount ?? l.stock ?? 0), 0);
-        const resetTargets = lineups.filter((l) => Boolean(l.isResetTarget || l.isMain || l.isPickup));
-        const targetsCleared = resetTargets.length > 0 && resetTargets.every((l) => Number(l.remainCount ?? l.stock ?? 0) <= 0);
-        const canReset = Boolean(sessionObj.isCanReset || boxRemain <= 0 || targetsCleared);
+        if (!Array.isArray(rows) || !rows.length ||
+            rows.some(row => !Number.isSafeInteger(row?.remainCount) || row.remainCount < 0)) {
+          return halt('箱内库存未同步，已停止，请刷新后再试');
+        }
+        const box = Number(session.currentBoxNo);
+        const left = rows.reduce((sum, row) => sum + row.remainCount, 0);
+        if (!Number.isSafeInteger(left)) return halt('箱内库存异常，已停止');
 
-        if (allowBoxReset && canReset && currentBoxNo > 0) {
-          try {
-            const resetRes = await withTimeout(
-              callCb(eventGachaService.resetBox, eventGachaService, eventId, currentBoxNo),
-              15000,
-              `重置第 ${currentBoxNo} 箱`
-            );
-            if (resetRes && resetRes.eventBoxGachaSession) {
-              data = resetRes;
-              evResets++;
-              grandTotalResets++;
-              if (stopRequested) break;
-              await sleepJitter(220, options.humanizedDelay !== false, 650, 1450);
-              continue;
+        // Both clients calculate the request from the current box session. In
+        // multi-box mode playCount counts boxes, while the user limit counts draws.
+        let model, reset, multi, count, cost, owned;
+        try {
+          model = new BoxModel(data);
+          if (!model.isFixedResetTarget()) return halt('请先在游戏内选择本箱大奖，再继续抽取');
+          reset = allowReset && model.isResettable() === true;
+          if (!reset && !left) {
+            if (!allowReset) return halt('当前箱已抽空，未开启自动重置');
+            break;
+          }
+          if (!reset) {
+            const balance = ItemUtils.getItemCountByTypeAndId(type, item);
+            if (!Number.isSafeInteger(balance) || balance < 0) return halt('活动币库存未知，已停止');
+            owned = Math.min(balance, balances.get(key) ?? balance);
+            if (owned < unit) break;
+            multi = model.isMultiBoxSetting();
+            if (typeof multi !== 'boolean') return halt('抽箱模式未知，已停止');
+            if (multi && !allowReset) return halt('游戏已开启跨箱连抽，请关闭跨箱设置或允许换箱');
+            count = multi ? model.getMultiBoxPlayCount() : model.getMultiPlayCount();
+            cost = multi ? model.getMultiBoxCostCount() : model.getMultiCostCount();
+            if (!positive(count) || !positive(cost) || cost % unit !== 0 ||
+                (!multi && (!positive(Number(session.maxCount)) || cost !== count * unit || count > left || count > Number(session.maxCount))) ||
+                (multi && cost / unit < left)) return halt('游戏抽取次数与费用不匹配，已停止');
+            if (cost > owned) return halt('活动币不足以执行游戏当前批次，请调小游戏内连抽数量');
+            if (cost / unit > maxDraws - draws) {
+              if (multi) return halt('跨箱连抽超过本次上限，已停止，请调小游戏内连抽数量');
+              // Use a native single draw rather than inventing a partial batch.
+              count = model.getSinglePlayCount();
+              cost = model.getSingleCostCount();
+              if (count !== 1 || cost !== unit) return halt('单抽费用未同步，已停止');
             }
-          } catch {
-            // If box cannot be reset (e.g. final non-loop box or target not selected), fall through to draw remaining if any
           }
-        } else if (!allowBoxReset && boxRemain <= 0) {
-          blockedByNoReset = true;
-          break;
+        } catch {
+          return halt('游戏抽箱设置未同步，已停止，请打开活动箱子页面后重试');
         }
-
         if (stopRequested) break;
-        const ownedCoins = Number(ItemUtils.getItemCountByTypeAndId(costItemType, costItemId) || 0);
-        const affordable = Math.floor(ownedCoins / costPerOnce);
-        const remainingCap = maxDrawsCap - grandTotalDraws;
-        if (affordable <= 0 || boxRemain <= 0 || remainingCap <= 0) break;
-
-        const playCount = Math.min(affordable, boxRemain, 100, remainingCap);
-        const costCount = playCount * costPerOnce;
-        const playRes = await withTimeout(
-          callCb(eventGachaService.play, eventGachaService, eventId, playCount, costCount, false),
-          20000,
-          `抽取活动箱子 ×${playCount}`
-        );
-        if (playRes === false) break;
-        if (stopRequested) {
-          if (playRes) {
-            evDraws += playCount;
-            grandTotalDraws += playCount;
-          }
-          break;
+        let next;
+        try {
+          next = reset ? await request(eventGachaService.resetBox, box)
+            : await request(eventGachaService.play, count, cost, multi);
+        } catch {
+          return halt('请求超时或失败，结果待确认，已停止，请先核对箱子库存');
         }
-        if (!playRes || !playRes.eventBoxGachaSession) break;
-        data = playRes;
-        evDraws += playCount;
-        grandTotalDraws += playCount;
+        const nextSession = next?.eventBoxGachaSession;
+        if (!nextSession || Number(nextSession.eventId) !== id || !positive(Number(nextSession.currentBoxNo))) {
+          return halt('操作结果未确认，已停止，请先核对箱子库存');
+        }
+        if (!part.draws && !part.resets) parts.push(part);
+        if (reset) {
+          if (Number(nextSession.currentBoxNo) <= box) return halt('重置后箱号未更新，已停止');
+          part.resets++;
+          resets++;
+        } else {
+          const spentDraws = cost / unit;
+          const nextBox = Number(nextSession.currentBoxNo);
+          if (nextBox < box || (!multi && nextBox !== box && spentDraws !== left)) {
+            return halt('抽取后箱号不符，结果待确认，已停止');
+          }
+          if (nextBox === box && Array.isArray(next.currentBoxLineups) && next.currentBoxLineups.length) {
+            const remaining = next.currentBoxLineups.reduce((sum, row) => sum + row?.remainCount, 0);
+            if (remaining !== left - spentDraws) return halt('抽后库存与预期不符，结果待确认，已停止');
+          }
+          balances.set(key, owned - cost);
+          part.draws += spentDraws;
+          draws += spentDraws;
+        }
+        data = next;
+        if (stopRequested || draws >= maxDraws) break;
+        if (!next.currentBoxLineups?.length) return halt('箱内库存未同步，已停止，请刷新后再试');
         await sleepJitter(240, options.humanizedDelay !== false, 650, 1500);
       }
-
-      if (evDraws > 0 || evResets > 0) {
-        summaryParts.push(`${eventName}：抽 ${evDraws} 次${evResets > 0 ? ` / 重置 ${evResets} 箱` : ''}`);
-      }
     }
-
-    refreshGlobalHeader();
-    if (grandTotalDraws === 0 && grandTotalResets === 0) {
-      return {
-        status: 'skipped',
-        summary: blockedByNoReset
-          ? '当前箱已抽空（未勾选自动重置箱池，已停止）'
-          : '活动箱子币不足，暂无可抽取次数',
-      };
-    }
-    return {
-      status: 'done',
-      summary: `活动箱子共抽 ${grandTotalDraws} 次${grandTotalResets > 0 ? `，自动重置 ${grandTotalResets} 箱` : ''}`,
-      details: summaryParts.join('；'),
-    };
+    return finish(stopRequested ? '已停止活动箱子抽取' : '');
   }
 
   // ==================== 12. SCORE ATTACK / BUDOKAI (SOLO & GUILD) ====================

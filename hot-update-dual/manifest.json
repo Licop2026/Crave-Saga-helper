@@ -1,18 +1,17 @@
 {
   "region": "dual",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T09:55:12.880Z",
+  "publishedAt": "2026-12-27T11:24:29.902Z",
   "notes": [
-    "新增高风险操作预览确认弹窗、异常分级恢复横幅与单次运行统一消耗上限",
-    "新增 RAID Boss 专属编队映射、进阶停手条件（时长/连败）与活动加成队锁定槽位保留",
-    "新增编队自动快照与一键还原、洗练多条件匹配与词条对比、安全重复武器筛选",
-    "新增日服个人术语表纠错、百科简繁日跨语种互搜、可拖拽侧栏/迷你挂机窗与纯净游戏截图"
+    "修复活动箱子抽取触发「资料不一致，移动到标题画面」问题：改用游戏原生 EventBoxGachaViewModel 批次与费用计算",
+    "正确区分单箱连抽与跨箱连抽，未选本箱大奖时暂停抽取",
+    "抽后校验剩余库存、重置后校验箱号更新，接口或数据异常时立即安全停手"
   ],
   "files": {
     "package.json": {
-      "sha256": "c7f257b8c484be95f39950144a196d2e1432b24bfa6aa17728043bc6da434bc1",
+      "sha256": "8a80f5f6b9593349955bff8943d155d1b24426c0f88cccada3fc42e916fce412",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -24,8 +23,8 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "3cc85da8e680211b755e28adf055409bf4d5703de3d4c2f66421c148bc25e966",
-      "size": 411000
+      "sha256": "184941eca6a21b875b33104ff2905f7bcbb57a4bbc44011847cd52258d3577ce",
+      "size": 411637
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -48,7 +47,7 @@
       "size": 145208
     },
     "src/renderer/index.html": {
-      "sha256": "1558cce764a32b9f28a0c1361d9216812c3d82434c3997052ff8c68adcf78b09",
+      "sha256": "a530e0ce7f99bcda671e33375bdc2e1a12e738d2057d0c224e1a8aed398a623b",
       "size": 108435
     },
     "src/renderer/styles.css": {
