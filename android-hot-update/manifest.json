@@ -1,26 +1,26 @@
 {
-  "version": "3.0.6",
-  "publishedAt": "2026-12-27T04:56:30.395Z",
+  "version": "3.0.7",
+  "publishedAt": "2026-12-27T05:06:32.556Z",
   "notes": [
-    "神绊日服助手安卓版 v3.0.6 热更新包",
+    "神绊日服助手安卓版 v3.0.7 热更新包",
     "同步最新引擎脚本、汉化词库与移动端控制面板"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "92d1d269f33e86d9396b37baa62325760b0efcb7223fdae50f7ac7fcef23570d",
-      "size": 368875
+      "sha256": "b8da5f1533c165e5b9414b4b32a40c6cc33687a2b1f8ab883205cb18193ba110",
+      "size": 369203
     },
     "i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "android-orchestrator.js": {
-      "sha256": "e73454fb54f1dc2996663fc52739e10db14dc75f29701c700846d0e897c15b24",
-      "size": 34264
+      "sha256": "e033e8a7dc0abaecb081da8ca4950fedc8b6c911834497d2ac2ca9273d0a9569",
+      "size": 34424
     },
     "panel.html": {
-      "sha256": "69dde22c46c3008cc9483c678885eaac0c851cc05d2be736908ad2fe5fddfb07",
-      "size": 44681
+      "sha256": "e98ea983da40daae5223b742de1ef52a9ea0789bd0f54cb51fdaa1e7d0151476",
+      "size": 45434
     }
   }
 }

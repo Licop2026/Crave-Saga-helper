@@ -827,7 +827,9 @@
         const g2 = Math.floor(endIdx / 10) + 1;
         const p2 = (endIdx % 10) + 1;
         locNote = g1 === g2 ? `GROUP ${g1} 部队${p1}~${p2}` : `GROUP ${g1} 部队${p1} ~ GROUP ${g2} 部队${p2}`;
-        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId });
+        const policyCode = Number((opts && opts.deckPolicy) || 0);
+        const policies = policyCode === 1 || policyCode === 2 ? [policyCode] : [];
+        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId, policies });
       }
       const rawSummary = (res && res.summary) || `${label}完成！`;
       const summary = locNote ? `【已保存至 ${locNote}】${rawSummary}` : rawSummary;
@@ -972,6 +974,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊安卓引擎 v3.0.6 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
+    addLog('success', '神绊安卓引擎 v3.0.7 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
   }, 900);
 })();

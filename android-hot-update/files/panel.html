@@ -235,7 +235,7 @@
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊日服助手 v3.0.6</span>
+        <span class="brand" id="brand-title">神绊日服助手 v3.0.7</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -504,6 +504,14 @@
               <option value="0">默认（G1-部队1）</option>
             </select>
           </div>
+          <div class="field-row">
+            <span class="field-label">六属性配队类型<span class="field-sub">可指定纯物理或纯魔法阵容</span></span>
+            <select id="opt-deckPolicy" style="max-width:158px;">
+              <option value="0">综合最优（不限）</option>
+              <option value="1">仅限物理队</option>
+              <option value="2">仅限魔法队</option>
+            </select>
+          </div>
           <div class="tool-grid" style="margin-top:8px;">
             <button class="tool-btn gold" id="btn-deck-six">一键六属性配队</button>
             <button class="tool-btn gold" id="btn-deck-event">组建活动加成队</button>
@@ -522,7 +530,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.6</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.7</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -613,6 +621,7 @@
         pushMaxApPotions: 10,
         miningLimit: 25,
         deckStartId: 0,
+        deckPolicy: 0,
       },
       keepScreenOn: true,
       cnPatchEnabled: false,
@@ -689,6 +698,7 @@
       $('opt-pushMaxApPotions').value = String(config.options.pushMaxApPotions || 10);
       $('opt-miningLimit').value = String(config.options.miningLimit || 25);
       $('opt-deckStartId').value = String(config.options.deckStartId || 0);
+      $('opt-deckPolicy').value = String(config.options.deckPolicy || 0);
       $('opt-keepScreenOn').checked = config.keepScreenOn !== false;
       $('opt-cnPatchEnabled').checked = Boolean(config.cnPatchEnabled);
       $('opt-powerSaverMode').checked = Boolean(config.powerSaverMode);
@@ -853,12 +863,16 @@
     $('btn-run-raid').addEventListener('click', () => sendCommand('runRaid', { config }));
     $('btn-run-push').addEventListener('click', () => sendCommand('runPush', { config }));
     $('btn-run-mining').addEventListener('click', () => sendCommand('runMining', { config }));
-    $('btn-deck-six').addEventListener('click', () => sendCommand('deckSixAttrs', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
+    $('btn-deck-six').addEventListener('click', () => sendCommand('deckSixAttrs', { options: { deckStartId: Number(config.options.deckStartId) || 0, deckPolicy: Number(config.options.deckPolicy) || 0 } }));
     $('btn-deck-event').addEventListener('click', () => sendCommand('deckEventBoost', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
     $('btn-deck-upgrade').addEventListener('click', () => sendCommand('deckUpgradeMain', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
 
     $('opt-deckStartId').addEventListener('change', (e) => {
       config.options.deckStartId = Number(e.target.value) || 0;
+      saveConfig();
+    });
+    $('opt-deckPolicy').addEventListener('change', (e) => {
+      config.options.deckPolicy = Number(e.target.value) || 0;
       saveConfig();
     });
 
@@ -967,7 +981,7 @@
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '3.0.6';
+          const v = init.runtime.version || '3.0.7';
           $('brand-title').textContent = `神绊日服助手 v${v}`;
           $('rt-version').textContent = `v${v}`;
           $('rt-mode').textContent = init.runtime.usingHotUpdate

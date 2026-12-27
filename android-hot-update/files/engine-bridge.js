@@ -4476,18 +4476,27 @@
     }
 
     const autoRename = options.autoRename !== false;
+    const policies = Array.isArray(options.policies)
+      ? options.policies.map(Number).filter((x) => x >= 1)
+      : [];
+    const policyTag =
+      policies.length === 1 && policies[0] === 1
+        ? '物理'
+        : policies.length === 1 && policies[0] === 2
+          ? '魔法'
+          : '属性';
     const results = [];
     for (let i = 0; i < 6; i++) {
       const attr = i + 1; // 1:火 2:水 3:风 4:土 5:光 6:暗
       const dm = targetDecks[i];
       const deckId = dm.getDeckId();
       await withTimeout(
-        callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], [], [], [], []),
+        callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], policies, [], [], []),
         20000,
-        `生成${ATTR_NAMES[attr]}属性队`
+        `生成${ATTR_NAMES[attr]}${policyTag}队`
       );
       if (autoRename) {
-        const nextName = `${ATTR_NAMES[attr]}属性自动队`;
+        const nextName = `${ATTR_NAMES[attr]}${policyTag}自动队`;
         await withTimeout(
           callCb(deckService.setName, deckService, deckId, nextName),
           12000,
