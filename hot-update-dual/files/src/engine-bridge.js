@@ -6646,7 +6646,29 @@
       return skip('活动或抽取上限无效，请重新选择');
     }
     const maxDraws = cap || Infinity;
-    const allowReset = options.allowBoxReset !== false;
+    const strategy = options.boxStrategy;
+    const reserve = options.boxReserve ?? 0;
+    if (!Number.isSafeInteger(reserve) || reserve < 0 || (strategy !== undefined &&
+        (!['first','all','current','reset'].includes(strategy) || !positive(target) || !positive(cap)))) {
+      return skip('抽箱策略、活动或预留箱币设置无效');
+    }
+    // The daily pipeline has no strategy and keeps its previous reset behavior.
+    const allowReset = strategy === undefined ? options.allowBoxReset !== false
+      : strategy === 'reset' && options.allowBoxReset === true;
+    const precise = strategy === 'first' || strategy === 'all';
+    const prizeType = precise ? (req('EventSceneConst')?.BOX_GACHA_LINEUP_TYPE?.RESET_TARGET ?? 1) : null;
+    function readPrizes(rows) {
+      // MAIN_LINEUP is a featured item, not a reset target.
+      if (!Array.isArray(rows) || rows.some(row => !Number.isSafeInteger(row?.lineupType) ||
+          !Number.isSafeInteger(row.remainCount) || row.remainCount < 0)) return null;
+      const prizes = rows.filter(row => row.lineupType === prizeType);
+      if (!prizes.length || prizes.some(p => p.boxCount != null &&
+          (!positive(p.boxCount) || p.remainCount > p.boxCount))) return null;
+      return {
+        left: prizes.reduce((n,p) => n + p.remainCount, 0),
+        hit: prizes.some(p => p.remainCount === 0 || p.remainCount < p.boxCount),
+      };
+    }
     const seen = new Set();
     const balances = new Map();
     const parts = [];
@@ -6654,9 +6676,10 @@
     function finish(reason = '', status = 'done') {
       if (!draws && !resets && status === 'done') return skip(reason || (seen.size ? '活动箱子币不足或没有可抽取的奖励' : '当前没有匹配的活动箱子池'));
       refreshGlobalHeader();
+      if (!reason && draws >= maxDraws) reason = '已达本次抽数上限';
       const progress = '活动箱子共抽 ' + draws + ' 次，重置 ' + resets + ' 箱';
       return { status, summary: reason ? progress + '。' + reason : progress,
-        details: parts.map(p => p.name + '：抽 ' + p.draws + ' 次 / 重置 ' + p.resets + ' 箱').join('；') };
+        details: parts.map(p => p.name + '：抽 ' + p.draws + ' 次 / 消耗 ' + p.spent + ' 枚箱币 / 重置 ' + p.resets + ' 箱').join('；') };
     }
 
     const events = EventMasterUtils.getMainMasterAvailable?.() || [];
@@ -6674,7 +6697,7 @@
           [types.BALANCE_GEM, types.FREE_GEM, types.PAID_GEM].some(t => Number(t) === type)) continue;
       seen.add(id);
       const name = ev.getName?.() || '活动 #' + id;
-      const part = { name, draws: 0, resets: 0 };
+      const part = { name, draws: 0, resets: 0, spent: 0 };
       const halt = (msg, status = draws || resets ? 'partial' : 'skipped') => finish(name + '：' + msg, status);
       const unconfirmed = msg => halt(msg, 'unconfirmed');
       const key = type + ':' + item;
@@ -6687,7 +6710,7 @@
       }
       let selectedBox = 0;
       for (let step = 0; ; step++) {
-        if (step >= 120) return halt('已达本轮操作上限，请核对剩余库存');
+        if (step >= 120) return halt('已达本轮 120 次操作上限，请核对剩余库存');
         if (stopRequested || draws >= maxDraws) break;
         const session = data?.eventBoxGachaSession;
         const rows = data?.currentBoxLineups;
@@ -6704,9 +6727,12 @@
 
         // Both clients calculate the request from the current box session. In
         // multi-box mode playCount counts boxes, while the user limit counts draws.
-        let model, reset, multi, count, cost, owned;
+        let model, reset, multi, count, cost, owned, before;
         try {
           model = new BoxModel(data);
+          if (precise && model.isMultiBoxSetting() !== false) {
+            return halt('逐次核对大奖需要单抽，请先在游戏内关闭跨箱连抽');
+          }
           if (!model.isFixedResetTarget()) {
             if (selectedBox === box) return unconfirmed('本箱大奖选择未确认，已停止，请在游戏内核对');
             const choice = savedBoxTarget(EventGachaMasterUtils, master, model, session, id, box,
@@ -6715,7 +6741,11 @@
               return halt('本箱无法沿用已保存的大奖。请在游戏内选择大奖并开启保存选项，再继续抽取', 'needs_selection');
             }
             const coins = ItemUtils.getItemCountByTypeAndId(type, item);
-            if (!Number.isSafeInteger(coins) || Math.min(coins, balances.get(key) ?? coins) < unit) break;
+            if (!Number.isSafeInteger(coins) || coins < 0) return halt('活动币库存未知，已停止');
+            if (Math.min(coins, balances.get(key) ?? coins) - reserve < unit) {
+              if (reserve) return finish('预留箱币后不足一抽，未选择大奖');
+              break;
+            }
             if (stopRequested) break;
             selectedBox = box;
             let chosen;
@@ -6733,27 +6763,42 @@
             data = chosen;
             continue; // Revalidate the returned inventory and fixed target before drawing.
           }
+          if (precise) {
+            before = readPrizes(rows);
+            if (!before) return halt('无法识别本箱大奖，已停止，请核对奖池');
+            if (before.left === 0) return finish('本箱大奖已全部抽完，不换箱');
+            if (strategy === 'first' && before.hit) return finish('本箱已抽到过大奖，不再消耗箱币');
+          }
           reset = allowReset && model.isResettable() === true;
           if (!reset && !left) {
             if (!allowReset) return finish('当前箱已抽空，未开启自动重置');
             break;
           }
-          if (!reset) {
+          if (!reset || strategy !== undefined || reserve) {
             const balance = ItemUtils.getItemCountByTypeAndId(type, item);
             if (!Number.isSafeInteger(balance) || balance < 0) return halt('活动币库存未知，已停止');
             owned = Math.min(balance, balances.get(key) ?? balance);
-            if (owned < unit) break;
+            if (owned - reserve < unit) {
+              if (reserve || strategy !== undefined) return finish(reserve ? '预留箱币后不足一抽，已停止' : '箱币不足一抽，已停止');
+              break;
+            }
+          }
+          if (!reset) {
             multi = model.isMultiBoxSetting();
             if (typeof multi !== 'boolean') return halt('抽箱模式未知，已停止');
             if (multi && !allowReset) return halt('游戏已开启跨箱连抽，请关闭跨箱设置或允许换箱');
-            count = multi ? model.getMultiBoxPlayCount() : model.getMultiPlayCount();
-            cost = multi ? model.getMultiBoxCostCount() : model.getMultiCostCount();
-            if (!positive(count) || !positive(cost) || cost % unit !== 0 ||
-                (!multi && (!positive(Number(session.maxCount)) || cost !== count * unit || count > left || count > Number(session.maxCount))) ||
-                (multi && cost / unit < left)) return halt('游戏抽取次数与费用不匹配，已停止');
-            if (cost > owned) return halt('活动币不足以执行游戏当前批次，请调小游戏内连抽数量');
-            if (cost / unit > maxDraws - draws) {
-              if (multi) return halt('跨箱连抽超过本次上限，已停止，请调小游戏内连抽数量');
+            let single = precise;
+            if (!single) {
+              count = multi ? model.getMultiBoxPlayCount() : model.getMultiPlayCount();
+              cost = multi ? model.getMultiBoxCostCount() : model.getMultiCostCount();
+              if (!positive(count) || !positive(cost) || cost % unit !== 0 ||
+                  (!multi && (!positive(Number(session.maxCount)) || cost !== count * unit || count > left || count > Number(session.maxCount))) ||
+                  (multi && cost / unit < left)) return halt('游戏抽取次数与费用不匹配，已停止');
+              if (cost > owned) return halt('活动币不足以执行游戏当前批次，请调小游戏内连抽数量');
+              single = cost > owned - reserve || cost / unit > maxDraws - draws;
+              if (multi && single) return halt('跨箱连抽超过本次上限或会动用预留箱币，请调小游戏内连抽数量');
+            }
+            if (single) {
               // Use a native single draw rather than inventing a partial batch.
               count = model.getSinglePlayCount();
               cost = model.getSingleCostCount();
@@ -6786,13 +6831,30 @@
           if (nextBox < box || (!multi && nextBox !== box && spentDraws !== left)) {
             return unconfirmed('抽取后箱号不符，结果待确认，已停止');
           }
+          let after;
+          if (precise && nextBox === box) {
+            after = readPrizes(next.currentBoxLineups);
+            if (!after || after.left > before.left || before.left - after.left > 1) {
+              return unconfirmed('抽后大奖库存未确认，已停止，请核对箱子');
+            }
+          }
           if (nextBox === box && Array.isArray(next.currentBoxLineups) && next.currentBoxLineups.length) {
             const remaining = next.currentBoxLineups.reduce((sum, row) => sum + row?.remainCount, 0);
             if (remaining !== left - spentDraws) return unconfirmed('抽后库存与预期不符，结果待确认，已停止');
           }
           balances.set(key, owned - cost);
           part.draws += spentDraws;
+          part.spent += cost;
           draws += spentDraws;
+          if (stopRequested) break;
+          if (!allowReset && nextBox !== box) return finish('本箱已抽空，游戏已切换箱号，未继续抽取');
+          if (precise) {
+            const remainingPrizes = after.left;
+            if (remainingPrizes === 0) return finish('第 ' + box + ' 箱大奖已全部抽到，已停止');
+            if (strategy === 'first' && remainingPrizes < before.left) {
+              return finish('第 ' + box + ' 箱已抽到大奖，已停止');
+            }
+          }
         }
         data = next;
         if (stopRequested || draws >= maxDraws) break;

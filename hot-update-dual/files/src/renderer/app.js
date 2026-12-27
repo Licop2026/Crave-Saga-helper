@@ -179,12 +179,24 @@ function getSlotEventPlanState(slotId, fallbackOpts = {}) {
       dailyMax: 15,
       apReserve: Math.max(0, Math.floor(Number(fallbackOpts.apReserve) || 0)),
       allowTickets: Boolean(fallbackOpts.allowSkipTickets),
-      boxMax: 100,
-      boxReset: false,
     };
   }
   return evPlanBySlot[sid];
 }
+
+// Only the selected activity uses these settings. The daily task keeps its own behavior.
+const boxPlans = new Map();
+function getBoxPlan(state, eventId) {
+  const key = [state.config.activeSlot, state.activeEdition, state.engine?.player?.accountFingerprint, eventId].join(':');
+  if (!boxPlans.has(key)) boxPlans.set(key, { strategy: 'current', max: 100, reserve: 0 });
+  return boxPlans.get(key);
+}
+const boxHints = {
+  current: '按游戏设置批量抽取，抽空本箱后停止，不换箱。',
+  first: '逐次单抽，本箱已出任一大奖就停，不换箱。请关闭游戏内跨箱连抽。',
+  all: '逐次单抽，直到本箱大奖全部抽完，不换箱。请关闭游戏内跨箱连抽。',
+  reset: '按游戏设置批量抽取，大奖抽完后允许重置。换箱时仅沿用同奖池已保存的选择。',
+};
 
 function applyTheme(theme) {
   const normalized = theme === 'light' ? 'light' : 'dark';
@@ -794,12 +806,17 @@ function renderStoryMiningPanel(state) {
     };
     syncInput('ev-daily-max', planSt.dailyMax);
     syncInput('ev-ap-reserve', planSt.apReserve);
-    syncInput('ev-box-max', planSt.boxMax);
+    const box = getBoxPlan(state, selectedEvId);
+    $('ev-box-settings').hidden = !selectedEv?.isBoxEvent || selectedEv.isScoreAttack;
+    syncInput('ev-box-max', box.max);
+    syncInput('ev-box-reserve', box.reserve);
+    $('ev-box-strategy').value = box.strategy;
+    const singleDraw = box.strategy === 'first' || box.strategy === 'all';
+    const boxLimit = singleDraw ? Math.min(120, box.max) : box.max;
+    $('ev-box-hint').textContent = boxHints[box.strategy] +
+      (singleDraw && box.max >= 120 ? ' 每轮最多 120 次操作，选奖也计入。' : '');
     if ($('ev-allow-tickets') && (typeof document === 'undefined' || document.activeElement !== $('ev-allow-tickets'))) {
       $('ev-allow-tickets').checked = Boolean(planSt.allowTickets);
-    }
-    if ($('ev-box-reset') && (typeof document === 'undefined' || document.activeElement !== $('ev-box-reset'))) {
-      $('ev-box-reset').checked = Boolean(planSt.boxReset);
     }
     if ($('ev-ticket-label')) {
       $('ev-ticket-label').textContent = p
@@ -817,12 +834,10 @@ function renderStoryMiningPanel(state) {
           typeof selectedEv.dailyRemain === 'number'
             ? `今日限次剩余 ${selectedEv.dailyRemain} 次`
             : '限次关进场自动核验剩余次数';
-        const boxNote =
-          selectedEv.isBoxEvent
-            ? typeof selectedEv.boxCoins === 'number' && selectedEv.boxCostPerOnce > 0
-              ? `箱币可抽 ${Math.min(planSt.boxMax, Math.floor(selectedEv.boxCoins / selectedEv.boxCostPerOnce))} 次（${planSt.boxReset ? '允许重置' : '不自动重置'}）`
-              : `抽箱上限 ${planSt.boxMax} 次（${planSt.boxReset ? '允许重置' : '不自动重置'}）`
-            : '无箱池';
+        const boxNote = !selectedEv.isBoxEvent ? '无箱池'
+          : Number.isSafeInteger(selectedEv.boxCoins) && selectedEv.boxCostPerOnce > 0
+            ? `箱币 ${selectedEv.boxCoins} 枚，预留后最多 ${Math.min(boxLimit, Math.floor(Math.max(0, selectedEv.boxCoins - box.reserve) / selectedEv.boxCostPerOnce))} 抽`
+            : `最多 ${boxLimit} 抽，预留 ${box.reserve} 枚箱币`;
         $('events-plan-summary').textContent =
           `作用范围：账号 ${activeSlotForEv} · 仅限「${selectedEv.name}」｜` +
           (usableAp !== null ? `预留后可用 AP ${usableAp} · ` : '') +
@@ -1942,6 +1957,8 @@ $('btn-mute').addEventListener('contextmenu', (e) => {
 });
 $('btn-cn-patch').addEventListener('click', () => window.helperApi.toggleCnPatch());
 $('btn-wiki').addEventListener('click', () => window.helperApi.openWiki());
+if ($('btn-logs')) $('btn-logs').addEventListener('click', () => window.helperApi.openLogs());
+if ($('btn-popout-log')) $('btn-popout-log').addEventListener('click', () => window.helperApi.openLogs());
 $('btn-cn-patch').addEventListener('contextmenu', (e) => {
   e.preventDefault();
   $('proxy-drawer').hidden = false;
@@ -2932,8 +2949,6 @@ for (const [inputId, fieldKey, isBool, minV, maxV] of [
   ['ev-daily-max', 'dailyMax', false, 1, 99],
   ['ev-ap-reserve', 'apReserve', false, 0, 9999],
   ['ev-allow-tickets', 'allowTickets', true, 0, 1],
-  ['ev-box-max', 'boxMax', false, 1, 9999],
-  ['ev-box-reset', 'boxReset', true, 0, 1],
 ]) {
   const el = $(inputId);
   if (el) {
@@ -2949,6 +2964,22 @@ for (const [inputId, fieldKey, isBool, minV, maxV] of [
       if (latestState) renderStoryMiningPanel(latestState);
     });
   }
+}
+
+for (const [id, field, min, max] of [
+  ['ev-box-max', 'max', 1, 9999], ['ev-box-reserve', 'reserve', 0, 999999999],
+  ['ev-box-strategy', 'strategy'],
+]) {
+  const el = $(id);
+  el?.addEventListener(field === 'strategy' ? 'change' : 'input', () => {
+    if (!latestState) return;
+    const box = getBoxPlan(latestState, evSelectedBySlot[latestState.config.activeSlot]);
+    box[field] = field === 'strategy' ? el.value : Math.min(max, Math.max(min, Math.floor(Number(el.value) || 0)));
+    renderStoryMiningPanel(latestState);
+  });
+  if (field !== 'strategy') el?.addEventListener('blur', () => {
+    if (latestState) el.value = String(getBoxPlan(latestState, evSelectedBySlot[latestState.config.activeSlot])[field]);
+  });
 }
 
 if ($('btn-ev-push')) {
@@ -2987,13 +3018,12 @@ if ($('btn-ev-box')) {
     const slot = latestState?.config?.activeSlot;
     if (!slot) return;
     const activeEvs = latestState?.engine?.badges?.activeEvents || [];
-    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
-    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
-    const planSt = typeof getSlotEventPlanState === 'function' ? getSlotEventPlanState(slot, latestState?.config?.options) : null;
+    const eventId = Number(evSelectedBySlot[slot]);
+    if (!eventId || !activeEvs.some(ev => Number(ev.eventId) === eventId && ev.isBoxEvent && !ev.isScoreAttack)) return;
+    const box = getBoxPlan(latestState, eventId);
     const taskOpts = {
-      ...(eventId > 0 ? { eventId } : {}),
-      maxDraws: planSt ? planSt.boxMax : 100,
-      allowBoxReset: planSt ? Boolean(planSt.boxReset) : false,
+      eventId, maxDraws: box.max, boxReserve: box.reserve, boxStrategy: box.strategy,
+      allowBoxReset: box.strategy === 'reset',
     };
     await window.helperApi.runSingleTask('eventBoxGacha', slot, taskOpts);
   });

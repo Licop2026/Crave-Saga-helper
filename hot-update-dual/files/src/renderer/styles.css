@@ -1900,6 +1900,8 @@ html[data-theme="dark"] .pill-toggle[data-on="true"] {
   margin-bottom: 7px;
 }
 
+#ev-box-settings { border-top:1px solid var(--border); padding-top:10px; gap:8px 10px; }
+#ev-box-hint { font-size:11px; line-height:1.5; color:var(--ink-secondary); }
 .ev-estimate-bar {
   padding: 7px 9px;
   border-radius: 6px;

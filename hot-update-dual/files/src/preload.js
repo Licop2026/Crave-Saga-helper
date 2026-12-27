@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('helperApi', {
   saveCustomGlossary: (nextMap) => ipcRenderer.invoke('helper:save-custom-glossary', nextMap),
   correctTranslation: (sourceText, targetText) => ipcRenderer.invoke('helper:correct-translation', sourceText, targetText),
   openWiki: () => ipcRenderer.invoke('helper:open-wiki'),
+  openLogs: () => ipcRenderer.invoke('helper:open-logs'),
   getAssetIcon: (url, slotId) => ipcRenderer.invoke('wiki:get-icon', url, slotId),
   openGameDevTools: (slotId) => ipcRenderer.invoke('helper:open-game-devtools', slotId),
   runDiagnostics: (slotId) => ipcRenderer.invoke('helper:run-diagnostics', slotId),

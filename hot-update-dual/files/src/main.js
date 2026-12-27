@@ -286,6 +286,7 @@ function makeEmptyRunningState() {
 
 let mainWindow = null;
 let wikiWindow = null;
+let logWindow = null;
 let config = null;
 let logs = [];
 let pollTimer = null;
@@ -1304,6 +1305,9 @@ function addLog(level, text, slotId = 0) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('helper:log', entry);
   }
+  if (logWindow && !logWindow.isDestroyed()) {
+    logWindow.webContents.send('helper:log', entry);
+  }
 }
 
 function getTodayDateStr() {
@@ -1677,8 +1681,15 @@ function sanitizeConfigForExport() {
 }
 
 function pushState() {
+  const pub = buildPublicState();
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('helper:state', buildPublicState());
+    mainWindow.webContents.send('helper:state', pub);
+  }
+  if (logWindow && !logWindow.isDestroyed()) {
+    logWindow.webContents.send('helper:state', {
+      config: { theme: pub.config && pub.config.theme },
+      logs: pub.logs,
+    });
   }
 }
 
@@ -2780,6 +2791,20 @@ function sanitizeTransientTaskOptions(raw) {
     out.maxRuns = Math.min(99, Math.floor(Number(raw.maxRuns)));
   }
   if (typeof raw.allowBoxReset === 'boolean') out.allowBoxReset = raw.allowBoxReset;
+  if (raw.boxStrategy !== undefined) {
+    if (!['current', 'first', 'all', 'reset'].includes(raw.boxStrategy) || !out.eventId ||
+        !Number.isSafeInteger(raw.maxDraws) || raw.maxDraws < 1 || raw.maxDraws > 9999) {
+      throw new Error('请选择活动并检查抽箱策略和抽数上限');
+    }
+    out.boxStrategy = raw.boxStrategy;
+    out.allowBoxReset = raw.boxStrategy === 'reset' && raw.allowBoxReset === true;
+  }
+  if (raw.boxReserve !== undefined) {
+    if (!Number.isSafeInteger(raw.boxReserve) || raw.boxReserve < 0 || raw.boxReserve > 999999999) {
+      throw new Error('预留箱币数量无效');
+    }
+    out.boxReserve = raw.boxReserve;
+  }
   if (raw.maxDraws !== undefined && Number.isFinite(Number(raw.maxDraws)) && Number(raw.maxDraws) > 0) {
     out.maxDraws = Math.min(9999, Math.floor(Number(raw.maxDraws)));
   }
@@ -3990,6 +4015,11 @@ function applyWindowTheme(theme) {
   try {
     mainWindow.setBackgroundColor(isLight ? '#ffffff' : '#0b0f18');
   } catch {}
+  if (logWindow && !logWindow.isDestroyed()) {
+    try {
+      logWindow.setBackgroundColor(isLight ? '#f4f6fa' : '#0a0f18');
+    } catch {}
+  }
   if (process.platform === 'win32' && typeof mainWindow.setTitleBarOverlay === 'function') {
     try {
       mainWindow.setTitleBarOverlay({
@@ -5947,6 +5977,55 @@ function openWikiWindow() {
 
 ipcMain.handle('helper:open-wiki', () => {
   return openWikiWindow();
+});
+
+function openLogWindow() {
+  if (logWindow && !logWindow.isDestroyed()) {
+    if (logWindow.isMinimized()) logWindow.restore();
+    logWindow.focus();
+    return true;
+  }
+  const isMac = process.platform === 'darwin';
+  const isLight = !config || config.theme !== 'dark';
+  const bg = isLight ? '#f4f6fa' : '#0a0f18';
+  const runtimeInfo = getRuntimeInfo();
+  const localIconPath = path.join(__dirname, '..', 'assets', 'icon.png');
+  const bundledIconPath = path.join(runtimeInfo.bundledAppDir, 'assets', 'icon.png');
+  const iconPath = fs.existsSync(localIconPath) ? localIconPath : bundledIconPath;
+  const logOpts = {
+    width: 440,
+    height: 760,
+    minWidth: 320,
+    minHeight: 320,
+    resizable: true,
+    title: '执行记录 · 神绊双服助手',
+    backgroundColor: bg,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  };
+  if (fs.existsSync(iconPath)) {
+    logOpts.icon = iconPath;
+  }
+  if (!isMac) {
+    logOpts.autoHideMenuBar = true;
+  }
+  logWindow = new BrowserWindow(logOpts);
+  if (!isMac) {
+    logWindow.setMenuBarVisibility(false);
+  }
+  logWindow.loadFile(path.join(__dirname, 'renderer', 'logs.html'));
+  logWindow.on('closed', () => {
+    logWindow = null;
+  });
+  return true;
+}
+
+ipcMain.handle('helper:open-logs', () => {
+  return openLogWindow();
 });
 
 ipcMain.handle('wiki:get-meta', () => {

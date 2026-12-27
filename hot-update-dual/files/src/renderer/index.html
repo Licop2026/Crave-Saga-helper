@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.1.1</span>
+          <span id="ver-label">v1.1.2</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -71,6 +71,14 @@
             <path d="M13.5 3.2A1.7 1.7 0 0 0 11.8 2H8.5v11.5h3.3a1.7 1.7 0 0 1 1.7 1.2V3.2z"/>
           </svg>
           <span>百科</span>
+        </button>
+        <button class="icon-btn" id="btn-logs" title="打开独立「执行记录」窗口（默认竖长形，可自由调整大小）" aria-label="执行记录独立窗口">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="2.2" width="11" height="11.6" rx="1.8"/>
+            <line x1="5" y1="5.5" x2="11" y2="5.5"/>
+            <line x1="5" y1="8.2" x2="11" y2="8.2"/>
+            <line x1="5" y1="10.9" x2="8.8" y2="10.9"/>
+          </svg>
         </button>
       </div>
 
@@ -535,7 +543,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.1.1（内置版）</span>
+          <span id="update-current-ver">当前：v1.1.2（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -780,7 +788,7 @@
               <button class="row-action single-run" data-run="battlePass">领奖</button>
             </li>
 
-            <li class="task-row" data-task="eventBoxGacha" title="仅消耗活动币。换箱时沿用游戏内已保存的同池大奖，无法匹配时暂停。">
+            <li class="task-row" data-task="eventBoxGacha" title="日常一键抽完不套用活动页的停奖和预留设置。换箱时沿用游戏内已保存的同池大奖，无法匹配时暂停。">
               <input type="checkbox" id="chk-eventBoxGacha">
               <label for="chk-eventBoxGacha" class="task-name">活动箱子一键抽完</label>
               <span class="task-badge" id="badge-eventBoxGacha">可选</span>
@@ -1281,14 +1289,27 @@
                   <input type="checkbox" id="ev-allow-tickets">
                   <span id="ev-ticket-label">允许使用扫荡券（自动核验库存）</span>
                 </label>
-                <label title="本次点击「活动箱子抽取」最多抽取次数">
-                  <span>本次抽箱上限（抽）</span>
+              </div>
+
+              <div class="field-grid compact ev-param-grid" id="ev-box-settings" hidden>
+                <label class="wide">
+                  <span>抽箱策略（仅限本页，不影响日常）</span>
+                  <select id="ev-box-strategy" aria-describedby="ev-box-hint">
+                    <option value="current">抽完本箱就停</option>
+                    <option value="first">抽到任一大奖就停</option>
+                    <option value="all">集齐本箱大奖就停</option>
+                    <option value="reset">集齐大奖自动换箱</option>
+                  </select>
+                </label>
+                <label>
+                  <span>本次最多抽（次）</span>
                   <input id="ev-box-max" type="number" min="1" max="9999" value="100">
                 </label>
-                <label class="check-line" title="抽完大奖后允许换箱。请先在游戏内保存大奖选择，同一奖池可自动续抽。">
-                  <input type="checkbox" id="ev-box-reset">
-                  <span>允许自动重置箱子</span>
+                <label>
+                  <span>预留箱币（枚）</span>
+                  <input id="ev-box-reserve" type="number" min="0" max="999999999" value="0">
                 </label>
+                <div class="wide" id="ev-box-hint"></div>
               </div>
 
               <div class="ev-estimate-bar" id="events-plan-summary">
@@ -1709,7 +1730,10 @@
       <section class="surface log-card">
         <div class="section-head">
           <h2>执行记录</h2>
-          <button class="ghost-btn" id="btn-clear-log">清空</button>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="ghost-btn" id="btn-popout-log" title="在独立可调整窗口中查看执行记录">独立窗</button>
+            <button class="ghost-btn" id="btn-clear-log">清空</button>
+          </div>
         </div>
         <ol class="log-list" id="log-list"></ol>
       </section>

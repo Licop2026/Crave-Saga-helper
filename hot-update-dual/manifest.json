@@ -1,15 +1,16 @@
 {
   "region": "dual",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T15:20:01.815Z",
+  "publishedAt": "2026-12-27T15:56:07.108Z",
   "notes": [
-    "修复专武碎片角色列表头像懒加载未触发问题：改为监听头像框可见区域，首通/扫荡模式与滚动列表头像正常显示"
+    "优化活动箱子抽取功能，新增四种抽箱策略（抽完本箱/任一大奖即停/集齐大奖即停/集齐自动换箱）、预留箱币、抽取上限、实时可抽次数预估、按账号/活动独立保存设置与执行明细",
+    "新增窗口顶部「执行记录」独立窗口入口（默认 440×760 竖长形、可自由调整大小，支持按号1/号2/号3筛选、自动滚动、一键复制与清空）"
   ],
   "files": {
     "package.json": {
-      "sha256": "54a8f5793040c87c34dd4704e7379c95248de66c580b34cfe123fb44c9ee764e",
+      "sha256": "0620886f87b804ee69ff873bd6f4deaa7830ea88641ce4823c394b4f7fc2ab36",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -21,36 +22,44 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "d33af95dc0b79494e14d149b2013ae367b913d293f4145eac6384b55bf3e2ab2",
-      "size": 449639
+      "sha256": "e87c6fff6a2d42f559189936098757b71eec85f04d3da7f9fa8349ef16461b62",
+      "size": 453209
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "56506ee7212176e99b0c5145f8227f1e5aede3d17c8325dcf1bad95a17916023",
-      "size": 235770
+      "sha256": "a961901e6b457426b2775bf130c8547ea83aa80f24d7ccf67c46ef709308b9cc",
+      "size": 238318
     },
     "src/preload.js": {
-      "sha256": "466b06ba117a62f1efe24a5ec39cdf5dc1038abf3a13dab4cd5412c6c37b9d92",
-      "size": 7448
+      "sha256": "f93ee31613cad3a8e8893ea31bfa0c0bd1146869c3c390c4ba598268be4838e4",
+      "size": 7506
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "af1d0cc540d17336ebad28e8eb52e6f8535d3e1e8145bed8027c6b58429968d6",
-      "size": 157503
+      "sha256": "b5647b1e55868cea0f23300dcc732389d431db422c7500e702e664538084f146",
+      "size": 159290
     },
     "src/renderer/index.html": {
-      "sha256": "cc73f6081b0c17ef234d9259a8baecdfdf11f7396062c7fae2ca80ecc493a3a8",
-      "size": 112244
+      "sha256": "9b42c08ca93d7dbf0783d49616b42c818c6de2972ba1921848dd224d777b1c38",
+      "size": 113646
+    },
+    "src/renderer/logs.html": {
+      "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
+      "size": 3872
+    },
+    "src/renderer/logs.js": {
+      "sha256": "b05b4086789be7579e95ab57b2ccd458774dc48d78fcd35183c6310ca774a9c8",
+      "size": 4649
     },
     "src/renderer/styles.css": {
-      "sha256": "2a383d62df1040d5667c256ad29e4ea15fab282228f3fe7404bbab3c7e0cbae5",
-      "size": 55356
+      "sha256": "131408938ffeed553a3b5f01754c3e0d2f4493b3159f62df79fb42c60eb63db0",
+      "size": 55523
     },
     "src/renderer/wiki.css": {
       "sha256": "f3a4c0db3c7c18d593cbcf945786815f346c076b08290afb49bfe4425d739d35",

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>执行记录 · 神绊双服助手</title>
+  <link rel="stylesheet" href="./styles.css">
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .log-win {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      padding: 12px;
+      gap: 10px;
+      box-sizing: border-box;
+    }
+    .log-win-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .log-win-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .log-win-count {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+    .log-win-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .log-win-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .log-filter-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .log-filter-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .log-filter-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--ink);
+      font-weight: 650;
+    }
+    .log-autoscroll {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      user-select: none;
+      cursor: pointer;
+    }
+    .log-win-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+    .log-win-body .log-list {
+      flex: 1;
+      margin: 0;
+      height: 100%;
+      max-height: none;
+      padding: 10px 12px;
+      font-size: 12px;
+      border-radius: 10px;
+      box-sizing: border-box;
+    }
+    .log-win-empty {
+      color: var(--ink-muted);
+      text-align: center;
+      padding: 28px 12px;
+      font-size: 12px;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="log-win">
+    <div class="log-win-head">
+      <h1 class="log-win-title">
+        <span>执行记录</span>
+        <span class="log-win-count" id="log-count">0 条</span>
+      </h1>
+      <div class="log-win-actions">
+        <button type="button" class="ghost-btn" id="btn-copy-logs">复制</button>
+        <button type="button" class="ghost-btn" id="btn-clear-logs">清空</button>
+      </div>
+    </div>
+
+    <div class="log-win-bar">
+      <div class="log-filter-group" id="log-filter-group">
+        <button type="button" class="log-filter-btn active" data-slot="all">全部</button>
+        <button type="button" class="log-filter-btn" data-slot="1">号1</button>
+        <button type="button" class="log-filter-btn" data-slot="2">号2</button>
+        <button type="button" class="log-filter-btn" data-slot="3">号3</button>
+      </div>
+      <label class="log-autoscroll">
+        <input type="checkbox" id="chk-autoscroll" checked>
+        <span>自动滚动到底部</span>
+      </label>
+    </div>
+
+    <div class="log-win-body">
+      <ol class="log-list" id="log-list"></ol>
+    </div>
+  </main>
+  <script src="./logs.js"></script>
+</body>
+</html>
