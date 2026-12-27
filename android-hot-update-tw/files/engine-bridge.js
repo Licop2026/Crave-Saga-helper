@@ -3008,6 +3008,9 @@
     }
 
     // 6) Join Rescue Raid (`joinBattle`)
+    const maxMembers = Math.max(0, Number(options.raidMaxMembers) || 0);
+    const minHpPct = Math.max(0, Math.min(100, Number(options.raidMinHpPct) || 0));
+
     const rescues = ((listModel && listModel.rescueRaidDataList) || []).filter((item) => {
       if (!item || !item.isEnableJoin || item.isEntry) return false;
       const sm = rUtils.getRaidStageMaster(item.stageId);
@@ -3018,6 +3021,13 @@
       }
       if (sm.getConditionReliefUserLevel && sm.getConditionReliefUserLevel() > UserUtils.getUserBasicData().getLevel()) {
         return false;
+      }
+      if (maxMembers > 0 && Number(item.entryCount || 0) >= maxMembers) {
+        return false;
+      }
+      if (minHpPct > 0 && Number(item.maxHp) > 0) {
+        const hpPct = (Number(item.currentHp || 0) / Number(item.maxHp)) * 100;
+        if (hpPct < minHpPct) return false;
       }
       return true;
     });
@@ -3065,7 +3075,7 @@
         if (!bpEnough) {
           return {
             action: 'blocked',
-            summary: `救援 BP 不足（当前 ${UserUtils.getUserBasicData().getCurrentBattlePoint()} BP，已达用药上限或无回复药）`,
+            summary: `救援 RP 不足（当前 ${UserUtils.getUserBasicData().getCurrentBattlePoint()} RP，已达本次挂机用药上限或无回复药）`,
           };
         }
       }

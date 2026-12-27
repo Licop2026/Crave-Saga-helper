@@ -176,7 +176,10 @@
       }
       style.textContent = `
         html, body {
+          position: fixed !important; top: 0 !important; left: 0 !important;
+          right: 0 !important; bottom: 0 !important;
           margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+          overscroll-behavior: none !important; touch-action: none !important;
           scrollbar-width: none !important; background: #070b0f !important;
           width: ${vpW}px !important; height: ${vpH}px !important;
         }
@@ -190,16 +193,18 @@
           display: none !important;
         }
         #w, #page, #main {
-          margin: 0 !important; padding: 0 !important;
+          position: fixed !important; top: 0 !important; left: 0 !important;
+          margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+          touch-action: none !important;
           width: ${vpW}px !important; height: ${vpH}px !important;
           display: flex !important; align-items: center !important; justify-content: center !important;
         }
         .GG_header {
           position: fixed !important; top: 0 !important; left: 0 !important;
           width: ${vpW}px !important; height: ${vpH}px !important;
-          margin: 0 !important; padding: 0 !important;
+          margin: 0 !important; padding: 0 !important; overflow: hidden !important;
           display: flex !important; align-items: center !important; justify-content: center !important;
-          background: #070b0f !important;
+          background: #070b0f !important; touch-action: none !important;
         }
         #GameDiv, #Cocos2dGameContainer {
           position: relative !important; top: auto !important; left: auto !important;
@@ -207,6 +212,9 @@
           margin: 0 auto !important; flex-shrink: 0 !important;
         }
       `;
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
 
       if (window.cc && cc.view && cc.game && cc.game.frame && typeof cc.view.setFrameSize === 'function') {
         let ratio = 9 / 16;
@@ -342,7 +350,7 @@
             onlyZeroAp: false,
             apReserve: 0,
             dailyUseApPotion: Boolean(opts.dailyUseApPotion),
-            maxApPotions: Number(opts.maxApPotions) || 5,
+            maxApPotions: Math.max(1, Math.min(999, Number(opts.maxApPotions) || 5)),
             deckId: 0,
             allowSkipTickets: false,
             harvestAutoReceive: true,
@@ -409,16 +417,18 @@
           ? rawOpts.raidDifficulties.map(Number)
           : [20, 30, 40, 41, 50, 60],
       raidRescueSource: rawOpts.raidRescueSource || 'all',
+      raidMaxMembers: Math.max(0, Number(rawOpts.raidMaxMembers) || 0),
+      raidMinHpPct: Math.max(0, Math.min(100, Number(rawOpts.raidMinHpPct) || 0)),
       raidHostAttr: Number(rawOpts.raidHostAttr) || 0,
       raidAutoRescue: rawOpts.raidAutoRescue !== false,
       raidRescueScope: 'all',
       raidSwitchTurn: Number(rawOpts.raidSwitchTurn) || 0,
-      raidDeckStrategy: 'counter',
-      raidDeckId: 0,
+      raidDeckStrategy: rawOpts.raidDeckStrategy || 'last',
+      raidDeckId: Number(rawOpts.raidDeckId) || 0,
       raidUseBpPotion: rawOpts.raidUseBpPotion !== false,
-      raidMaxBpPotions: Number(rawOpts.raidMaxBpPotions) || 5,
+      raidMaxBpPotions: Math.max(1, Math.min(999, Number(rawOpts.raidMaxBpPotions) || 10)),
       raidUseApPotion: rawOpts.raidUseApPotion !== false,
-      raidMaxApPotions: Number(rawOpts.raidMaxApPotions) || 3,
+      raidMaxApPotions: Math.max(1, Math.min(999, Number(rawOpts.raidMaxApPotions) || 5)),
     };
 
     const maxBattles = opts.raidMaxBattles;
@@ -558,7 +568,7 @@
 
       addLog(
         'success',
-        `${catLabel} 挂机结束：参战 ${battlesDone} 场，领奖 ${resultsClaimed} 场（用药：BP×${budgetState.bpPotionsUsed} / AP×${budgetState.apPotionsUsed}）`
+        `${catLabel} 挂机结束：参战 ${battlesDone} 场，领奖 ${resultsClaimed} 场（累计用药：RP×${budgetState.bpPotionsUsed} / AP×${budgetState.apPotionsUsed}）`
       );
     } catch (err) {
       addLog('error', `RAID 挂机异常中止：${err && err.message ? err.message : err}`);
@@ -589,10 +599,10 @@
       pushTarget: rawOpts.pushTarget || 'main_normal',
       pushEventId: 0,
       pushMaxStages: Math.max(1, Math.min(100, Number(rawOpts.pushMaxStages) || 15)),
-      pushDeckStrategy: 'counter',
-      pushDeckId: 0,
+      pushDeckStrategy: rawOpts.pushDeckStrategy || 'counter',
+      pushDeckId: Number(rawOpts.pushDeckId) || 0,
       pushUseApPotion: rawOpts.pushUseApPotion !== false,
-      pushMaxApPotions: 5,
+      pushMaxApPotions: Math.max(1, Math.min(999, Number(rawOpts.pushMaxApPotions) || 10)),
     };
 
     const maxStages = opts.pushMaxStages;
@@ -952,6 +962,22 @@
   setInterval(() => pushSnapshot(), 2500);
   setInterval(() => applyInnerPureCanvas(), 1500);
   window.addEventListener('resize', () => applyInnerPureCanvas());
+  window.addEventListener('scroll', () => {
+    try {
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+    } catch {}
+  }, { passive: true });
+  // Prevent dragging black margins from scrolling the game viewport away on mobile WebView
+  if (document && typeof document.addEventListener === 'function') {
+    document.addEventListener('touchmove', (e) => {
+      try {
+        const t = e && e.target;
+        if (!t || (t.id !== 'GameCanvas' && t.tagName !== 'CANVAS')) {
+          if (e.cancelable) e.preventDefault();
+        }
+      } catch {}
+    }, { passive: false });
+  }
 
   // Initial bootstrap & auto-apply saved offline i18n
   setTimeout(() => {
@@ -970,6 +996,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊台服安卓引擎 v1.0.2-tw 已就绪（零神绊石保护 + 静态缓存已启用）');
+    addLog('success', '神绊台服安卓引擎 v1.0.3-tw 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
   }, 900);
 })();

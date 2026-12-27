@@ -1,30 +1,30 @@
 {
   "region": "tw",
   "platform": "android",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minAppVersion": "1.0.0",
-  "publishedAt": "2026-12-26T17:16:23.582Z",
+  "publishedAt": "2026-12-27T05:02:27.622Z",
   "notes": [
-    "神绊台服助手安卓版 v1.0.2 热更新包",
-    "修复 EROLABS 画布居中、台服默认日常勾选与未实装能力探测置灰",
-    "修复配队状态显示、热更 SHA-256 强制校验与文案同步"
+    "神绊台服助手安卓版 v1.0.3 热更新包",
+    "统一 BP→RP 术语、新增 RAID 救援人数上限与最低 Boss 血量过滤",
+    "新增防黑边误滑锁定、自定义吃药累计上限（1-999）与编队策略切换（RAID 默认上次/默认编队）"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "52c999bbb97c118571926a468442db859f6f9f47dbad7fa9d1cae85b3fa813d8",
-      "size": 342477
+      "sha256": "bc32fb8a03990aaedb87a2823faa4eb041266024eecfb5d00061cc2c9dabb728",
+      "size": 342935
     },
     "i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "android-orchestrator.js": {
-      "sha256": "5a7483ec6f1099c3d2e518b218131904c703f8a79e5ef773940baed044f58bf5",
-      "size": 33542
+      "sha256": "cd2813702ddb7fe2667d571726e8ac8f68116146ef17b05ad20d9d7d4cd51db3",
+      "size": 35106
     },
     "panel.html": {
-      "sha256": "c32e654673071b4432990750371d11e99260ad44d1ac3228b4e4b9ded001c59c",
-      "size": 38690
+      "sha256": "29bb4b9ab5928ca1881eb1a651f01ce40223f4c78ceef4acc6b4386234a9011a",
+      "size": 45987
     }
   }
 }
