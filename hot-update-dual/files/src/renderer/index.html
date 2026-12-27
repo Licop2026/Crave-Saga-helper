@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.0.1</span>
+          <span id="ver-label">v1.0.2</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -787,9 +787,13 @@
                 <input type="checkbox" id="opt-onlyZeroAp">
                 <span>仅扫荡 0 AP 活动期关卡</span>
               </label>
-              <label class="check-line wide">
+              <label class="check-line">
                 <input type="checkbox" id="opt-dailyUseApPotion">
-                <span>AP 不足时自动喝体力药（绝不消耗神绊石）</span>
+                <span>AP 不足自动喝药</span>
+              </label>
+              <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
+                <span>AP 药累计上限（瓶）</span>
+                <input id="opt-maxApPotions" type="number" min="0" max="999" value="5">
               </label>
               <label class="check-line wide">
                 <input type="checkbox" id="opt-harvestAutoReceive" checked>
@@ -870,9 +874,9 @@
               <span>自动补充 AP 药</span>
             </label>
 
-            <label>
-              <span>用药上限（瓶）</span>
-              <input id="opt-pushMaxApPotions" type="number" min="0" max="50" value="5">
+            <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
+              <span>AP 药累计上限（瓶）</span>
+              <input id="opt-pushMaxApPotions" type="number" min="0" max="999" value="5">
             </label>
           </div>
 
@@ -1024,6 +1028,16 @@
               <input id="opt-raidMaxBattles" type="number" min="1" max="200" value="20">
             </label>
 
+            <label title="仅进入当前人数严格低于此值的救援房（填 0 不限，例如填 5 只进 0-4 人房）">
+              <span>进房人数上限（低于）</span>
+              <input id="opt-raidMaxEntryCount" type="number" min="0" max="50" value="0" placeholder="0=不限">
+            </label>
+
+            <label title="仅进入 Boss 剩余血量不低于此百分比的救援房（填 0 不限，例如填 50 只进 ≥50% 血量房）">
+              <span>最低 Boss 血量（%）</span>
+              <input id="opt-raidMinBossHpPct" type="number" min="0" max="100" value="0" placeholder="0=不限">
+            </label>
+
             <label id="wrap-raidHostAttr">
               <span>常驻属性筛选</span>
               <select id="opt-raidHostAttr">
@@ -1050,9 +1064,9 @@
             <label>
               <span>出击编队策略</span>
               <select id="opt-raidDeckStrategy">
+                <option value="last">上次/默认编队（推荐）</option>
                 <option value="counter">智能属性克制挑队</option>
-                <option value="last">沿用上次 RAID 队</option>
-                <option value="fixed">固定指定编队</option>
+                <option value="fixed">手动指定编队</option>
               </select>
             </label>
 
@@ -1067,18 +1081,18 @@
               <input type="checkbox" id="opt-raidUseBpPotion" checked>
               <span>自动喝 RP 救援药</span>
             </label>
-            <label>
-              <span>RP 药上限</span>
-              <input id="opt-raidMaxBpPotions" type="number" min="0" max="100" value="5">
+            <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
+              <span>RP 药累计上限（瓶）</span>
+              <input id="opt-raidMaxBpPotions" type="number" min="0" max="999" value="5">
             </label>
 
             <label class="check-line">
               <input type="checkbox" id="opt-raidUseApPotion" checked>
               <span>自发自动喝 AP 药</span>
             </label>
-            <label>
-              <span>AP 药上限</span>
-              <input id="opt-raidMaxApPotions" type="number" min="0" max="50" value="3">
+            <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
+              <span>AP 药累计上限（瓶）</span>
+              <input id="opt-raidMaxApPotions" type="number" min="0" max="999" value="3">
             </label>
 
             <label class="check-line wide">
@@ -1327,7 +1341,16 @@
               </select>
             </label>
 
-            <div>
+            <label>
+              <span>攻击倾向</span>
+              <select id="deck-opt-policy">
+                <option value="0">不限（综合最强）</option>
+                <option value="1">物理队（ATK 优先）</option>
+                <option value="2">魔法队（MATK 优先）</option>
+              </select>
+            </label>
+
+            <div class="wide">
               <span class="field-caption">重配范围</span>
               <div class="pill-toggle-group" id="deck-scope-group">
                 <button type="button" class="pill-toggle" data-unit="1" data-on="true">魂友</button>

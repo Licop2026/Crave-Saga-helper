@@ -3333,7 +3333,7 @@
       };
     }
 
-    const deckStrategy = options.raidDeckStrategy || 'counter';
+    const deckStrategy = options.raidDeckStrategy || 'last';
     const fixedDeckId = Number(options.raidDeckId) || 0;
 
     // 5) Host / Summon Raid (`appearBattle`) when mode is 'host' or 'both'
@@ -3384,6 +3384,8 @@
       }
 
       // 6) Join Rescue Raid (`joinBattle`)
+      const maxEntryCount = Math.max(0, Math.floor(Number(options.raidMaxEntryCount) || 0));
+      const minBossHpPct = Math.max(0, Math.min(100, Number(options.raidMinBossHpPct) || 0));
       const rescues = ((listModel && listModel.rescueRaidDataList) || []).filter((item) => {
         if (!item || !item.isEnableJoin || item.isEntry) return false;
         const sm = rUtils.getRaidStageMaster(item.stageId);
@@ -3395,15 +3397,40 @@
         if (sm.getConditionReliefUserLevel && sm.getConditionReliefUserLevel() > UserUtils.getUserBasicData().getLevel()) {
           return false;
         }
+        if (maxEntryCount > 0) {
+          const entryCount =
+            typeof item.getEntryCount === 'function'
+              ? Number(item.getEntryCount())
+              : Number(item.entryCount ?? item.memberCount ?? item.joinCount ?? NaN);
+          if (Number.isFinite(entryCount) && entryCount >= maxEntryCount) {
+            return false;
+          }
+        }
+        if (minBossHpPct > 0) {
+          const curHp =
+            typeof item.getCurrentHp === 'function' ? Number(item.getCurrentHp()) : Number(item.currentHp ?? NaN);
+          const maxHp =
+            typeof item.getMaxHp === 'function'
+              ? Number(item.getMaxHp())
+              : Number(item.maxHp ?? (sm && typeof sm.getHp === 'function' ? sm.getHp() : NaN));
+          if (Number.isFinite(curHp) && Number.isFinite(maxHp) && maxHp > 0) {
+            const hpPct = (curHp / maxHp) * 100;
+            if (hpPct < minBossHpPct) return false;
+          }
+        }
         return true;
       });
 
       if (rescues.length === 0) {
+        const filterParts = [];
+        if (maxEntryCount > 0) filterParts.push(`人数<${maxEntryCount}`);
+        if (minBossHpPct > 0) filterParts.push(`血量≥${minBossHpPct}%`);
+        const filterHint = filterParts.length ? `（${filterParts.join('、')}）` : '';
         return withSpent({
           action: 'waiting_rescue',
           isEventRaid,
           fallbackTip,
-          summary: `当前${isEventRaid ? '活动' : '常驻'}救援列表暂无符合筛选的房间，自动蹲守刷新中…`,
+          summary: `当前${isEventRaid ? '活动' : '常驻'}救援列表暂无符合筛选${filterHint}的房间，自动蹲守刷新中…`,
         });
       }
 
@@ -4635,6 +4662,7 @@
       const orgRes = await autoOrganizeDeck({
         deckId,
         attributes: options.attributes || [],
+        policies: options.policies || [],
         unitTypes: options.unitTypes || [1, 2, 3],
         excludeCharacterPositions: options.excludeCharacterPositions || [],
         excludeSummonPositions: options.excludeSummonPositions || [],
@@ -5005,10 +5033,12 @@
     const activeDeckId = core.basic.getMainDeckId();
     const summaryObj = summarizeDeckModel(updated, activeDeckId);
     const attrLabel = attributes.length > 0 ? attributes.map((a) => ATTR_NAMES[a] || a).join('/') : '不限属性';
+    const policyNames = { 1: '物理优先', 2: '魔法优先', 3: '辅助优先', 4: '回复优先' };
+    const policyLabel = policies.length > 0 ? ` · ${policies.map((p) => policyNames[p] || p).join('/')}` : '';
     return {
       status: 'done',
       deck: summaryObj,
-      summary: `已为「${summaryObj ? summaryObj.name : deckId}」完成智能配队（${attrLabel}，总战力 ${summaryObj ? summaryObj.totalStatus.toLocaleString() : '--'}）`,
+      summary: `已为「${summaryObj ? summaryObj.name : deckId}」完成智能配队（${attrLabel}${policyLabel}，总战力 ${summaryObj ? summaryObj.totalStatus.toLocaleString() : '--'}）`,
     };
   }
 
@@ -5071,18 +5101,22 @@
     }
 
     const autoRename = options.autoRename !== false;
+    const policies = Array.isArray(options.policies)
+      ? options.policies.map(Number).filter((x) => x >= 1)
+      : [];
+    const policyTag = policies.includes(1) && !policies.includes(2) ? '物理' : policies.includes(2) && !policies.includes(1) ? '魔法' : '';
     const results = [];
     for (let i = 0; i < 6; i++) {
       const attr = i + 1; // 1:火 2:水 3:风 4:土 5:光 6:暗
       const dm = targetDecks[i];
       const deckId = dm.getDeckId();
       await withTimeout(
-        callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], [], [], [], []),
+        callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], policies, [], [], []),
         20000,
-        `生成${ATTR_NAMES[attr]}属性队`
+        `生成${ATTR_NAMES[attr]}属性${policyTag}队`
       );
       if (autoRename) {
-        const nextName = `${ATTR_NAMES[attr]}属性自动队`;
+        const nextName = `${ATTR_NAMES[attr]}属性${policyTag || '自动'}队`;
         await withTimeout(
           callCb(deckService.setName, deckService, deckId, nextName),
           12000,

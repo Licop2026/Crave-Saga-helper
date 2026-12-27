@@ -1500,6 +1500,7 @@ function renderState(state) {
   setValIfIdle('opt-equipSaleMaxRarity', opts.equipSaleMaxRarity ?? 2);
   $('opt-onlyZeroAp').checked = Boolean(opts.onlyZeroAp);
   $('opt-dailyUseApPotion').checked = Boolean(opts.dailyUseApPotion);
+  setValIfIdle('opt-maxApPotions', opts.maxApPotions ?? 5);
   $('opt-harvestAutoReceive').checked = opts.harvestAutoReceive !== false;
   $('opt-claimEventMissions').checked = opts.claimEventMissions !== false;
   $('opt-allowApOverflow').checked = Boolean(opts.allowApOverflow);
@@ -1519,16 +1520,18 @@ function renderState(state) {
   setValIfIdle('opt-raidMode', opts.raidMode || 'rescue');
   setValIfIdle('opt-raidRescueSource', opts.raidRescueSource || 'all');
   setValIfIdle('opt-raidMaxBattles', opts.raidMaxBattles ?? 20);
+  setValIfIdle('opt-raidMaxEntryCount', opts.raidMaxEntryCount ?? 0);
+  setValIfIdle('opt-raidMinBossHpPct', opts.raidMinBossHpPct ?? 0);
   setValIfIdle('opt-raidHostAttr', opts.raidHostAttr ?? 0);
   setValIfIdle('opt-raidSwitchTurn', opts.raidSwitchTurn ?? 0);
-  setValIfIdle('opt-raidDeckStrategy', opts.raidDeckStrategy || 'counter');
+  setValIfIdle('opt-raidDeckStrategy', opts.raidDeckStrategy || 'last');
   setValIfIdle('opt-raidMaxBpPotions', opts.raidMaxBpPotions ?? 5);
   setValIfIdle('opt-raidMaxApPotions', opts.raidMaxApPotions ?? 3);
   $('opt-raidUseBpPotion').checked = opts.raidUseBpPotion !== false;
   $('opt-raidUseApPotion').checked = opts.raidUseApPotion !== false;
   $('opt-raidAutoRescue').checked = opts.raidAutoRescue !== false;
   $('wrap-raidHostAttr').style.opacity = raidCat !== 'event' ? '1' : '0.45';
-  $('opt-raidDeckId').disabled = (opts.raidDeckStrategy || 'counter') !== 'fixed';
+  $('opt-raidDeckId').disabled = (opts.raidDeckStrategy || 'last') !== 'fixed';
 
   const selectedDiffs = Array.isArray(opts.raidDifficulties)
     ? opts.raidDifficulties.map(Number)
@@ -2072,6 +2075,7 @@ for (const btn of document.querySelectorAll('#deck-lock-char-group .pill-toggle'
 $('btn-deck-auto').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
   const attr = Number($('deck-opt-attr').value) || 0;
+  const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
   const unitTypes = [...document.querySelectorAll('#deck-scope-group .pill-toggle')]
     .filter((b) => b.dataset.on === 'true')
     .map((b) => Number(b.dataset.unit));
@@ -2082,6 +2086,7 @@ $('btn-deck-auto').addEventListener('click', () => {
     deckId: deckBuilderSelectedId,
     unitTypes,
     attributes: attr > 0 ? [attr] : [],
+    policies: policy > 0 ? [policy] : [],
     excludeCharacterPositions,
   });
 });
@@ -2089,6 +2094,7 @@ $('btn-deck-auto').addEventListener('click', () => {
 function runDeckUpgradeForge(autoOrganizeFirst) {
   if (!deckBuilderSelectedId) return;
   const attr = Number($('deck-opt-attr').value) || 0;
+  const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
   const unitTypes = [...document.querySelectorAll('#deck-scope-group .pill-toggle')]
     .filter((b) => b.dataset.on === 'true')
     .map((b) => Number(b.dataset.unit));
@@ -2100,6 +2106,7 @@ function runDeckUpgradeForge(autoOrganizeFirst) {
     autoOrganizeFirst,
     unitTypes,
     attributes: attr > 0 ? [attr] : [],
+    policies: policy > 0 ? [policy] : [],
     excludeCharacterPositions,
     upgradeChars: $('deck-upg-chars').checked,
     upgradeCharAbilities: $('deck-upg-abilities').checked,
@@ -2123,7 +2130,12 @@ $('btn-deck-equips-only').addEventListener('click', () => {
 
 $('btn-deck-six-attrs').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
-  window.helperApi.deckSixAttrs({ startDeckId: deckBuilderSelectedId, autoRename: true });
+  const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
+  window.helperApi.deckSixAttrs({
+    startDeckId: deckBuilderSelectedId,
+    autoRename: true,
+    policies: policy > 0 ? [policy] : [],
+  });
 });
 
 $('btn-deck-event-boost').addEventListener('click', () => {
@@ -2338,6 +2350,7 @@ const OPTION_PATCH_READERS = {
   'opt-equipSaleMaxRarity': () => ({ equipSaleMaxRarity: Math.max(1, Math.min(3, Number($('opt-equipSaleMaxRarity').value) || 2)) }),
   'opt-onlyZeroAp': () => ({ onlyZeroAp: $('opt-onlyZeroAp').checked }),
   'opt-dailyUseApPotion': () => ({ dailyUseApPotion: $('opt-dailyUseApPotion').checked }),
+  'opt-maxApPotions': () => ({ maxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-maxApPotions').value) ?? 5))) }),
   'opt-harvestAutoReceive': () => ({
     harvestAutoReceive: $('opt-harvestAutoReceive').checked,
     harvestAutoReplant: $('opt-harvestAutoReceive').checked,
@@ -2351,20 +2364,22 @@ const OPTION_PATCH_READERS = {
   'opt-pushDeckId': () => ({ pushDeckId: Number($('opt-pushDeckId').value) || 0 }),
   'opt-pushMaxStages': () => ({ pushMaxStages: Math.max(1, Math.min(100, Number($('opt-pushMaxStages').value) || 15)) }),
   'opt-pushUseApPotion': () => ({ pushUseApPotion: $('opt-pushUseApPotion').checked }),
-  'opt-pushMaxApPotions': () => ({ pushMaxApPotions: Math.max(0, Math.min(50, Math.floor(Number($('opt-pushMaxApPotions').value) ?? 5))) }),
+  'opt-pushMaxApPotions': () => ({ pushMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-pushMaxApPotions').value) ?? 5))) }),
 
   'opt-raidCategory': () => ({ raidCategory: $('opt-raidCategory').value }),
   'opt-raidMode': () => ({ raidMode: $('opt-raidMode').value }),
   'opt-raidRescueSource': () => ({ raidRescueSource: $('opt-raidRescueSource').value }),
   'opt-raidMaxBattles': () => ({ raidMaxBattles: Math.max(1, Math.min(200, Number($('opt-raidMaxBattles').value) || 20)) }),
+  'opt-raidMaxEntryCount': () => ({ raidMaxEntryCount: Math.max(0, Math.min(50, Math.floor(Number($('opt-raidMaxEntryCount').value) || 0))) }),
+  'opt-raidMinBossHpPct': () => ({ raidMinBossHpPct: Math.max(0, Math.min(100, Math.floor(Number($('opt-raidMinBossHpPct').value) || 0))) }),
   'opt-raidHostAttr': () => ({ raidHostAttr: Number($('opt-raidHostAttr').value) || 0 }),
   'opt-raidSwitchTurn': () => ({ raidSwitchTurn: Number($('opt-raidSwitchTurn').value) || 0 }),
   'opt-raidDeckStrategy': () => ({ raidDeckStrategy: $('opt-raidDeckStrategy').value }),
   'opt-raidDeckId': () => ({ raidDeckId: Number($('opt-raidDeckId').value) || 0 }),
   'opt-raidUseBpPotion': () => ({ raidUseBpPotion: $('opt-raidUseBpPotion').checked }),
-  'opt-raidMaxBpPotions': () => ({ raidMaxBpPotions: Math.max(0, Math.min(100, Math.floor(Number($('opt-raidMaxBpPotions').value) ?? 5))) }),
+  'opt-raidMaxBpPotions': () => ({ raidMaxBpPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-raidMaxBpPotions').value) ?? 5))) }),
   'opt-raidUseApPotion': () => ({ raidUseApPotion: $('opt-raidUseApPotion').checked }),
-  'opt-raidMaxApPotions': () => ({ raidMaxApPotions: Math.max(0, Math.min(50, Math.floor(Number($('opt-raidMaxApPotions').value) ?? 3))) }),
+  'opt-raidMaxApPotions': () => ({ raidMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-raidMaxApPotions').value) ?? 3))) }),
   'opt-raidAutoRescue': () => ({ raidAutoRescue: $('opt-raidAutoRescue').checked }),
 
   'opt-miningLimit': () => ({ miningLimit: Math.max(1, Math.min(200, Number($('opt-miningLimit').value) || 25)) }),
@@ -2403,6 +2418,7 @@ const OPTION_INPUT_IDS = [
   'opt-equipSaleMaxRarity',
   'opt-onlyZeroAp',
   'opt-dailyUseApPotion',
+  'opt-maxApPotions',
   'opt-harvestAutoReceive',
   'opt-claimEventMissions',
   'opt-allowApOverflow',
@@ -2416,6 +2432,8 @@ const OPTION_INPUT_IDS = [
   'opt-raidCategory',
   'opt-raidMode',
   'opt-raidRescueSource',
+  'opt-raidMaxEntryCount',
+  'opt-raidMinBossHpPct',
   'opt-raidMaxBattles',
   'opt-raidHostAttr',
   'opt-raidSwitchTurn',

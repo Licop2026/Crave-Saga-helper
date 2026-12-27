@@ -156,11 +156,13 @@ const DEFAULT_OPTIONS = {
   raidMaxBattles: 20,
   raidDifficulties: [20, 30, 40, 41, 50, 60],
   raidRescueSource: 'all', // 'all' | 'guild' | 'friend'
+  raidMaxEntryCount: 0, // 0 = unlimited; e.g. 5 -> only join rooms with < 5 players (0-4)
+  raidMinBossHpPct: 0, // 0 = unlimited; e.g. 50 -> only join rooms with Boss HP >= 50%
   raidHostAttr: 0,
   raidAutoRescue: true,
   raidRescueScope: 'all', // 'all' | 'guild' | 'friend'
   raidSwitchTurn: 0, // 0 = fight till end; 1/2/3 = background switch after N turns
-  raidDeckStrategy: 'counter', // 'counter' | 'last' | 'fixed'
+  raidDeckStrategy: 'last', // 'last' | 'counter' | 'fixed'
   raidDeckId: 0,
   raidUseBpPotion: true,
   raidMaxBpPotions: 5,
@@ -951,10 +953,12 @@ function sanitizeSlotOptions(rawOpts) {
   if (!rawOpts || typeof rawOpts !== 'object') return {};
   const clean = { ...rawOpts };
   const intClamps = {
-    raidMaxApPotions: [0, 50],
-    raidMaxBpPotions: [0, 100],
-    pushMaxApPotions: [0, 50],
-    maxApPotions: [0, 50],
+    raidMaxApPotions: [0, 999],
+    raidMaxBpPotions: [0, 999],
+    pushMaxApPotions: [0, 999],
+    maxApPotions: [0, 999],
+    raidMaxEntryCount: [0, 50],
+    raidMinBossHpPct: [0, 100],
     equipSaleMaxRarity: [1, 3],
     trainingLimit: [1, 20],
     apReserve: [0, 900],

@@ -1,17 +1,18 @@
 {
   "region": "dual",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T03:20:09.129Z",
+  "publishedAt": "2026-12-27T05:07:25.086Z",
   "notes": [
-    "账号安全全面加固：全局神绊石余额熔断、Ed25519热更新数字签名校验、日志与通知隐私脱敏",
-    "定时托管安全暂停支持跨重启持久化与按账号槽位独立核实恢复",
-    "修复战斗结算与RAID求援/弹窗误判、台服日常与百科神绊技能显示问题"
+    "新增 RAID 救援进房过滤：支持设置进房人数上限与最低 Boss 血量百分比",
+    "RAID 默认出战编队改为沿用上次/默认编队，避免自动切换阵容",
+    "日常/推图/RAID 吃药上限统一扩展至 0-999 瓶（全程累计上限，绝不碎石）",
+    "智能配队与一键六属性队新增物理/魔法攻击倾向筛选"
   ],
   "files": {
     "package.json": {
-      "sha256": "30a4026e6ca68e4a40b1fd86ac0bd4ef2182be23ebf002d92687f36f35547114",
+      "sha256": "3dd31af47008517376bbd70fd44bdb08bdcea6e1665311899b4a319e951ca457",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -23,16 +24,16 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "ec07dde347162f13908ee3f7c01fb4ff4005e902547ce90cf60633a12dd73cf0",
-      "size": 377723
+      "sha256": "6311526e0e956ec63e6e0ad8d4664b4084137edcb8fcb60aad6a1964d533aa7a",
+      "size": 379722
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "17afa0426cafed21af47da0173526c324379dcf629a15875022a47378186d3cd",
-      "size": 192195
+      "sha256": "9072e15e75217392d18e0d0f4e83490020f3223c0ccf45c54d96a996e7f5f649",
+      "size": 192438
     },
     "src/preload.js": {
       "sha256": "60150563f1efcf724cb787487df2cf2ac014cd5c8c8ee6723b0121c72a40d446",
@@ -43,12 +44,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "56c87823c2c90fccaa172785b88a102447bb972189542b44c082521555a7f282",
-      "size": 99502
+      "sha256": "477278c6753705fc23c4eb38e5baad7662890b99b6f183ba20848378891b41b4",
+      "size": 100570
     },
     "src/renderer/index.html": {
-      "sha256": "d1badb001aff07c1b91f825549d9c970e06fcff5ad51c77cfc73acba0787b3d0",
-      "size": 94196
+      "sha256": "5dee6cdbffc3857a130dfbf48d5de5eac8d33a100477f587d1412d4e8e48c093",
+      "size": 95764
     },
     "src/renderer/styles.css": {
       "sha256": "32cf19825e49c859d6275864399c1ad801f8ec8ef8c968a35fbe6598d13ebf9a",
