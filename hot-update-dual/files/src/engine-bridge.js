@@ -3071,10 +3071,14 @@
     }
 
     for (const ev of targetEvents) {
+      const evId = ev.getEventId();
       const worldId = ev.getWorldId();
       const evName = ev.getName();
+      const worldSharedWithOtherEvent =
+        preferredEventId > 0 &&
+        availableEvents.some((other) => other.getEventId() !== evId && other.getWorldId() === worldId);
 
-      const evStories = (StoryMasterUtils ? StoryMasterUtils.getEventMasters(ev.getEventId()) : []) || [];
+      const evStories = (StoryMasterUtils ? StoryMasterUtils.getEventMasters(evId) : []) || [];
       for (const es of evStories) {
         const storyId = es.getStoryId();
         if (eventQuestModel.isReadStory(storyId)) continue;
@@ -3094,7 +3098,15 @@
       }
 
       const evStages = (eventQuestModel.stages || [])
-        .filter((s) => s.getWorldId() === worldId)
+        .filter((s) => {
+          const sEvId = typeof s.getEventId === 'function' ? Number(s.getEventId() || 0) : 0;
+          if (sEvId > 0) {
+            if (sEvId !== evId) return false;
+            return s.getWorldId() === worldId;
+          }
+          if (worldSharedWithOtherEvent) return false;
+          return s.getWorldId() === worldId;
+        })
         .slice()
         .sort((a, b) => a.getStageId() - b.getStageId());
 
@@ -7050,7 +7062,7 @@
     };
     const hasSkipTicketConst = Boolean(GameConst?.ITEM_TYPE?.SKIP != null && GameConst?.ITEM_ID?.QUEST_SKIP != null);
     const readTickets = () => {
-      if (!hasSkipTicketConst) return Infinity;
+      if (!hasSkipTicketConst) return null;
       if (!ItemUtils) return null;
       if (typeof ItemUtils.getUserItemByTypeAndId === 'function') {
         const item = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP);
@@ -7067,11 +7079,19 @@
       : 0;
     if (targetEventId === null) return skip('所选活动标识无效');
     let targetWorldId = null;
+    let worldIdAmbiguous = false;
     if (targetEventId > 0 && typeof eventMasters?.getMainMasterAvailable === 'function') {
       const avail = eventMasters.getMainMasterAvailable() || [];
       const matchedEv = avail.find(ev => count(safeCall(ev, 'getEventId', null)) === targetEventId);
       if (!matchedEv) return skip('所选活动未开放或已结束，已停止');
       targetWorldId = count(safeCall(matchedEv, 'getWorldId', null));
+      if (targetWorldId !== null) {
+        worldIdAmbiguous = avail.some(ev => {
+          const eid = count(safeCall(ev, 'getEventId', null));
+          const wid = count(safeCall(ev, 'getWorldId', null));
+          return eid !== null && eid !== targetEventId && wid === targetWorldId;
+        });
+      }
     }
 
     const maxRunsCap = options.maxRuns !== undefined && options.maxRuns !== null && options.maxRuns !== '' && Number(options.maxRuns) !== 0
@@ -7092,6 +7112,15 @@
       const availNow = eventMasters.getMainMasterAvailable() || [];
       if (!availNow.some(ev => count(safeCall(ev, 'getEventId', null)) === targetEventId)) {
         return skip('所选活动已关闭，已停止');
+      }
+      if (targetWorldId !== null) {
+        worldIdAmbiguous =
+          worldIdAmbiguous ||
+          availNow.some(ev => {
+            const eid = count(safeCall(ev, 'getEventId', null));
+            const wid = count(safeCall(ev, 'getWorldId', null));
+            return eid !== null && eid !== targetEventId && wid === targetWorldId;
+          });
       }
     }
 
@@ -7126,12 +7155,15 @@
       if (targetEventId > 0) {
         const stEventId = count(safeCall(st, 'getEventId', null));
         const stWorldId = count(safeCall(st, 'getWorldId', null));
-        if (targetWorldId !== null && stWorldId !== null) {
-          if (stWorldId !== targetWorldId) continue;
-        } else if (stEventId !== null) {
+        if (stEventId !== null) {
           if (stEventId !== targetEventId) continue;
-        } else if (stWorldId !== null) {
-          if (stWorldId !== targetEventId) continue;
+          if (targetWorldId !== null && stWorldId !== null && stWorldId !== targetWorldId) continue;
+        } else if (targetWorldId !== null && stWorldId !== null) {
+          if (stWorldId !== targetWorldId) continue;
+          if (worldIdAmbiguous) {
+            reasons.add('多个活动共享同一世界 ID，无法唯一确认关卡归属');
+            continue;
+          }
         } else {
           reasons.add('无法确认关卡所属活动');
           continue;

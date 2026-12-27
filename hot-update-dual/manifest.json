@@ -3,12 +3,10 @@
   "version": "1.0.3",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T06:36:13.150Z",
+  "publishedAt": "2026-12-27T07:12:36.399Z",
   "notes": [
-    "修复活动每日限次关 AP 读取异常（getCurrentStamina 兼容与零值保护）",
-    "活动中心升级为单活动选定执行（含限次关次数/AP预留/扫荡券库存校验与默认不重置抽箱）",
-    "活动推图/活动 RAID 固定触发账号且不篡改常规设置，无活动 RAID 时禁止回退常驻",
-    "统一桌面双端包与热更新包至 v1.0.3 保证内容完全一致"
+    "修复活动每日限次关在缺失扫荡券常量时误判库存无限的问题",
+    "修复多活动共享世界 ID 时的活动关卡与推图隔离逻辑"
   ],
   "files": {
     "package.json": {
@@ -24,8 +22,8 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "432e73dce30b2f850b51f523212dd6b0363fa2f3130f1faf157d5a0e065d4ac4",
-      "size": 398878
+      "sha256": "d568a73c26ad5d6c2cffa414d0ac8c79f51c41ed7204eeb79d69a4ffa8ce4fd3",
+      "size": 400259
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
