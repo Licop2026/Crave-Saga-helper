@@ -1,16 +1,16 @@
 {
   "region": "dual",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T16:01:57.099Z",
+  "publishedAt": "2026-12-27T16:08:36.803Z",
   "notes": [
-    "【紧急安全修复】严格校验角色持有状态，彻底禁止对未持有角色发起武器碎片首通或扫荡，并从可选列表中屏蔽未持有角色",
-    "包含活动箱子四种抽箱策略、预留箱币/上限控制与窗口顶部独立「执行记录」窗口"
+    "剧情挖矿新增「往期活动剧情」自动扫描与挖掘（严格对照游戏客户端解锁规则，仅采集已开放未读往期活动剧情，安全过滤未结束/未解锁/已读及非R18成人剧情）",
+    "全面客户端锁安全加固：补齐欧特房间/远征/仗魂锻霸功能锁、仗魂锻霸可扫荡状态与扫荡券库存校验，以及推图内联剧情 R18 环境防护"
   ],
   "files": {
     "package.json": {
-      "sha256": "2f958ce263c9d520f350f2ec177b5857265dd844c3ceb0dc24b228beebd234ce",
+      "sha256": "b864b36d3531abffd4fd5e06fbc42736b50201f0b225a53cb4be3b46840733e2",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -22,8 +22,8 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "703990b2efd46c49c49e08be4da6df5017befc9864a7db9804366a83675ff4dd",
-      "size": 453432
+      "sha256": "6289b16421851bdc2f1deefee58e6270e1949f9e64edb7083d33c8ccd96dad3a",
+      "size": 461477
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -46,7 +46,7 @@
       "size": 159310
     },
     "src/renderer/index.html": {
-      "sha256": "9a82d24b89cc1b0171f6d030fe35a3b6b0cea456feb1d28e90ffb7b16740f134",
+      "sha256": "8506ae5c3af066450494f0dc5e5386837b3c8928c17468158322efa43bfa660c",
       "size": 113646
     },
     "src/renderer/logs.html": {

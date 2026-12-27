@@ -835,6 +835,112 @@
       scanUnownedUnitGroup(core.dao.SummonMainMasters, ownedSummonIds, SummonMasterUtils, 'summon');
     } catch {}
 
+    // Also scan unlocked past/archive Event stories (往期活动剧情, EpisodeEventStoryPopup)
+    // Mirrors EpisodeQuestStoryItem._isLockContent & _isNewContent:
+    // stories in open EVENT_QUEST groups that are not yet in UserStories (or whose toDate <= now)
+    // are unlocked when readType is NONE, DATE_IN_RANGE with toDate <= now, USER_ITEM owned, or released.
+    try {
+      const DateTimeUtils = req('DateTimeUtils');
+      const FunctionLockUtils = req('FunctionLockUtils');
+      const ItemUtils = req('ItemUtils');
+      const eventFuncId = GameConst.FUNCTION_ID && GameConst.FUNCTION_ID.EVENT;
+      const eventLocked = Boolean(
+        eventFuncId &&
+        FunctionLockUtils &&
+        typeof FunctionLockUtils.isLocked === 'function' &&
+        FunctionLockUtils.isLocked(eventFuncId)
+      );
+      const RTYPE = GameConst.STORY_READ_TYPE || { NONE: 0, USER_DATA: 1, DATE_IN_RANGE: 2, PLAY_STAGE: 3, USER_ITEM: 4 };
+      if (!eventLocked && SCAT && SCAT.EVENT_QUEST && typeof StoryMasterUtils.getOpenGroupMasters === 'function') {
+        const now = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+          ? DateTimeUtils.getCurrentDate()
+          : null;
+        const hasStarted = (fromDate) => {
+          if (!DateTimeUtils || !now || typeof DateTimeUtils.isDateInRange !== 'function') return true;
+          try {
+            return DateTimeUtils.isDateInRange(now, fromDate);
+          } catch {
+            return false;
+          }
+        };
+        const userItemIds = new Set(
+          ((ItemUtils && typeof ItemUtils.getUserItems === 'function' ? ItemUtils.getUserItems() : []) || [])
+            .map((it) => (it && typeof it.getItemId === 'function' ? it.getItemId() : null))
+            .filter((id) => id != null)
+        );
+        const eqModel = Singleton[SingletonConst.EVENT_QUEST_DATA] && Singleton[SingletonConst.EVENT_QUEST_DATA].eventQuestModel;
+        const groups = StoryMasterUtils.getOpenGroupMasters(SCAT.EVENT_QUEST) || [];
+
+        for (const group of groups) {
+          if (!group || typeof group.getGroupId !== 'function') continue;
+          const groupId = group.getGroupId();
+          const groupLabel = (typeof group.getName === 'function' && group.getName()) ||
+            (typeof group.getFilePath === 'function' && group.getFilePath()) ||
+            '往期活动';
+          const stories = (typeof StoryMasterUtils.getMainMastersByGroupId === 'function'
+            ? StoryMasterUtils.getMainMastersByGroupId(groupId)
+            : []) || [];
+
+          for (const mm of stories) {
+            if (!mm || typeof mm.getStoryId !== 'function') continue;
+            const storyId = mm.getStoryId();
+            if (!storyId || seenStoryIds.has(storyId)) continue;
+            if (!hasStarted(typeof mm.getFromDate === 'function' ? mm.getFromDate() : null)) continue;
+
+            const existing = StoryUtils.getUserStory(storyId);
+            if (existing && existing.getIsRead()) continue;
+
+            const readType = typeof mm.getReadType === 'function' ? mm.getReadType() : RTYPE.USER_DATA;
+            const toDate = typeof mm.getToDate === 'function' ? mm.getToDate() : null;
+            const releasedByUser = Boolean(
+              existing && (!eqModel || typeof eqModel.isReleasedStory !== 'function' || eqModel.isReleasedStory(storyId))
+            );
+            const unlockedByArchive =
+              releasedByUser ||
+              readType === RTYPE.NONE ||
+              (readType === RTYPE.DATE_IN_RANGE && Boolean(now) && Boolean(toDate) && toDate <= now) ||
+              (readType === RTYPE.USER_ITEM && typeof mm.getReleasedItemId === 'function' && userItemIds.has(mm.getReleasedItemId()));
+
+            if (!unlockedByArchive) continue;
+
+            const isAdultStory = mm.getContentType() === GameConst.STORY_CONTENT_TYPE.ADULT;
+            if (isAdultStory && !isAdultEnv) {
+              skippedAdult++;
+              continue;
+            }
+
+            seenStoryIds.add(storyId);
+            counts.event = (counts.event || 0) + 1;
+            if (filterCategories && Array.isArray(filterCategories) && !filterCategories.includes('event')) {
+              continue;
+            }
+
+            let gemReward = 0;
+            try {
+              const rm = mm.getRewardId() ? StoryMasterUtils.getRewardMaster(mm.getRewardId()) : null;
+              if (rm && rm.getItemType() === GameConst.ITEM_TYPE.FREE_GEM) {
+                gemReward = rm.getCount() || 0;
+              }
+            } catch {}
+            estimatedGems += gemReward;
+
+            const title = [groupLabel, mm.getTitle && mm.getTitle(), mm.getName && mm.getName()]
+              .filter((s) => s && String(s).trim())
+              .join(' · ');
+
+            list.push({
+              storyId,
+              bucket: 'event',
+              title: title || '往期活动剧情',
+              gemReward,
+              isAdultStory,
+              isSample: false,
+            });
+          }
+        }
+      }
+    } catch {}
+
     return {
       total: list.length,
       allUnlockedUnread: Object.values(counts).reduce((a, b) => a + b, 0),
@@ -2029,7 +2135,12 @@
   async function runHarvest(options = {}) {
     await ensureInGame();
     const core = getCore();
-    const { Singleton, SingletonConst, UserUtils, ItemUtils } = core;
+    const { Singleton, SingletonConst, GameConst, UserUtils, ItemUtils } = core;
+    const FunctionLockUtils = req('FunctionLockUtils');
+    const harvestFuncId = GameConst && GameConst.FUNCTION_ID && GameConst.FUNCTION_ID.HARVEST;
+    if (harvestFuncId && FunctionLockUtils && typeof FunctionLockUtils.isLocked === 'function' && FunctionLockUtils.isLocked(harvestFuncId)) {
+      return { status: 'skipped', summary: '欧特房间尚未解锁，已跳过' };
+    }
     const HarvestMasterUtils = req('HarvestMasterUtils');
     const ItemMasterUtils = req('ItemMasterUtils');
     const DateTimeUtils = req('DateTimeUtils');
@@ -2188,7 +2299,12 @@
   async function runExpedition() {
     await ensureInGame();
     const core = getCore();
-    const { Singleton, SingletonConst } = core;
+    const { Singleton, SingletonConst, GameConst } = core;
+    const FunctionLockUtils = req('FunctionLockUtils');
+    const expFuncId = GameConst && GameConst.FUNCTION_ID && GameConst.FUNCTION_ID.EXPEDITION;
+    if (expFuncId && FunctionLockUtils && typeof FunctionLockUtils.isLocked === 'function' && FunctionLockUtils.isLocked(expFuncId)) {
+      return { status: 'skipped', summary: '远征系统尚未解锁，已跳过' };
+    }
     const ExpeditionUtils = req('ExpeditionUtils');
     const expService = Singleton[SingletonConst.SERVICE_EXPEDITION];
     if (!expService || !ExpeditionUtils) {
@@ -2411,6 +2527,16 @@
     const core = getCore();
     const { Singleton, SingletonConst } = core;
     const storyService = Singleton[SingletonConst.SERVICE_STORY];
+    const envObj = Singleton[SingletonConst.ENVIRONMENT];
+    const isAdultEnv = Boolean(envObj && typeof envObj.isAdult === 'function' && envObj.isAdult());
+    const isBlockedAdultStory = (mm) =>
+      Boolean(
+        mm &&
+        typeof mm.getContentType === 'function' &&
+        GameConst.STORY_CONTENT_TYPE &&
+        mm.getContentType() === GameConst.STORY_CONTENT_TYPE.ADULT &&
+        !isAdultEnv
+      );
     if (storyService && options.sync !== false) {
       await withTimeout(callCb(storyService.getUserData, storyService), 15000, '同步未读剧情记录');
     }
@@ -2431,6 +2557,16 @@
     const core = getCore();
     const { Singleton, SingletonConst, GameConst } = core;
     const storyService = Singleton[SingletonConst.SERVICE_STORY];
+    const envObj = Singleton[SingletonConst.ENVIRONMENT];
+    const isAdultEnv = Boolean(envObj && typeof envObj.isAdult === 'function' && envObj.isAdult());
+    const isBlockedAdultStory = (mm) =>
+      Boolean(
+        mm &&
+        typeof mm.getContentType === 'function' &&
+        GameConst.STORY_CONTENT_TYPE &&
+        mm.getContentType() === GameConst.STORY_CONTENT_TYPE.ADULT &&
+        !isAdultEnv
+      );
     if (!storyService) throw new Error('剧情服务模块未就绪');
 
     if (options.syncFirst) {
@@ -3060,6 +3196,16 @@
     const EventQuestUtils = req('EventQuestUtils');
     const GuestMasterUtils = req('GuestMasterUtils');
     const storyService = Singleton[SingletonConst.SERVICE_STORY];
+    const envObj = Singleton[SingletonConst.ENVIRONMENT];
+    const isAdultEnv = Boolean(envObj && typeof envObj.isAdult === 'function' && envObj.isAdult());
+    const isBlockedAdultStory = (mm) =>
+      Boolean(
+        mm &&
+        typeof mm.getContentType === 'function' &&
+        GameConst.STORY_CONTENT_TYPE &&
+        mm.getContentType() === GameConst.STORY_CONTENT_TYPE.ADULT &&
+        !isAdultEnv
+      );
 
     const targetMode = options.pushTarget || 'main_normal';
     const deckStrategy = options.pushDeckStrategy || 'counter';
@@ -3144,6 +3290,7 @@
           if (questModel.isReadStory(storyId)) continue;
           if (questModel.isReleasedStory(storyId)) {
             const mm = StoryMasterUtils.getMainMaster(storyId);
+            if (isBlockedAdultStory(mm)) continue;
             const gems = await readInlineQuestStory(storyService, GameConst, storyId);
             refreshGlobalHeader();
             return {
@@ -3231,6 +3378,7 @@
           : eventQuestModel.isPlayableStory(storyId);
         if (canRead) {
           const mm = StoryMasterUtils.getMainMaster(storyId);
+          if (isBlockedAdultStory(mm)) continue;
           const gems = await readInlineQuestStory(storyService, GameConst, storyId);
           refreshGlobalHeader();
           return {
@@ -3266,6 +3414,7 @@
           if (eventQuestModel.isReadStory(storyId)) continue;
           if (eventQuestModel.isReleasedStory(storyId) || (qs.getPlayType() === GameConst.STORY_PLAY_TYPE.BATTLE_START && eventQuestModel.isPlayableStory(storyId))) {
             const mm = StoryMasterUtils.getMainMaster(storyId);
+            if (isBlockedAdultStory(mm)) continue;
             const gems = await readInlineQuestStory(storyService, GameConst, storyId);
             refreshGlobalHeader();
             return {
@@ -9691,6 +9840,7 @@
         const sid = st.getStageId();
         const uq = clearedMap.get(sid);
         if (!uq) continue;
+        if (questModel && typeof questModel.isPlayableStage === 'function' && !questModel.isPlayableStage(sid)) continue;
         if (typeof QuestUtils.isPassConditionBoostType === 'function') {
           try {
             if (!QuestUtils.isPassConditionBoostType(GameConst.QUEST_BOOST_TYPE.SKIP, uq)) continue;
@@ -9714,16 +9864,33 @@
         } catch {
           continue;
         }
+        if (!stageDetail) continue;
+        if (
+          (typeof stageDetail.isUnlockSkip === 'function' && !stageDetail.isUnlockSkip()) ||
+          (typeof stageDetail.isCanSkip === 'function' && !stageDetail.isCanSkip()) ||
+          (typeof stageDetail.isPassSkipCondition === 'function' && !stageDetail.isPassSkipCondition(uq))
+        ) {
+          continue;
+        }
         const ticketCost =
-          stageDetail && typeof stageDetail.getSkipTicketCount === 'function'
+          typeof stageDetail.getSkipTicketCount === 'function'
             ? Number(stageDetail.getSkipTicketCount() || 0)
             : 0;
         if (ticketCost > 0 && !allowSkipTickets) continue;
 
+        let cappedRemain = remain;
+        if (ticketCost > 0) {
+          const { readTickets } = sweepReaders(core);
+          const liveTickets = readTickets();
+          if (liveTickets === null) continue;
+          cappedRemain = Math.min(cappedRemain, Math.floor(liveTickets / ticketCost));
+          if (cappedRemain <= 0) continue;
+        }
+
         chosenStage = st;
         chosenAreaName = (area.getName && area.getName()) || '仗魂锻霸';
         chosenUnitAp = apCost;
-        chosenRemain = remain;
+        chosenRemain = cappedRemain;
         break;
       }
       if (chosenStage) break;
