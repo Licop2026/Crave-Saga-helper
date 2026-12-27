@@ -1,3 +1,24 @@
+/* Weapon quest selector */
+.wq-modes,.wq-filters { display:flex; gap:6px; margin:9px 0; }
+.wq-modes { padding:3px; border-radius:9px; background:var(--surface-subtle); border:1px solid var(--border); }
+.wq-modes button { flex:1; padding:7px; border:0; background:transparent; border-radius:6px; color:var(--ink-secondary); font-weight:600; }
+.wq-modes button[aria-pressed="true"] { background:var(--accent); color:var(--surface); }
+.wq-filters select { min-width:0; flex:1; padding:6px; border-radius:6px; background:var(--input-bg); color:var(--ink); border:1px solid var(--border); }
+#wq-target { flex:1.65; }
+#wq-list { max-height:275px; overflow-y:auto; margin-bottom:10px; }
+.wq-pick { align-items:center; font-size:12px; }
+#wq-selection-count { flex:1; color:var(--ink-secondary); }
+.wq-card input[type="checkbox"] { appearance:auto; width:16px; height:16px; accent-color:var(--accent); }
+.wq-card input[type="checkbox"]::after { content:none; }
+.wq-card:is(:hover,:focus-within) { border-color:var(--accent); }
+#wq-list p,#wq-load-status,#wq-message:not(:empty) { font-size:12px; padding:8px; color:var(--ink-secondary); line-height:1.6; }
+.wq-card { display:grid; grid-template-columns:16px 42px minmax(0,1fr); gap:8px; align-items:center; padding:8px; margin-bottom:4px; cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:8px; }
+.wq-card:has(:checked) { background:var(--accent-soft); border-color:var(--accent-line); }
+.wq-card .wq-avatar { position:relative; display:grid; place-items:center; grid-column:2; width:42px; height:42px; background:var(--surface-subtle); border-radius:8px; font-size:12px; }
+.wq-card img { position:absolute; inset:0; width:42px; height:42px; border-radius:8px; object-fit:cover; background:var(--surface-subtle); }
+.wq-card span { grid-column:3; min-width:0; }
+.wq-card strong,.wq-card small { display:block; font-size:12px; line-height:1.6; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.wq-card small { font-size:11px; color:var(--ink-secondary); }
 :root,
 html[data-theme="light"] {
   color-scheme: light;

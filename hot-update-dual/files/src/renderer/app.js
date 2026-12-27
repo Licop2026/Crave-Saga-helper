@@ -63,9 +63,9 @@ function loadRingAvatar(imgEl, fallbackEl, url) {
   imgEl.hidden = true;
   if (fallbackEl) fallbackEl.hidden = false;
   window.helperApi
-    .getAssetIcon(url)
+    .getAssetIcon(url, latestState?.config?.activeSlot)
     .then((dataUrl) => {
-      ringAvatarCache.set(url, dataUrl || '');
+      if (dataUrl) ringAvatarCache.set(url, dataUrl);
       if (imgEl.dataset.iconUrl !== url) return;
       if (dataUrl) {
         imgEl.src = dataUrl;
@@ -270,6 +270,7 @@ function switchTab(tabKey, persist = true) {
     switchPushSubTab('mining');
   }
   if (persist) {
+    if (target === 'push' && latestState) renderWeaponQuestPanel(latestState);
     window.helperApi.updateConfig({ activeTab: target });
   }
   if (
@@ -1545,8 +1546,11 @@ function renderState(state) {
     }
   }
   if ($('cn-stats-hint') && state.i18nStats) {
-    $('cn-stats-hint').textContent = `离线 ${state.i18nStats.dictCount} · 缓存 ${state.i18nStats.cacheCount}`;
+    const offCnt = Number(state.i18nStats.officialDictCount || 0);
+    const offPart = offCnt > 0 ? ` · 官译 ${offCnt}` : '';
+    $('cn-stats-hint').textContent = `离线 ${state.i18nStats.dictCount}${offPart} · 缓存 ${state.i18nStats.cacheCount}`;
   }
+  renderWeaponQuestPanel(state);
   if ($('opt-assetCacheEnabled')) {
     $('opt-assetCacheEnabled').checked = config.assetCacheEnabled !== false;
   }
@@ -1957,6 +1961,30 @@ $('btn-cn-save').addEventListener('click', async () => {
   });
 });
 $('btn-cn-clear-cache').addEventListener('click', () => window.helperApi.clearI18nCache());
+if ($('btn-cn-sync-official')) {
+  $('btn-cn-sync-official').addEventListener('click', async () => {
+    const btn = $('btn-cn-sync-official');
+    const prevText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '同步中…';
+    try {
+      const res = await window.helperApi.syncOfficialI18n();
+      if (res && res.ok) {
+        btn.textContent = `已同步 ${res.officialDictCount} 条`;
+      } else {
+        btn.textContent = '需先登录台服';
+        if (res && res.error) window.alert(res.error);
+      }
+    } catch {
+      btn.textContent = '同步失败';
+    } finally {
+      setTimeout(() => {
+        btn.textContent = prevText;
+        btn.disabled = false;
+      }, 2200);
+    }
+  });
+}
 $('opt-assetCacheEnabled').addEventListener('change', (e) => {
   window.helperApi.updateConfig({ assetCacheEnabled: e.target.checked });
 });
@@ -2640,14 +2668,217 @@ $('btn-deck-save-preset').addEventListener('click', () => {
     .catch((err) => showDeckErrorInUi('保存本地预设失败', err && err.message ? err.message : String(err)));
 });
 
-// Push / Mining sub-tab switcher
-function switchPushSubTab(sub) {
-  const isMining = sub === 'mining';
-  if ($('subtab-quest')) $('subtab-quest').setAttribute('aria-selected', String(!isMining));
-  if ($('subtab-mining')) $('subtab-mining').setAttribute('aria-selected', String(isMining));
-  if ($('subpanel-quest')) $('subpanel-quest').hidden = isMining;
-  if ($('subpanel-mining')) $('subpanel-mining').hidden = !isMining;
+let weaponQuestSignature = '';
+let weaponQuestOwner = '';
+let weaponMode = 'farm';
+const weaponSelection = new Set();
+let weaponRows = [];
+let weaponImages;
+let weaponLoad = null;
+let weaponLoadError = '';
+
+function canLoadWeapons(state) {
+  return !!(state.engine?.connected && state.engine?.place?.inGame && !state.runningState?.running);
 }
+
+async function loadWeaponRoles() {
+  if (!latestState || weaponLoad || !canLoadWeapons(latestState)) return;
+  const request = {};
+  weaponLoad = request;
+  weaponLoadError = '';
+  $('wq-message').textContent = '';
+  weaponControls(latestState);
+  try {
+    const result = await window.helperApi.scanWeaponQuests(getActiveSlotFromConfig(latestState.config));
+    if (!result?.ok) throw new Error(result?.error || '读取失败');
+  } catch (err) {
+    if (weaponLoad === request) weaponLoadError = (err.message || '读取失败') + '，请点刷新重试';
+  } finally {
+    if (weaponLoad === request) {
+      weaponLoad = null;
+      weaponControls(latestState);
+    }
+  }
+}
+
+function weaponControls(state) {
+  const first = weaponMode === 'first';
+  const ready = canLoadWeapons(state) && !weaponLoad;
+  const amount = weaponSelection.size;
+  $('wq-selection-count').textContent = amount ? '已选 ' + amount + ' 位' : '点击头像或卡片，可多选';
+  const status = $('wq-load-status');
+  status.textContent = weaponLoad ? '正在读取角色和碎片…' : weaponLoadError ||
+    (state.weaponQuestOverview ? '' : state.runningState?.running ? '当前任务结束后读取角色' : '进入游戏后自动读取角色');
+  status.hidden = !status.textContent;
+  const run = $('btn-run-weapon-quest');
+  run.disabled = !ready || !amount;
+  run.textContent = (first ? '首通拿石' : '扫荡碎片') + (amount ? ' · 已选 ' + amount + ' 位' : '');
+  $('btn-scan-weapon-quests').disabled = !ready;
+  $('wq-select-all').disabled = !weaponRows.length || !ready;
+  $('wq-select-all').textContent = amount && amount === weaponRows.length ? '取消全选' : '全选当前';
+  $('weapon-stages-cnt').textContent = weaponRows.length + ' 位';
+  $('wq-target').hidden = $('wq-ticket-row').hidden = first;
+  $('wq-first').setAttribute('aria-pressed', String(first));
+  $('wq-farm').setAttribute('aria-pressed', String(!first));
+  $('wq-max-runs').max = first ? '100' : '200';
+  $('wq-hint').textContent = first
+    ? '从低难度开始，只打未首通且可挑战的关卡。奖励以游戏结算为准，失败即停。'
+    : '只扫已通关的最高可用难度。提交前复核碎片，不自动兑换。次数上限由所选角色共用。';
+}
+
+function renderWeaponQuestPanel(state) {
+  if (!$('wq-list')) return;
+  const owner = [getActiveSlotFromConfig(state.config), state.activeEdition, state.engine?.player?.accountFingerprint].join(':');
+  if (owner !== weaponQuestOwner) {
+    weaponQuestOwner = owner;
+    weaponMode = 'farm';
+    weaponSelection.clear();
+    $('wq-use-ap-potion').checked = $('wq-allow-skip-tickets').checked = false;
+    $('wq-max-runs').value = '10';
+    $('wq-ap-reserve').value = String(state.config.options?.apReserve ?? 0);
+    $('wq-max-ap-potions').value = '3';
+    $('wq-attr').value = '0';
+    $('wq-target').value = 'missing';
+    weaponLoad = null;
+    weaponLoadError = '';
+    $('wq-message').textContent = '';
+  }
+  const ov = state.weaponQuestOverview;
+  const attr = Number($('wq-attr').value);
+  if (!ov && !weaponLoadError && !$('panel-push')?.hidden && !$('subpanel-weapon')?.hidden) {
+    void loadWeaponRoles();
+  }
+  const includeExchanged = $('wq-target').value === 'stock';
+  const sig = JSON.stringify([owner, weaponMode, attr, includeExchanged, ov?.areas]);
+  if (sig !== weaponQuestSignature) {
+    weaponQuestSignature = sig;
+    weaponSelection.clear();
+    weaponImages?.disconnect();
+    const list = $('wq-list');
+    list.replaceChildren();
+    const first = weaponMode === 'first';
+    const entries = ov?.areas || [];
+    $('weapon-areas-cnt').textContent = ov ? entries.length + ' 个' : '--';
+    weaponRows = entries.filter(a => {
+      if (!a.unitId || !a.equipmentId || (attr && attr !== a.attrCode)) return false;
+      if (!first && (!Number.isInteger(a.count) || a.count >= 100 || (!includeExchanged && a.exchanged !== false))) return false;
+      return a.stages.some(s => s.cleared !== first && s.playable && s.remainCount !== null && s.remainCount !== 0);
+    });
+    if (ov && !weaponRows.length) {
+      const tip = document.createElement('p');
+      tip.textContent = !first && entries.some(a=>a.exchanged == null || a.count == null)
+        ? '没有匹配的关卡。部分库存或兑换记录未知，请进入碎片商店后重新扫描。'
+        : '当前没有匹配且可挑战的关卡，请调整筛选或刷新次数。';
+      list.append(tip);
+    }
+    if (typeof IntersectionObserver !== 'undefined') {
+      weaponImages = new IntersectionObserver(items => {
+        for (const entry of items) if (entry.isIntersecting && entry.target.isConnected) {
+          weaponImages.unobserve(entry.target);
+          loadRingAvatar(entry.target, null, entry.target.dataset.src);
+        }
+      }, {root:list,rootMargin:'80px'});
+    }
+    for (const a of weaponRows) {
+      const row = document.createElement('label');
+      row.className = 'wq-card';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.dataset.area = String(a.areaId);
+      check.addEventListener('change', () => {
+        if (check.checked) weaponSelection.add(a.areaId);
+        else weaponSelection.delete(a.areaId);
+        weaponControls(latestState);
+      });
+      const info = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = [a.attr, a.displayName || a.name, a.owned === false ? '未持有' : ''].filter(Boolean).join(' · ');
+      const sub = document.createElement('small');
+      const shop = a.exchanged == null ? '兑换未知' : a.exchanged ? '已兑换' : '未兑换';
+      sub.textContent = [a.weaponName, shop, (a.count ?? '?') + '/100'].filter(Boolean).join(' · ');
+      const stage = document.createElement('small');
+      const stages = a.stages.filter(s=>s.cleared !== first && s.playable && s.remainCount !== null && s.remainCount !== 0);
+      const next = first ? stages[stages.length - 1] : stages[0];
+      stage.textContent = next.stageName + ' · ' + next.apCost + ' AP' + (next.remainCount >= 0 ? ' · 余 ' + next.remainCount : '');
+      info.append(title,sub,stage);
+      const avatar = document.createElement('img');
+      avatar.alt = a.attr || '头像';
+      avatar.dataset.src = a.icon;
+      const badge = document.createElement('span');
+      badge.className = 'wq-avatar';
+      badge.textContent = (a.displayName || a.name || a.attr || '角').slice(0,1);
+      avatar.hidden = true;
+      badge.append(avatar);
+      row.append(check,badge,info);
+      list.append(row);
+      if (a.icon) {
+        if (weaponImages) weaponImages.observe(avatar);
+        else loadRingAvatar(avatar,null,a.icon);
+      }
+    }
+  }
+  weaponControls(state);
+}
+
+for (const id of ['wq-attr','wq-target']) {
+  $(id)?.addEventListener('change', () => renderWeaponQuestPanel(latestState));
+}
+for (const mode of ['first','farm']) $('wq-'+mode)?.addEventListener('click', () => {
+  if (weaponMode === mode) return;
+  weaponMode = mode;
+  $('wq-use-ap-potion').checked = $('wq-allow-skip-tickets').checked = false;
+  if (mode === 'first') $('wq-max-runs').value = String(Math.min(100,Number($('wq-max-runs').value)||10));
+  $('wq-message').textContent = '';
+  renderWeaponQuestPanel(latestState);
+});
+$('wq-select-all')?.addEventListener('click', () => {
+  const all = weaponSelection.size !== weaponRows.length;
+  weaponSelection.clear();
+  for (const el of $('wq-list').querySelectorAll('input')) {
+    el.checked = all;
+    if (all) weaponSelection.add(Number(el.dataset.area));
+  }
+  weaponControls(latestState);
+});
+
+// Push / Weapon / Mining sub-tab switcher
+function switchPushSubTab(sub) {
+  const target = sub === 'mining' ? 'mining' : sub === 'weapon' ? 'weapon' : 'quest';
+  if ($('subtab-quest')) $('subtab-quest').setAttribute('aria-selected', String(target === 'quest'));
+  if ($('subtab-weapon')) $('subtab-weapon').setAttribute('aria-selected', String(target === 'weapon'));
+  if ($('subtab-mining')) $('subtab-mining').setAttribute('aria-selected', String(target === 'mining'));
+  if ($('subpanel-quest')) $('subpanel-quest').hidden = target !== 'quest';
+  if ($('subpanel-weapon')) $('subpanel-weapon').hidden = target !== 'weapon';
+  if ($('subpanel-mining')) $('subpanel-mining').hidden = target !== 'mining';
+  if (target === 'weapon' && latestState) renderWeaponQuestPanel(latestState);
+}
+
+if ($('subtab-weapon')) $('subtab-weapon').addEventListener('click', () => switchPushSubTab('weapon'));
+$('btn-scan-weapon-quests')?.addEventListener('click', loadWeaponRoles);
+$('btn-run-weapon-quest')?.addEventListener('click', async () => {
+  const targets = weaponRows.filter(a=>weaponSelection.has(a.areaId))
+    .map(({areaId,unitId,equipmentId})=>({areaId,unitId,equipmentId}));
+  if (weaponLoad || !targets.length || latestState.runningState?.running) return;
+  const owner = weaponQuestOwner;
+  const first = weaponMode === 'first';
+  const opts = {
+    targets, mode:weaponMode, owner:latestState.engine.player?.accountFingerprint,
+    includeExchanged:$('wq-target').value === 'stock',
+    maxRuns:Math.max(1,Math.min(first?100:200, Math.floor(Number($('wq-max-runs').value)||1))),
+    apReserve:Math.max(0,Math.min(900,Number($('wq-ap-reserve').value)||0)),
+    useApPotion:$('wq-use-ap-potion').checked,
+    maxApPotions:Math.max(0,Math.min(999,Number($('wq-max-ap-potions').value)||0)),
+    allowSkipTickets:!first && $('wq-allow-skip-tickets').checked,
+  };
+  $('wq-message').textContent = '';
+  $('btn-run-weapon-quest').disabled = true;
+  try {
+    const result = await window.helperApi.runWeaponQuest(opts, getActiveSlotFromConfig(latestState.config));
+    if (owner === weaponQuestOwner) $('wq-message').textContent = result?.error || result?.result?.summary || '';
+  } catch (err) {
+    if (owner === weaponQuestOwner) $('wq-message').textContent = err.message;
+  } finally { weaponControls(latestState); }
+});
 
 // Events Hub / Budokai sub-tab switcher
 function switchEventsSubTab(sub) {

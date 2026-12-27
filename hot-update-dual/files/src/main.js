@@ -26,6 +26,7 @@ const { createUpdater, getRuntimeInfo, markRuntimeHealthy } = require('./updater
 const { createAssetCacheManager } = require('./asset-cache');
 const { classifyFault, createRunBudget, buildActionPreview } = require('./safety-guard');
 const { evaluateRingBatch, computeBatchOvershoot, compareRingAbilities } = require('./ring-matcher');
+const { toSimplifiedZh } = require('./zh-convert');
 const {
   EXACT_DICT,
   REGEX_RULES,
@@ -306,9 +307,86 @@ function getTranslationCachePath() {
 }
 
 let customGlossary = {};
+let twOfficialMasters = null;
+let officialJpZhDict = {};
 
 function getCustomGlossaryPath() {
   return path.join(app.getPath('userData'), 'custom-glossary.json');
+}
+
+function getTwOfficialMastersPath() {
+  return path.join(app.getPath('userData'), 'tw-official-masters.json');
+}
+
+function getOfficialJpZhDictPath() {
+  return path.join(app.getPath('userData'), 'official-jp-zh-dict.json');
+}
+
+function writeJsonAtomicSafe(filePath, data) {
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadOfficialI18nData() {
+  try {
+    const rawTw = JSON.parse(fs.readFileSync(getTwOfficialMastersPath(), 'utf8'));
+    if (rawTw && typeof rawTw === 'object' && rawTw.tables && typeof rawTw.tables === 'object') {
+      twOfficialMasters = rawTw;
+    }
+  } catch {}
+  try {
+    const rawDict = JSON.parse(fs.readFileSync(getOfficialJpZhDictPath(), 'utf8'));
+    if (rawDict && typeof rawDict === 'object' && !Array.isArray(rawDict)) {
+      officialJpZhDict = rawDict;
+    }
+  } catch {}
+}
+
+function alignOfficialJpZhFromTables(jpTables, twTables) {
+  if (!jpTables || !twTables) return 0;
+  let added = 0;
+  const next = { ...officialJpZhDict };
+  for (const [tableName, jpMap] of Object.entries(jpTables)) {
+    const twMap = twTables[tableName];
+    if (!jpMap || !twMap || typeof jpMap !== 'object' || typeof twMap !== 'object') continue;
+    for (const [id, jpRaw] of Object.entries(jpMap)) {
+      const twRaw = twMap[id];
+      if (!jpRaw || !twRaw) continue;
+      const jpKey = String(jpRaw).trim();
+      const zhVal = toSimplifiedZh(String(twRaw).trim());
+      if (!jpKey || !zhVal || jpKey === zhVal) continue;
+      if (next[jpKey] !== zhVal) {
+        next[jpKey] = zhVal;
+        added++;
+      }
+    }
+  }
+  if (added > 0) {
+    officialJpZhDict = next;
+    writeJsonAtomicSafe(getOfficialJpZhDictPath(), officialJpZhDict);
+    // Upgrade any previously machine-translated cache entries with official TW/CN translations!
+    let upgradedCache = 0;
+    for (const [jpKey, zhVal] of Object.entries(officialJpZhDict)) {
+      if (translationCache[jpKey] && translationCache[jpKey] !== zhVal) {
+        translationCache[jpKey] = zhVal;
+        upgradedCache++;
+      }
+    }
+    if (upgradedCache > 0) scheduleSaveTranslationCache();
+    i18nConfigRevision++;
+  }
+  return added;
+}
+
+function getMergedExactDict() {
+  return { ...EXACT_DICT, ...officialJpZhDict, ...customGlossary };
 }
 
 function loadCustomGlossary() {
@@ -347,6 +425,7 @@ function saveCustomGlossary(nextMap) {
 
 function loadTranslationCache() {
   loadCustomGlossary();
+  loadOfficialI18nData();
   try {
     const raw = JSON.parse(fs.readFileSync(getTranslationCachePath(), 'utf8'));
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -733,10 +812,10 @@ async function syncI18nToSlot(slotId, force = false) {
   }
   try {
     const payload = {
-      // TW client is natively Traditional Chinese; runtime JP->CN i18n automatically applies ONLY to JP slots
+      // TW client is natively Chinese; runtime JP->CN i18n automatically applies ONLY to JP slots
       enabled: Boolean(isJpSlot && config.cnPatchEnabled),
       autoTranslate: isJpSlot && config.cnProvider !== 'offline',
-      exactDict: EXACT_DICT,
+      exactDict: getMergedExactDict(),
       regexRules: REGEX_RULES,
       cache: translationCache,
       resetPending: force,
@@ -1369,6 +1448,8 @@ function resetSlotModuleCaches(slotId) {
   ctx.ringOverview = null;
   ctx.deckOverview = null;
   ctx.scoreAttackOverview = null;
+  ctx.weaponQuestOverview = null;
+  ctx.wikiAssetOrigin = '';
 }
 
 function beginSlotModuleQuery(slotId, field) {
@@ -1455,8 +1536,11 @@ function buildPublicState() {
     ringOverview: activeCtx.ringOverview,
     deckOverview: activeCtx.deckOverview,
     scoreAttackOverview: activeCtx.scoreAttackOverview,
+    weaponQuestOverview: activeCtx.weaponQuestOverview || null,
     i18nStats: {
       dictCount: Object.keys(EXACT_DICT).length + REGEX_RULES.length,
+      officialDictCount: Object.keys(officialJpZhDict).length,
+      twMastersCount: Number((twOfficialMasters && twOfficialMasters.totalEntries) || 0),
       cacheCount: Object.keys(translationCache).length,
       customGlossaryCount: Object.keys(customGlossary).length,
     },
@@ -1839,7 +1923,7 @@ async function findGameClientFrameAsync(slotId) {
         try {
           const parsed = new URL(u);
           ctx.detectedGameFrameOrigin = parsed.origin;
-          if (!allowedWikiAssetOrigin) allowedWikiAssetOrigin = parsed.origin;
+          if (!ctx.wikiAssetOrigin) ctx.wikiAssetOrigin = parsed.origin;
         } catch {}
         if (assetCache && typeof assetCache.registerAssetHost === 'function') {
           assetCache.registerAssetHost(u);
@@ -2090,7 +2174,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.3")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.4")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -2205,6 +2289,10 @@ async function pollSingleSlotState(slotId) {
         if (config && config.cnPatchEnabled && config.cnProvider !== 'offline') {
           void pumpSlotTranslations(slotId);
         }
+      }
+      if (snap.place && snap.place.inGame && ctx.officialI18nSyncedFrame !== frame) {
+        ctx.officialI18nSyncedFrame = frame;
+        void maybeAutoSyncOfficialI18n(slotId);
       }
     }
   } catch {
@@ -2757,7 +2845,7 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
         });
         const result = await execInEngine(slotId, `window.__CS_HELPER__.runTask(${JSON.stringify(key)}, ${payload})`);
         consecutiveErrors = 0;
-        if (key === 'eventBoxGacha' && ['partial', 'needs_selection', 'unconfirmed', 'stopped'].includes(result?.status)) {
+        if (['eventDailyQuests', 'eventBoxGacha'].includes(key) && ['partial', 'needs_selection', 'unconfirmed', 'stopped'].includes(result?.status)) {
           rs.taskStatuses[key] = result.status;
           addLog('warn', `${title}：${result.summary}`, slotId);
           if (result.details) addLog('info', `└ 明细：${result.details}`, slotId);
@@ -3007,7 +3095,7 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
 /**
  * 3) Mainline & Event Quest Auto-Push Orchestrator (Per-Slot Independent!)
  */
-async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) {
+async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, weapon = null) {
   const rs = slots[slotId].runningState;
   const scopedEventId =
     fromEventHub && extra && Number.isSafeInteger(Number(extra.eventId)) && Number(extra.eventId) > 0
@@ -3017,7 +3105,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) 
     fromEventHub && extra && Number.isFinite(Number(extra.maxStages)) && Number(extra.maxStages) > 0
       ? Math.max(1, Math.min(100, Math.floor(Number(extra.maxStages))))
       : null;
-  const eventOverrides = fromEventHub
+  const eventOverrides = weapon ? {
+    pushTarget: 'weapon_first', targets: weapon.targets, pushMaxStages: weapon.maxRuns,
+    apReserve: weapon.apReserve, pushUseApPotion: weapon.useApPotion, pushMaxApPotions: weapon.maxApPotions,
+  } : fromEventHub
     ? {
         pushTarget: 'event',
         eventHubOnly: true,
@@ -3027,7 +3118,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) 
     : {};
   const opts = { ...getSlotProfile(slotId).options, ...eventOverrides };
   const maxStages = Math.max(1, Math.min(100, Number(opts.pushMaxStages) || 15));
-  const modeLabel =
+  const modeLabel = weapon ? '武器关首通' :
     opts.pushTarget === 'main_hard'
       ? '主线 HARD'
       : opts.pushTarget === 'event'
@@ -3036,7 +3127,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) 
 
   beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
 
-  const budgetState = { apPotionsUsed: 0 };
+  const budgetState = { apPotionsUsed: 0, ...(weapon ? {cleared:[]} : {}) };
   let stagesCleared = 0;
   let storiesRead = 0;
   let storyGems = 0;
@@ -3064,8 +3155,8 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) 
         ...opts,
         ...liveOpts,
         ...eventOverrides,
-        pushUseApPotion: Boolean(opts.pushUseApPotion !== false && liveOpts.pushUseApPotion !== false),
-        pushMaxApPotions: Math.min(
+        pushUseApPotion: weapon ? weapon.useApPotion : Boolean(opts.pushUseApPotion !== false && liveOpts.pushUseApPotion !== false),
+        pushMaxApPotions: weapon ? weapon.maxApPotions : Math.min(
           Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
           Math.max(0, Math.floor(Number(liveOpts.pushMaxApPotions ?? 5) || 0))
         ),
@@ -3142,6 +3233,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) 
           break;
         }
 
+        if (weapon) budgetState.cleared.push(step.stageId);
         stagesCleared++;
         addLog('success', `✅ 通关「${step.stageName}」（已完成 ${stagesCleared}/${maxStages} 战）`, slotId);
         await humanizedSleep(slotId, 550, 1100, 2400);
@@ -5444,6 +5536,191 @@ ipcMain.handle('helper:compare-ring-abilities', (_event, oldAbility, newAbility)
   return compareRingAbilities(oldAbility, newAbility);
 });
 
+async function maybeAutoSyncOfficialI18n(slotId) {
+  try {
+    const region = getSlotRegion(slotId);
+    const frame = findGameClientFrame(slotId);
+    if (!frame) return;
+    if (region === 'tw') {
+      const exported = await frame
+        .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.exportMasterTextById ? window.__CS_HELPER__.exportMasterTextById() : null', true)
+        .catch(() => null);
+      if (exported && exported.tables && exported.totalEntries > 0) {
+        twOfficialMasters = { updatedAt: Date.now(), totalEntries: exported.totalEntries, tables: exported.tables };
+        writeJsonAtomicSafe(getTwOfficialMastersPath(), twOfficialMasters);
+        for (const sid of ALL_SLOTS) {
+          if (getSlotRegion(sid) === 'jp' && slots[sid].engine && slots[sid].engine.connected) {
+            const jpFrame = findGameClientFrame(sid);
+            if (!jpFrame) continue;
+            const jpExp = await jpFrame
+              .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.exportMasterTextById ? window.__CS_HELPER__.exportMasterTextById() : null', true)
+              .catch(() => null);
+            if (jpExp && jpExp.tables) {
+              const added = alignOfficialJpZhFromTables(jpExp.tables, twOfficialMasters.tables);
+              if (added > 0) {
+                await syncI18nToSlot(sid, true);
+                addLog('success', `📖 已自动从国际/台服同步官译词条 +${added} 条（累计 ${Object.keys(officialJpZhDict).length} 条官译覆盖机翻）`, sid);
+                pushState();
+              }
+            }
+          }
+        }
+      }
+    } else if (region === 'jp' && twOfficialMasters && twOfficialMasters.tables) {
+      const jpExp = await frame
+        .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.exportMasterTextById ? window.__CS_HELPER__.exportMasterTextById() : null', true)
+        .catch(() => null);
+      if (jpExp && jpExp.tables) {
+        const added = alignOfficialJpZhFromTables(jpExp.tables, twOfficialMasters.tables);
+        if (added > 0) {
+          await syncI18nToSlot(slotId, true);
+          addLog('success', `📖 已自动对照台服官译库同步 +${added} 条官译词条（累计 ${Object.keys(officialJpZhDict).length} 条）`, slotId);
+          pushState();
+        }
+      }
+    }
+  } catch {}
+}
+
+ipcMain.handle('helper:sync-official-i18n', async () => {
+  let twUpdated = 0;
+  let alignedAdded = 0;
+  for (const sid of ALL_SLOTS) {
+    if (getSlotRegion(sid) !== 'tw') continue;
+    const frame = findGameClientFrame(sid);
+    if (!frame) continue;
+    try {
+      await ensureEngineBridgeInjected(frame);
+      const exported = await frame.executeJavaScript('window.__CS_HELPER__.exportMasterTextById()', true);
+      if (exported && exported.tables && exported.totalEntries > 0) {
+        twOfficialMasters = { updatedAt: Date.now(), totalEntries: exported.totalEntries, tables: exported.tables };
+        writeJsonAtomicSafe(getTwOfficialMastersPath(), twOfficialMasters);
+        twUpdated = exported.totalEntries;
+        break;
+      }
+    } catch {}
+  }
+  if (!twOfficialMasters || !twOfficialMasters.tables) {
+    return {
+      ok: false,
+      error: '请先在任意槽位登录并进入一次台服/国际服主页，助手将自动提取官方简体词库后再同步至日服。',
+    };
+  }
+  for (const sid of ALL_SLOTS) {
+    if (getSlotRegion(sid) !== 'jp') continue;
+    const frame = findGameClientFrame(sid);
+    if (!frame) continue;
+    try {
+      await ensureEngineBridgeInjected(frame);
+      const jpExp = await frame.executeJavaScript('window.__CS_HELPER__.exportMasterTextById()', true);
+      if (jpExp && jpExp.tables) {
+        alignedAdded += alignOfficialJpZhFromTables(jpExp.tables, twOfficialMasters.tables);
+        await syncI18nToSlot(sid, true);
+      }
+    } catch {}
+  }
+  const totalOfficial = Object.keys(officialJpZhDict).length;
+  addLog(
+    'success',
+    `📖 官译词库同步完成：台服官译底库 ${twOfficialMasters.totalEntries || twUpdated} 条，本次新增对齐 ${alignedAdded} 条，日服生效官译共 ${totalOfficial} 条`
+  );
+  pushState();
+  return {
+    ok: true,
+    twMastersCount: twOfficialMasters.totalEntries || twUpdated,
+    alignedAdded,
+    officialDictCount: totalOfficial,
+  };
+});
+
+async function refreshWeaponOverview(target) {
+  const token = beginSlotModuleQuery(target, 'weaponQuestOverview');
+  const overview = await execInEngine(target, 'window.__CS_HELPER__.getWeaponQuestOverview()');
+  if (!overview || !commitSlotModuleCache(token, overview)) return null;
+  if (getSlotRegion(target) === 'jp') {
+    const names = wikiUnitNames({characters:overview.areas});
+    for (const row of overview.areas || []) row.displayName = names[row.name] || translationCache[row.name] || row.name;
+  }
+  pushState();
+  return overview;
+}
+
+ipcMain.handle('helper:scan-weapon-quests', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId);
+  if (slots[target].runningState.running) return {ok:false, error:'请等待当前任务结束'};
+  try {
+    const overview = await refreshWeaponOverview(target);
+    return {ok:Boolean(overview), overview};
+  } catch (err) {
+    const msg = (err && err.message) || String(err);
+    addLog('error', `扫描武器关卡失败：${msg}`, target);
+    return { ok: false, error: msg };
+  }
+});
+
+ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) => {
+  const target = normalizeSlotId(slotId);
+  const first = payload.mode === 'first';
+  const targets = Array.isArray(payload.targets) ? payload.targets.map(t => ({
+    areaId:Number(t.areaId), unitId:Number(t.unitId), equipmentId:Number(t.equipmentId),
+  })).filter(t => [t.areaId,t.unitId,t.equipmentId].every(n=>Number.isSafeInteger(n) && n>0)) : null;
+  if (slots[target].runningState.running) return {ok:false, error:'当前账号正在运行其他任务'};
+  if (!targets?.length || (!first && payload.mode !== 'farm')) return {ok:false,error:'请先选择模式和角色'};
+  if (target !== normalizeSlotId(config.activeSlot) || !slots[target].weaponQuestOverview ||
+      !payload.owner || payload.owner !== slots[target].engine?.player?.accountFingerprint) {
+    return {ok:false,error:'账号已变更，请重新扫描'};
+  }
+  const profOpts = getSlotProfile(target).options || {};
+  const reqMaxAp = Math.max(0, Math.floor(Number(payload.maxApPotions ?? profOpts.maxApPotions ?? 0) || 0));
+  const budget = createRunBudget(profOpts);
+  const effMaxAp = budget.effectiveCap('apPotions', reqMaxAp);
+  const runCapTickets = budget.caps.skipTickets;
+  const runOpts = {
+      targets, includeExchanged:payload.includeExchanged === true,
+      stageId: Math.max(0, Math.floor(Number(payload.stageId) || 0)),
+      areaId: Math.max(0, Math.floor(Number(payload.areaId) || 0)),
+      maxRuns: Math.max(1, Math.min(200, Math.floor(Number(payload.maxRuns) || 10))),
+      apReserve: Math.max(0, Math.floor(Number(payload.apReserve ?? profOpts.apReserve ?? 0) || 0)),
+      allowSkipTickets: Boolean(payload.allowSkipTickets),
+      useApPotion: Boolean(payload.useApPotion),
+      maxApPotions: effMaxAp,
+      runMaxSkipTickets: runCapTickets,
+      deckId: Math.max(0, Math.floor(Number(payload.deckId ?? profOpts.deckId ?? 0) || 0)),
+    };
+  const refresh = async () => {
+    if (slots[target].runningState.running || slots[target].engine?.player?.accountFingerprint !== payload.owner) return;
+    await refreshWeaponOverview(target).catch(() => { slots[target].weaponQuestOverview = null; pushState(); });
+  };
+  if (first) {
+    await executeQuestPushFlow(target, false, null, runOpts);
+    await refresh();
+    return {ok:true};
+  }
+  const result = await withSlotActionLock(target, 'weaponQuest', '正在扫荡武器碎片关卡…', async () => {
+    const gemSnap = getSlotGemSnapshot(target);
+    try {
+      const res = await execInEngine(target, `window.__CS_HELPER__.runWeaponQuestFarm(${JSON.stringify(runOpts)})`);
+      await pollSingleSlotState(target);
+      checkGemCircuitBreaker(target, gemSnap, '武器碎片扫荡');
+      if (res && res.status === 'done') {
+        addLog('success', `🗡️ 武器碎片扫荡：${res.summary}`, target);
+        if (res.details) addLog('info', `└ 明细：${res.details}`, target);
+      } else {
+        addLog(res?.status === 'unconfirmed' || res?.status === 'stopped' ? 'warn' : 'skip', `🗡️ 武器碎片扫荡：${(res && res.summary) || '未执行'}`, target);
+      }
+      return { ok: true, result: res };
+    } catch (err) {
+      const msg = (err && err.message) || String(err);
+      checkFatalErrorAndPause(target, msg, '武器碎片扫荡');
+      addLog('error', `武器碎片扫荡失败：${msg}`, target);
+      return {ok:false, error:msg};
+    }
+  });
+  await refresh();
+  return result;
+
+});
+
 ipcMain.handle('helper:get-custom-glossary', () => {
   return { ok: true, glossary: { ...customGlossary } };
 });
@@ -5680,12 +5957,38 @@ ipcMain.handle('wiki:get-meta', () => {
     activeSlot: normalizeSlotId(config && config.activeSlot),
     slot2Active: Boolean(slots[2].view && !slots[2].view.webContents.isDestroyed()),
     slot3Active: Boolean(slots[3].view && !slots[3].view.webContents.isDestroyed()),
-    dict: EXACT_DICT,
+    dict: getMergedExactDict(),
     cache: translationCache,
   };
 });
 
-let allowedWikiAssetOrigin = '';
+// Keep synthesized names local to this snapshot. A later official full name takes precedence.
+function wikiUnitNames(data) {
+  const dict = getMergedExactDict();
+  const names = Object.create(null);
+  const lookup = key => Object.hasOwn(dict, key) ? dict[key] : '';
+  for (const unit of [...(data?.characters || []), ...(data?.summons || [])]) {
+    const raw = String(unit?.name || '').trim();
+    if (!raw || names[raw]) continue;
+    const key = raw.normalize('NFKC').replace(/\s+/g, ' ');
+    const full = lookup(raw) || lookup(key);
+    if (full) {
+      names[raw] = full;
+      continue;
+    }
+    // JP variants often add a new title to an existing translated unit name.
+    const fields = key.split(' ');
+    for (let i = 1; i < fields.length; i++) {
+      const base = fields.slice(i).join(' ');
+      const name = lookup(base);
+      if (!name || name === base) continue;
+      const title = fields.slice(0, i).join(' ');
+      names[raw] = (lookup(title) || toSimplifiedZh(title)) + ' ' + name;
+      break;
+    }
+  }
+  return names;
+}
 
 ipcMain.handle('wiki:get-data', async (_event, slotId) => {
   const target = normalizeSlotId(slotId);
@@ -5693,7 +5996,7 @@ ipcMain.handle('wiki:get-data', async (_event, slotId) => {
     const data = await execInEngine(target, 'window.__CS_HELPER__.getWikiData()');
     if (data && data.assetHostUrl) {
       try {
-        allowedWikiAssetOrigin = new URL(data.assetHostUrl).origin;
+        slots[target].wikiAssetOrigin = new URL(data.assetHostUrl).origin;
       } catch {}
     }
     if (data && data.account) {
@@ -5709,7 +6012,11 @@ ipcMain.handle('wiki:get-data', async (_event, slotId) => {
     const history = (loadAssetHistory()[String(target)] || [])
       .filter((x) => x && (!x.region || x.region === region))
       .slice(-30);
-    return { ok: true, slotId: target, data, history };
+    return { ok: true, slotId: target, data, history, region,
+      unitNames: region === 'jp' ? wikiUnitNames(data) : {},
+      autoTranslateNames: region === 'jp' && config.cnPatchEnabled && config.cnProvider === 'free',
+      canTranslate: config.cnProvider !== 'offline',
+    };
   } catch (err) {
     return { ok: false, slotId: target, error: err.message || String(err) };
   }
@@ -5849,14 +6156,18 @@ ipcMain.handle('wiki:find-drops', async (_event, slotId, itemType, itemId) => {
   }
 });
 
-ipcMain.handle('wiki:translate-texts', async (_event, texts) => {
+ipcMain.handle('wiki:translate-texts', async (_event, texts, options) => {
+  if (options?.automatic && (!config.cnPatchEnabled || config.cnProvider !== 'free')) {
+    return { ok: false, map: {}, newlyTranslated: 0 };
+  }
   const list = Array.isArray(texts) ? [...new Set(texts.map((x) => String(x || '').trim()).filter(Boolean))] : [];
   if (list.length === 0) return { ok: true, map: {}, newlyTranslated: 0 };
   const resultMap = {};
   const needFetch = [];
+  const dict = getMergedExactDict();
   for (const t of list) {
-    if (EXACT_DICT[t]) resultMap[t] = EXACT_DICT[t];
-    else if (translationCache[t]) resultMap[t] = translationCache[t];
+    if (Object.hasOwn(dict, t)) resultMap[t] = dict[t];
+    else if (Object.hasOwn(translationCache, t) && translationCache[t] !== t) resultMap[t] = translationCache[t];
     else needFetch.push(t);
   }
   if (needFetch.length > 0 && config.cnProvider === 'offline') {
@@ -5899,7 +6210,9 @@ ipcMain.handle('wiki:translate-texts', async (_event, texts) => {
 });
 
 const wikiIconCache = new Map();
-ipcMain.handle('wiki:get-icon', async (_event, rawUrl) => {
+ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId) => {
+  const target = normalizeSlotId(slotId);
+  const allowedWikiAssetOrigin = slots[target].wikiAssetOrigin;
   const url = String(rawUrl || '').trim();
   let parsed = null;
   try {
@@ -5915,29 +6228,31 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl) => {
   if (parsed.protocol !== 'https:' || !isAllowedOrigin) {
     return null;
   }
-  if (wikiIconCache.has(url)) return wikiIconCache.get(url);
+  const partition = getSlotPartition(target);
+  const cacheKey = partition + ':' + url;
+  if (wikiIconCache.has(cacheKey)) return wikiIconCache.get(cacheKey);
   try {
-    const netSession = session.fromPartition(getSlotPartition(config ? config.activeSlot : 1));
+    const netSession = session.fromPartition(partition);
     const fetchFn = netSession && typeof netSession.fetch === 'function' ? netSession.fetch.bind(netSession) : electronNet.fetch;
-    const refererOrigin = (slots[1] && slots[1].detectedGameFrameOrigin) || allowedWikiAssetOrigin || 'https://www.ero-labs.com';
+    const refererOrigin = slots[target].detectedGameFrameOrigin || allowedWikiAssetOrigin || 'https://www.ero-labs.com';
     const res = await fetchFn(url, {
       method: 'GET',
       headers: {
         Referer: `${refererOrigin}/`,
       },
     });
-    if (!res.ok) {
-      wikiIconCache.set(url, null);
-      return null;
-    }
+    if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    const mime = res.headers.get('content-type') || 'image/png';
+    const mime = (res.headers.get('content-type') || 'image/png').split(';')[0].trim();
+    if (!buf.length || /^(text\/|application\/json)/i.test(mime)) return null;
     const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+    // Large illustrations belong to the active detail view, not the thumbnail cache.
+    if (buf.length > 256 * 1024 || url.includes('/stand/')) return dataUrl;
     if (wikiIconCache.size > 1200) {
       const firstKey = wikiIconCache.keys().next().value;
       wikiIconCache.delete(firstKey);
     }
-    wikiIconCache.set(url, dataUrl);
+    wikiIconCache.set(cacheKey, dataUrl);
     return dataUrl;
   } catch {
     return null;

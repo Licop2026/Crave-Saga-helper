@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T12:09:13.417Z",
+  "publishedAt": "2026-12-27T15:06:54.924Z",
   "notes": [
-    "修复 7 项安全与稳定性问题：急停逐次检查防止继续改队/耗材、仅升级与批量洗练实时账号防串号校验、洗练预览与实际用书及库存统一核对",
-    "修复六属性建队目标校验防误覆盖、活动加成队按实际站位锁位、退出重登支持全部四个登录入口，以及抽箱中断准确区分部分完成/待选大奖/待核实状态"
+    "新增专武碎片自动扫荡功能：进入页面自动读取角色、点击卡片/头像多选、支持属性筛选/智能筛选未兑换且不足100片、99片库存上限与AP/药水/扫荡券保护",
+    "百科新增「专武碎片」页签并全面升级角色详情页：默认放大至958px双栏布局，修复长技能文本压缩立绘问题，支持滚动技能时立绘常驻与点击放大",
+    "同步修复日服独有角色翻译补全、完整立绘加载、首次挑战误跳过、扫荡确认判定及切号清空选人防串号"
   ],
   "files": {
     "package.json": {
-      "sha256": "9d02f99a509cd8e1f8894c7fb97664b7cad0ed08c16683b5f1c62a36b13a64c1",
+      "sha256": "127bd453a46441885184cb0ac0b117eb35f4791ac88b7e4bb652ab4cae000c9b",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -22,48 +23,48 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "b9bd155a9828ffa6928269e88e326b6ce4d6cc72d9d856e9ecdfb39fe5999420",
-      "size": 417693
+      "sha256": "d33af95dc0b79494e14d149b2013ae367b913d293f4145eac6384b55bf3e2ab2",
+      "size": 449639
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "a0b0f639b156cce4da8f8e6fb63fd281c4e68c54490424be06b750cb3f696f3d",
-      "size": 221551
+      "sha256": "56506ee7212176e99b0c5145f8227f1e5aede3d17c8325dcf1bad95a17916023",
+      "size": 235770
     },
     "src/preload.js": {
-      "sha256": "31115cb70a2228ef210335823ebe4751d37b55fd745b50f7fb6ea3d2f7381dca",
-      "size": 7165
+      "sha256": "466b06ba117a62f1efe24a5ec39cdf5dc1038abf3a13dab4cd5412c6c37b9d92",
+      "size": 7448
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "b30fb70b0fdc600e201f362dc10ebac37239bfe552cef37baf02d95108f8ff73",
-      "size": 146338
+      "sha256": "2d6b739ec17cc66827f8edc25a8795d23a0194f98780e6b283e75bf811fed895",
+      "size": 157214
     },
     "src/renderer/index.html": {
-      "sha256": "04778c01671bf32b8c33fbca9000f6ca82ec8a33510a468009f875999f633f80",
-      "size": 108442
+      "sha256": "eff01882dde47f54494d4492df3fbe6f7afc57c373a1eb1aa7e3f86899b8a726",
+      "size": 112244
     },
     "src/renderer/styles.css": {
-      "sha256": "555c9db9c4013034eb238ff4c204f0048c642031e9d9b203e0ebac181806c9b2",
-      "size": 53308
+      "sha256": "2a383d62df1040d5667c256ad29e4ea15fab282228f3fe7404bbab3c7e0cbae5",
+      "size": 55356
     },
     "src/renderer/wiki.css": {
-      "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
-      "size": 17243
+      "sha256": "f3a4c0db3c7c18d593cbcf945786815f346c076b08290afb49bfe4425d739d35",
+      "size": 20635
     },
     "src/renderer/wiki.html": {
-      "sha256": "9802c867d67e3a48ba6cb477f62077ae76970286f54cc3febdd056c1e00d109d",
-      "size": 6942
+      "sha256": "99440f01a0d31348754c0197817ab5c0f62b7006c0773e4ac542fc1a8f8bacb3",
+      "size": 7432
     },
     "src/renderer/wiki.js": {
-      "sha256": "5c3fe981dd6fcf3328571ee265aa770b3e089c0fb30664c7042642cabd8196b0",
-      "size": 61774
+      "sha256": "784366b10faa2f7b5558fdeb68ea63c3e010ca7be3957f07f0cd9b64f6907a87",
+      "size": 72678
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
@@ -78,12 +79,12 @@
       "size": 22781
     },
     "src/wiki-preload.js": {
-      "sha256": "5ad200e1cfadaa73f7ed4c51f1d8c77c76006c3f9a5cd60024d854883856637d",
-      "size": 1097
+      "sha256": "f4f0ee83e9d419f0f7dfae63375c401b412d9507ee6f2350512785d518e79bc6",
+      "size": 1131
     },
     "src/zh-convert.js": {
-      "sha256": "9704327966982630649b8b1a00b624a499c7d781108e8bfba00cde4430b30cad",
-      "size": 5649
+      "sha256": "585c3d511114a3f279e80be687d23d0aaf1a47b2d92b84a3ca4030a70e3df40a",
+      "size": 5667
     }
   }
 }

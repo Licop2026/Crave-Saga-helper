@@ -8,6 +8,9 @@ let currentSection = 'account';
 let wikiData = null;
 let wikiHistory = [];
 let currentDetail = null;
+let detailSeq = 0;
+let unitNames = {};
+let canTranslateWiki = false;
 let lastRenderedTexts = [];
 let compareList = []; // [{ kind, id, name }]
 let effectSearchQuery = '';
@@ -23,7 +26,9 @@ function fmt(n) {
 function trLocal(text) {
   if (!text) return '';
   const k = String(text).trim();
-  return (meta.dict && meta.dict[k]) || (meta.cache && meta.cache[k]) || k;
+  const local = unitNames[k] || meta.dict?.[k];
+  if (local && !/[\u3041-\u3096\u30a1-\u30fa]/.test(local)) return local;
+  return (meta.cache?.[k] !== k && meta.cache?.[k]) || local || k;
 }
 
 const WIKI_T2S_MAP = new Map([
@@ -111,9 +116,10 @@ function recordWikiRecent(kind, id, name) {
 }
 
 function buildIconUrl(iconPath) {
-  if (!iconPath || !wikiData || !wikiData.assetHostUrl) return '';
-  if (/^https?:\/\//i.test(iconPath)) return iconPath;
-  return `${wikiData.assetHostUrl}${iconPath}`;
+  if (!iconPath) return '';
+  if (/^https:\/\//i.test(iconPath)) return iconPath;
+  if (!wikiData?.assetHostUrl) return '';
+  return wikiData.assetHostUrl.replace(/\/?$/, '/') + iconPath.replace(/^\/+/, '');
 }
 
 async function hydrateIconContainer(boxEl) {
@@ -121,12 +127,14 @@ async function hydrateIconContainer(boxEl) {
   if (!url || boxEl.dataset.loaded === '1') return;
   boxEl.dataset.loaded = '1';
 
-  let dataUrl = iconDataCache.get(url);
-  if (dataUrl === undefined) {
-    dataUrl = await window.wikiApi.getIcon(url).catch(() => null);
-    iconDataCache.set(url, dataUrl || null);
+  const slot = currentSlot;
+  const key = slot + ':' + url;
+  let dataUrl = iconDataCache.get(key);
+  if (!dataUrl) {
+    dataUrl = await window.wikiApi.getIcon(url, slot).catch(() => null);
+    if (dataUrl) iconDataCache.set(key, dataUrl);
   }
-  if (dataUrl && boxEl.isConnected) {
+  if (dataUrl && boxEl.isConnected && slot === currentSlot && boxEl.dataset.iconUrl === url) {
     const imgEl = boxEl.querySelector('img');
     const fbEl = boxEl.querySelector('.thumb-fb');
     if (imgEl) {
@@ -189,10 +197,32 @@ function resetWikiNavCounts() {
     'nav-cnt-rings',
     'nav-cnt-items',
     'nav-cnt-events',
+    'nav-cnt-weaponPieces',
     'nav-cnt-pieces',
   ];
   for (const id of ids) {
     if ($(id)) $(id).textContent = '--';
+  }
+}
+
+// Only public unit names, never account fields. Paid translation stays opt-in.
+async function fillMissingUnitNames(seq) {
+  const names = [...new Set([...(wikiData.characters || []), ...(wikiData.summons || [])]
+    .map(u => String(u.name || '').trim())
+    .filter(n => n && /[\u3041-\u3096\u30a1-\u30fa]/.test(trLocal(n))))];
+  for (let i = 0; i < names.length && seq === wikiLoadSeq; i += 24) {
+    const batch = names.slice(i, i + 24);
+    const result = await window.wikiApi.translateTexts(batch, {automatic:true}).catch(() => null);
+    if (seq !== wikiLoadSeq || !result?.map) return;
+    for (const name of batch) {
+      const value = result.map[name];
+      if (typeof value === 'string' && value !== name && !/[<>]/.test(value)) meta.cache[name] = value;
+    }
+    if (result.ok === false) break;
+  }
+  if (names.length && seq === wikiLoadSeq) {
+    if (['characters', 'summons', 'account', 'pieces', 'events', 'weaponPieces'].includes(currentSection)) renderCurrentSection();
+    if (currentDetail) $('detail-name').textContent = trLocal(currentDetail.name);
   }
 }
 
@@ -202,6 +232,11 @@ async function loadWikiData(slotId) {
     wikiRefreshTimer = null;
   }
   const seq = ++wikiLoadSeq;
+  closeDetail();
+  detailCache.clear();
+  unitNames = {};
+  canTranslateWiki = false;
+  $('btn-wiki-translate-page').hidden = true;
   const targetSlot = slotId || currentSlot;
   currentSlot = targetSlot;
   wikiData = null;
@@ -229,6 +264,10 @@ async function loadWikiData(slotId) {
       return;
     }
     wikiData = res.data;
+    unitNames = res.unitNames || {};
+    meta.cache ||= {};
+    canTranslateWiki = res.region === 'jp' && res.canTranslate !== false;
+    $('btn-wiki-translate-page').hidden = !canTranslateWiki;
     wikiHistory = Array.isArray(res.history) ? res.history : [];
     loadedSlot = targetSlot;
     const acc = wikiData.account || {};
@@ -240,8 +279,10 @@ async function loadWikiData(slotId) {
     $('nav-cnt-rings').textContent = `${wikiData.ringEffects.length}`;
     $('nav-cnt-items').textContent = `${wikiData.items.length}`;
     if ($('nav-cnt-events')) $('nav-cnt-events').textContent = `${(wikiData.activeEvents || []).length}`;
+    $('nav-cnt-weaponPieces').textContent = String(wikiData.weaponPieces?.length || 0);
     if ($('nav-cnt-pieces')) $('nav-cnt-pieces').textContent = `${(wikiData.pieces || []).length}`;
     renderCurrentSection();
+    if (res.region === 'jp' && res.autoTranslateNames) void fillMissingUnitNames(seq);
   } finally {
     if (seq === wikiLoadSeq) {
       $('btn-wiki-refresh').disabled = false;
@@ -739,6 +780,61 @@ function renderEventsSection() {
   }
 }
 
+function renderWeaponPieces() {
+  const parent = $('wiki-content');
+  const kw = $('wiki-search').value.trim();
+  const attr = Number($('wiki-filter-attr').value);
+  const owned = $('wiki-filter-owned').value;
+  const mode = $('wiki-weapon-status').value;
+  const rows = (wikiData?.weaponPieces || []).filter(w => {
+    if (attr && w.attrCode !== attr) return false;
+    if (owned !== 'all' && w.owned !== (owned === 'owned')) return false;
+    if (kw && !matchKeyword(w.name,kw) && !matchKeyword(w.weaponName,kw)) return false;
+    if (mode === 'ready') return w.exchanged === false && w.count >= 100;
+    if (mode === 'missing') return w.exchanged === false && w.count != null && w.count < 100;
+    if (mode !== 'all') return w.unlocked === (mode === 'unlocked');
+    return true;
+  }).sort((a,b) => (b.count ?? -1) - (a.count ?? -1));
+  $('wiki-result-count').textContent = rows.length + ' 项';
+  parent.replaceChildren();
+  const grid = document.createElement('div');
+  grid.className = 'card-grid';
+  for (const w of rows) {
+    const card = document.createElement('div');
+    card.className = 'section-card wp-card';
+    for (const weapon of [false,true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const id = weapon ? w.equipmentId : w.unitId;
+      btn.disabled = !id;
+      btn.innerHTML = thumbHtml(weapon ? w.weaponIcon : w.icon, weapon ? '武' : w.attr);
+      const text = document.createElement('span');
+      const name = document.createElement('strong');
+      const subtitle = document.createElement('small');
+      name.textContent = trLocal(weapon ? w.weaponName : w.name) || '专武';
+      subtitle.textContent = weapon
+        ? [w.unlocked == null ? '解锁未知' : w.unlocked ? '已解锁' : '未解锁',
+           w.exchanged == null ? '兑换未知' : w.exchanged ? '已兑换' : '未兑换'].join(' · ')
+        : w.attr + ' · ' + (w.owned == null ? '持有未知' : w.owned ? '已持有' : '未持有');
+      text.append(name, subtitle);
+      btn.append(text);
+      btn.addEventListener('click', () => openDetail(weapon ? 'equipment' : w.kind,id));
+      card.append(btn);
+    }
+    const progress = document.createElement('progress');
+    progress.max = 100;
+    progress.value = w.count ?? 0;
+    const note = document.createElement('small');
+    note.textContent = w.count == null ? '碎片库存未知' : w.count + ' / 100 片 · ' +
+      (w.count < 100 ? '还差 ' + (100-w.count) + ' 片' : w.exchanged === false ? '已达兑换目标' : '已达目标');
+    card.append(progress,note);
+    grid.append(card);
+  }
+  if (!rows.length) grid.textContent = '暂无匹配的专武，请调整筛选或刷新数据。';
+  parent.append(grid);
+  observeLazyIcons(parent);
+}
+
 function renderPiecesSection() {
   if (!wikiData) {
     $('wiki-content').innerHTML = '<div class="empty-state">请先刷新数据</div>';
@@ -850,6 +946,8 @@ function renderPiecesSection() {
 }
 
 async function openItemDrops(itemType, itemId, itemName) {
+  const seq = ++detailSeq;
+  $('btn-detail-translate').hidden = true;
   $('detail-backdrop').hidden = false;
   $('wiki-detail').hidden = false;
   $('detail-name').textContent = trLocal(itemName);
@@ -861,6 +959,7 @@ async function openItemDrops(itemType, itemId, itemName) {
   currentDetail = null;
 
   const res = await window.wikiApi.findDrops(currentSlot, itemType, itemId);
+  if (seq !== detailSeq) return;
   const sources = (res && res.sources) || [];
   if (sources.length === 0) {
     $('detail-body').innerHTML = '<div class="empty-state">暂未在主线/日常/常驻与活动 RAID 中检索到该道具的直接掉落（可能来自商店/交换所/活动任务或抽箱）。</div>';
@@ -975,13 +1074,15 @@ function renderCurrentSection() {
   $('wiki-toolbar').hidden = !showToolbar;
   $('wiki-filter-attr').hidden = ['rings', 'items', 'pieces'].includes(currentSection);
   if ($('wiki-filter-status-type')) $('wiki-filter-status-type').hidden = currentSection !== 'characters';
-  $('wiki-filter-rarity').hidden = ['items', 'pieces'].includes(currentSection);
+  $('wiki-filter-rarity').hidden = ['items', 'pieces', 'weaponPieces'].includes(currentSection);
+  $('wiki-weapon-status').hidden = currentSection !== 'weaponPieces';
   $('wiki-filter-owned').hidden = currentSection === 'pieces';
   if ($('wiki-sort-by')) $('wiki-sort-by').hidden = !['characters', 'summons'].includes(currentSection);
 
   if (currentSection === 'account') renderAccountSection();
   else if (currentSection === 'effectSearch') renderEffectSearchSection();
   else if (currentSection === 'events') renderEventsSection();
+  else if (currentSection === 'weaponPieces') renderWeaponPieces();
   else if (currentSection === 'pieces') renderPiecesSection();
   else renderListSection();
 }
@@ -991,7 +1092,7 @@ function collectCurrentPageTexts() {
   const texts = [];
   const push = (t) => {
     const s = String(t || '').trim();
-    if (s && trLocal(s) === s && /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(s)) {
+    if (s && (trLocal(s) === s || /[\u3041-\u3096\u30a1-\u30fa]/.test(trLocal(s))) && /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(s)) {
       texts.push(s);
     }
   };
@@ -1082,6 +1183,9 @@ async function translateCurrentPage() {
 }
 
 function closeDetail() {
+  detailSeq++;
+  currentDetail = null;
+  $('wiki-portrait-lightbox')?.remove();
   $('wiki-detail').hidden = true;
   $('detail-backdrop').hidden = true;
 }
@@ -1089,9 +1193,14 @@ function closeDetail() {
 const detailCache = new Map();
 
 async function openDetail(kind, id) {
+  const seq = ++detailSeq;
+  currentDetail = null;
+  $('btn-detail-translate').hidden = true;
   const cacheKey = `${currentSlot}:${kind}:${id}`;
   $('detail-backdrop').hidden = false;
   $('wiki-detail').hidden = false;
+  $('wiki-detail').classList.toggle('unit-detail', kind === 'character' || kind === 'summon');
+  $('detail-body').scrollTop = 0;
 
   if (detailCache.has(cacheKey)) {
     currentDetail = detailCache.get(cacheKey);
@@ -1110,7 +1219,8 @@ async function openDetail(kind, id) {
   $('detail-avatar-fallback').textContent = '…';
   $('detail-body').innerHTML = '<div class="empty-state">正在读取完整技能与面板…</div>';
 
-  const res = await window.wikiApi.getDetail(currentSlot, kind, id);
+  const res = await window.wikiApi.getDetail(currentSlot, kind, id).catch(() => null);
+  if (seq !== detailSeq) return;
   if (!res || !res.ok) {
     $('detail-name').textContent = '读取失败';
     $('detail-body').innerHTML = `<div class="empty-state">${(res && res.error) || '请刷新后重试'}</div>`;
@@ -1130,7 +1240,9 @@ function renderDetailPanel(d) {
   if (d && d.kind && d.id) {
     recordWikiRecent(d.kind, d.id, d.name);
   }
+  $('btn-detail-translate').hidden = !canTranslateWiki;
   $('detail-name').textContent = trLocal(d.name);
+  $('detail-name').title = d.name || '';
   const ATTR_NAME_TO_CODE = { '火': 1, '水': 2, '风': 3, '土': 4, '光': 5, '暗': 6 };
   const attrCode = ATTR_NAME_TO_CODE[d.attr] || 0;
   const tagParts = [];
@@ -1163,6 +1275,7 @@ function renderDetailPanel(d) {
   avatarFb.textContent = d.attr || d.rarityLabel || '图';
   avatarImg.hidden = true;
   avatarFb.hidden = false;
+  if (avatarWrap) avatarWrap.dataset.iconUrl = '';
   const fullUrl = buildIconUrl(d.iconPath);
   if (fullUrl && avatarWrap) {
     avatarWrap.dataset.iconUrl = fullUrl;
@@ -1173,6 +1286,34 @@ function renderDetailPanel(d) {
   }
 
   const blocks = [];
+  const weaponRows = (wikiData?.weaponPieces || []).filter(w => (d.kind === w.kind && d.id === w.unitId) || (d.kind === 'equipment' && d.id === w.equipmentId));
+  for (const w of weaponRows) {
+    const name = trLocal(w.weaponName).replaceAll('&','&amp;').replaceAll('<','&lt;');
+    const lock = w.unlocked == null ? '解锁未知' : w.unlocked ? '已解锁' : '未解锁';
+    blocks.push(`<div class="wp-detail">${thumbHtml(w.weaponIcon,'武')}<span>${name} · ${lock}<br>专武碎片 ${w.count ?? '?'} / 100</span></div>`);
+  }
+  let portraitHtml = '';
+  const portraits = Array.isArray(d.portraits) ? d.portraits.filter((p) => p && p.url) : [];
+  if (portraits.length > 0) {
+    const tabsHtml =
+      portraits.length > 1
+        ? `<div class="portrait-tabs">${portraits
+            .map((p, idx) => `<button type="button" class="portrait-tab-btn" data-pidx="${idx}" data-active="${idx === 0}">${p.label || `立绘 ${idx + 1}`}</button>`)
+            .join('')}</div>`
+        : `<span class="tag">${portraits[0].label || '角色立绘'}</span>`;
+    portraitHtml = `
+      <div class="portrait-card" id="detail-portrait-card">
+        <div class="portrait-card-head">
+          ${tabsHtml}
+          <button type="button" class="cmp-mini-btn" id="btn-portrait-zoom">放大查看</button>
+        </div>
+        <div class="portrait-stage" id="detail-portrait-stage" title="点击放大查看完整立绘">
+          <div class="portrait-loading" id="detail-portrait-loading">立绘加载中…</div>
+          <img id="detail-portrait-img" alt="${d.name || ''}" hidden>
+        </div>
+      </div>
+    `;
+  }
   if (d.stats) {
     const s = d.stats;
     blocks.push(`
@@ -1209,11 +1350,97 @@ function renderDetailPanel(d) {
       })
       .join('')}</div>`);
   }
-  $('detail-body').innerHTML = blocks.join('') || '<div class="empty-state">暂无更多详情数据</div>';
+  $('detail-body').innerHTML = portraitHtml
+    ? portraitHtml + '<div class="detail-info">' + blocks.join('') + '</div>'
+    : blocks.join('') || '<div class="empty-state">暂无更多详情数据</div>';
+  for (const el of $('detail-body').querySelectorAll('[data-icon-url]')) void hydrateIconContainer(el);
+
+  if (portraits.length > 0) {
+    let activePortraitIdx = 0;
+    const pImg = $('detail-portrait-img');
+    const pLoading = $('detail-portrait-loading');
+    const pStage = $('detail-portrait-stage');
+    const pZoom = $('btn-portrait-zoom');
+
+    let request = 0;
+    const loadPortraitAt = async (idx, autoFallback = false) => {
+      const token = ++request;
+      const seq = detailSeq;
+      const slot = currentSlot;
+      const stale = () => token !== request || seq !== detailSeq || !pImg.isConnected;
+      pImg.hidden = true;
+      pZoom.disabled = true;
+      pLoading.hidden = false;
+      pLoading.textContent = '立绘加载中…';
+      for (let i = idx; i < (autoFallback ? portraits.length : idx + 1); i++) {
+        activePortraitIdx = i;
+        for (const b of document.querySelectorAll('#detail-portrait-card .portrait-tab-btn')) {
+          b.dataset.active = String(Number(b.dataset.pidx) === i);
+        }
+        const url = buildIconUrl(portraits[i]?.url);
+        if (!url) continue;
+        try {
+          const dataUrl = await window.wikiApi.getIcon(url, slot);
+          if (stale()) return;
+          if (!dataUrl) continue;
+          const loaded = await new Promise(resolve => {
+            const probe = new Image();
+            probe.onload = () => resolve(probe.naturalWidth > 0);
+            probe.onerror = () => resolve(false);
+            probe.src = dataUrl;
+          });
+          if (stale()) return;
+          if (!loaded) continue;
+          pImg.src = dataUrl;
+          if (stale()) return;
+          pImg.hidden = false;
+          pZoom.disabled = false;
+          pLoading.hidden = true;
+          return;
+        } catch {
+          if (stale()) return;
+        }
+      }
+      pLoading.textContent = '该立绘暂不可用，请切换其他立绘或刷新重试';
+    };
+
+    const openPortraitLightbox = () => {
+      if (!pImg || pImg.hidden || !pImg.src) return;
+      const existing = document.getElementById('wiki-portrait-lightbox');
+      if (existing) existing.remove();
+      const overlay = document.createElement('div');
+      overlay.id = 'wiki-portrait-lightbox';
+      overlay.className = 'portrait-lightbox';
+      const caption = `${trLocal(d.name)} · ${(portraits[activePortraitIdx] && portraits[activePortraitIdx].label) || '立绘'}`;
+      overlay.innerHTML = `
+        <div class="portrait-lightbox-bar">
+          <span></span>
+          <button type="button" class="portrait-lightbox-close">关闭 (Esc)</button>
+        </div>
+        <img class="portrait-lightbox-img">
+      `;
+      overlay.querySelector('span').textContent = caption;
+      overlay.querySelector('img').src = pImg.src;
+      overlay.querySelector('img').alt = caption;
+      const close = () => overlay.remove();
+      overlay.addEventListener('click', (ev) => {
+        if (ev.target === overlay || ev.target.classList.contains('portrait-lightbox-close')) close();
+      });
+      document.body.appendChild(overlay);
+    };
+
+    for (const b of document.querySelectorAll('#detail-portrait-card .portrait-tab-btn')) {
+      b.addEventListener('click', () => loadPortraitAt(Number(b.dataset.pidx) || 0));
+    }
+    if (pStage) pStage.addEventListener('click', openPortraitLightbox);
+    if (pZoom) pZoom.addEventListener('click', openPortraitLightbox);
+    void loadPortraitAt(0, true);
+  }
 }
 
 async function translateCurrentDetail() {
   if (!currentDetail) return;
+  const seq = detailSeq;
   const btn = $('btn-detail-translate');
   btn.disabled = true;
   btn.textContent = '翻译中…';
@@ -1226,6 +1453,7 @@ async function translateCurrentDetail() {
       texts.push(pf.text);
     }
     const res = await window.wikiApi.translateTexts(texts.filter(Boolean));
+    if (seq !== detailSeq) return;
     if (res && res.map) {
       Object.assign(meta.cache, res.map);
       renderDetailPanel(currentDetail);
@@ -1275,6 +1503,7 @@ $('wiki-filter-attr').addEventListener('change', renderCurrentSection);
 if ($('wiki-filter-status-type')) $('wiki-filter-status-type').addEventListener('change', renderCurrentSection);
 $('wiki-filter-rarity').addEventListener('change', renderCurrentSection);
 $('wiki-filter-owned').addEventListener('change', renderCurrentSection);
+$('wiki-weapon-status').addEventListener('change', renderCurrentSection);
 if ($('wiki-sort-by')) $('wiki-sort-by').addEventListener('change', renderCurrentSection);
 $('btn-compare-clear').addEventListener('click', () => {
   compareList = [];
@@ -1289,7 +1518,10 @@ $('compare-modal').addEventListener('click', (e) => {
 $('btn-detail-close').addEventListener('click', closeDetail);
 $('detail-backdrop').addEventListener('click', closeDetail);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeDetail();
+  if (e.key !== 'Escape') return;
+  const lightbox = $('wiki-portrait-lightbox');
+  if (lightbox) lightbox.remove();
+  else closeDetail();
 });
 $('btn-detail-translate').addEventListener('click', translateCurrentDetail);
 

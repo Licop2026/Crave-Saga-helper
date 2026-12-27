@@ -59,6 +59,9 @@
         <span>活动交换所</span>
         <em id="nav-cnt-events">--</em>
       </button>
+      <button type="button" class="nav-item" data-section="weaponPieces">
+        <span>专武碎片</span><em id="nav-cnt-weaponPieces">--</em>
+      </button>
       <button type="button" class="nav-item" data-section="pieces">
         <span>碎片仓库</span>
         <em id="nav-cnt-pieces">--</em>
@@ -96,6 +99,10 @@
           <option value="all">全部状态</option>
           <option value="owned">仅看已持有</option>
           <option value="unowned">仅看未持有</option>
+        </select>
+        <select id="wiki-weapon-status" title="专武状态" hidden>
+          <option value="all">全部专武</option><option value="locked">未解锁</option><option value="unlocked">已解锁</option>
+          <option value="ready">可兑换</option><option value="missing">未兑换且不足 100</option>
         </select>
         <select id="wiki-sort-by" title="按面板排序" hidden>
           <option value="default">默认排序</option>

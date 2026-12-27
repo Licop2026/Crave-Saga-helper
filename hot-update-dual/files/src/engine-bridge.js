@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.3') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.4') {
     return true;
   }
 
@@ -922,7 +922,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.3',
+      bridgeVersion: '3.0.0-tw.4',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -1222,11 +1222,16 @@
             if (!isScoreAttack && wid && knownEvStages.length > 0 && EventQuestUtils && typeof EventQuestUtils.getStageRemainCount === 'function') {
               let remSum = 0;
               let stCnt = 0;
+              const shared = evs.some(other => other.getEventId() !== eid && safeCall(other, 'getWorldId', 0) === wid);
+              const counted = new Set();
               for (const st of knownEvStages) {
-                if (safeCall(st, 'getWorldId', 0) !== wid) continue;
+                const owner = safeCall(st, 'getEventId', null);
+                if (owner == null ? shared : Number(owner) !== Number(eid)) continue;
+                if (safeCall(st, 'getWorldId', wid) !== wid) continue;
                 if (!(Number(safeCall(st, 'getMaxBattleCount', 0)) > 0)) continue;
                 const sid = safeCall(st, 'getStageId', 0);
-                if (!sid || !clearedEvSet.has(sid)) continue;
+                if (!sid || !clearedEvSet.has(sid) || counted.has(sid)) continue;
+                counted.add(sid);
                 stCnt++;
                 const rem = Number(EventQuestUtils.getStageRemainCount(sid));
                 if (Number.isFinite(rem) && rem > 0) remSum += Math.floor(rem);
@@ -3069,6 +3074,40 @@
       }
     }
 
+    if (targetMode === 'weapon_first') {
+      const service = Singleton[SingletonConst.SERVICE_QUEST];
+      const blocked = summary => ({ action: 'blocked', summary });
+      if (!service || !options.targets?.length) return blocked('请扫描并选择首通角色');
+      const questModel = await withTimeout(callCb(service.getQuestData, service), 15000, '同步武器首通关卡');
+      if (stopRequested) return {action:'stopped'};
+      (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
+      await withTimeout(callCb(service.getUserData, service), 12000, '同步武器首通记录');
+      if (stopRequested) return {action:'stopped'};
+      if (!questModel?.isClearStage || !questModel.isPlayableStage) return blocked('首通记录未就绪');
+      const areas = discoverWeaponQuestAreas(core);
+      const eligible = weaponCatalog(core, areas).filter(row => weaponSelected(row, options, true));
+      const { readAP, count } = sweepReaders(core);
+      for (const row of eligible) {
+        for (const st of weaponStages(core, row.areaId).reverse()) {
+          const id = st.getStageId();
+          if (budgetState.cleared?.includes(id) || !weaponPlayable(questModel, id)) continue;
+          // isClearStage returns undefined when the loaded quest list has no entry yet.
+          const clear = questModel.isClearStage(id);
+          const untouched = clear === undefined && Array.isArray(questModel.quests) &&
+            !questModel.quests.some(q => q.getStageId() === id);
+          if ((!untouched && clear !== false) || (st.getCostItemCount?.() || 0) > 0) continue;
+          const remaining = weaponRemaining(core, questModel, st);
+          if (remaining === null || remaining === 0) continue;
+          if (count(safeCall(st, 'getStamina', null)) === null || readAP() === null) return blocked('无法核实首通体力');
+          return launchQuestStageBattle({
+            core, service, questModel, stageMaster:st, eventName:row.name, isEvent:false,
+            deckStrategy, fixedDeckId, pushFriendAttr:options.pushFriendAttr, useApPotion,
+            maxApPotions, apReserve:options.apReserve, GuestMasterUtils, CampaignUtils, SceneConst, GameConst, UserUtils,
+          });
+        }
+      }
+      return {action:'complete', summary:'所选角色暂无可挑战的未首通武器关'};
+    }
     if (targetMode === 'main_normal' || targetMode === 'main_hard') {
       const questService = Singleton[SingletonConst.SERVICE_QUEST];
       if (!questService) throw new Error('主线关卡服务未就绪');
@@ -3272,6 +3311,7 @@
     questModel,
     stageMaster,
     eventName = '',
+    apReserve = 0,
     isEvent,
     deckStrategy,
     fixedDeckId,
@@ -3301,6 +3341,8 @@
       ? CampaignUtils.getMaxRateByStageAndCampaignType(stageMaster, questModel, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
       : 1;
     const apNeeded = Math.ceil(stageMaster.getStamina() * (rate !== undefined ? rate : 1));
+    const required = apNeeded + apReserve;
+    if (!Number.isSafeInteger(required) || required < 0) return {action:'blocked',summary:'关卡体力消耗异常'};
     let apPotionsUsed = 0;
     const potionItems = [];
 
@@ -3309,9 +3351,9 @@
     }
 
     try {
-      if (UserUtils.getUserBasicData().getCurrentStamina() < apNeeded) {
+      if (UserUtils.getUserBasicData().getCurrentStamina() < required) {
         if (useApPotion && maxApPotions > 0 && !stopRequested) {
-          await recoverApIfNeeded(apNeeded, maxApPotions, (cnt, label) => {
+          await recoverApIfNeeded(required, maxApPotions, (cnt, label) => {
             apPotionsUsed += cnt;
             potionItems.push(label);
           });
@@ -3319,12 +3361,12 @@
         if (stopRequested) {
           return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
         }
-        if (UserUtils.getUserBasicData().getCurrentStamina() < apNeeded) {
+        if (UserUtils.getUserBasicData().getCurrentStamina() < required) {
           return {
             action: 'blocked',
             apPotionsUsed,
             potionItems,
-            summary: `体力不足（关卡「${stageName}」需 ${apNeeded} AP，当前 ${UserUtils.getUserBasicData().getCurrentStamina()} AP）`,
+            summary: `体力不足（关卡「${stageName}」需 ${apNeeded} AP${apReserve ? '，预留 ' + apReserve : ''}，当前 ${UserUtils.getUserBasicData().getCurrentStamina()} AP）`,
           };
         }
       }
@@ -7323,6 +7365,36 @@
     };
   }
 
+  function sweepReaders({ UserUtils, GameConst, ItemUtils }) {
+    // Keep an unknown value distinct from zero. Never use a stage cost as the player balance.
+    const count = x => {
+      if (typeof x === 'string' && /^\d+$/.test(x.trim())) x = Number(x);
+      return Number.isSafeInteger(x) && x >= 0 ? x : null;
+    };
+    const readAP = () => {
+      const player = UserUtils.getUserBasicData();
+      return count(safeCall(player, typeof player?.getCurrentStamina === 'function'
+        ? 'getCurrentStamina' : 'getStamina', null));
+    };
+    const hasSkipTicketConst = Boolean(GameConst?.ITEM_TYPE?.SKIP != null && GameConst?.ITEM_ID?.QUEST_SKIP != null);
+    const readInventory = () => {
+      if (!hasSkipTicketConst) return null;
+      if (!ItemUtils) return null;
+      if (typeof ItemUtils.getUserItemByTypeAndId === 'function') {
+        const item = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP);
+        return item ? count(safeCall(item, 'getCount', null)) : 0;
+      }
+      if (typeof ItemUtils.getItemCountByTypeAndId === 'function') {
+        return count(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP));
+      }
+      return null;
+    };
+    const readTickets = () => {
+      try { return readInventory(); } catch { return null; }
+    };
+    return { count, readAP, readTickets };
+  }
+
   /**
    * Task: Event Daily Limited Quests Safe Skip (`runEventDailyQuests`)
    */
@@ -7347,29 +7419,7 @@
       return skip('活动关卡或次数接口未就绪，请稍后刷新');
     }
 
-    // Keep an unknown value distinct from zero. Never use a stage cost as the player balance.
-    const count = x => {
-      if (typeof x === 'string' && /^\d+$/.test(x.trim())) x = Number(x);
-      return Number.isSafeInteger(x) && x >= 0 ? x : null;
-    };
-    const readAP = () => {
-      const player = UserUtils.getUserBasicData();
-      return count(safeCall(player, typeof player?.getCurrentStamina === 'function'
-        ? 'getCurrentStamina' : 'getStamina', null));
-    };
-    const hasSkipTicketConst = Boolean(GameConst?.ITEM_TYPE?.SKIP != null && GameConst?.ITEM_ID?.QUEST_SKIP != null);
-    const readTickets = () => {
-      if (!hasSkipTicketConst) return null;
-      if (!ItemUtils) return null;
-      if (typeof ItemUtils.getUserItemByTypeAndId === 'function') {
-        const item = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP);
-        return item ? count(safeCall(item, 'getCount', null)) : 0;
-      }
-      if (typeof ItemUtils.getItemCountByTypeAndId === 'function') {
-        return count(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP));
-      }
-      return null;
-    };
+    const { count, readAP, readTickets } = sweepReaders(core);
 
     const targetEventId = options.eventId !== undefined && options.eventId !== null && options.eventId !== '' && options.eventId !== 0
       ? count(options.eventId)
@@ -7499,7 +7549,10 @@
       if (stopRequested) break;
       const tickets = count(safeCall(detail, 'getSkipTicketCount', null));
       if (tickets === null) { reasons.add('无法确认扫荡券消耗'); continue; }
-      if (tickets > 0 && options.allowSkipTickets !== true) { reasons.add('未允许使用扫荡券'); continue; }
+      if (tickets > 0 && options.allowSkipTickets !== true) {
+        reasons.add('该关卡需要消耗扫荡券，请在「活动」页开启「允许使用扫荡券」，再点击「活动每日限次关」');
+        continue;
+      }
       if ((detail.isUnlockSkip && !detail.isUnlockSkip()) || (detail.isCanSkip && !detail.isCanSkip()) ||
           (detail.isPassSkipCondition && !detail.isPassSkipCondition(cleared.get(id)))) {
         reasons.add('关卡未满足扫荡条件'); continue;
@@ -7520,7 +7573,7 @@
       if (!runs) break;
       if (stopRequested) break;
       const result = await withTimeout(callCb(service.skipBattle, service, id, deckId, runs), 15000, '扫荡活动关 #' + id);
-      if (result === false) { reasons.add('扫荡未确认，已停止'); break; }
+      if (result === false || result == null) { reasons.add('扫荡未确认，已停止'); break; }
       total += runs;
       budget -= runs * cost;
       spent += runs * cost;
@@ -7534,10 +7587,11 @@
     }
     if (stopRequested) reasons.add('已停止');
     const why = [...reasons].join('、');
-    if (!total) return skip(why || '没有已通关且尚有次数的活动限次关');
+    const status = reasons.has('扫荡未确认，已停止') ? 'unconfirmed' : stopRequested ? 'stopped' : 'done';
+    if (!total) return { status: status === 'done' ? 'skipped' : status, summary: why || '没有已通关且尚有次数的活动限次关' };
     refreshGlobalHeader();
     const ticketText = ticketsSpent > 0 ? '，用券 ' + ticketsSpent + ' 张' : '';
-    return { status: 'done', summary: '已扫荡 ' + total + ' 次，预计消耗 ' + spent + ' AP' + ticketText +
+    return { status, summary: '已扫荡 ' + total + ' 次，预计消耗 ' + spent + ' AP' + ticketText +
       (why ? '（' + why + '）' : ''), details: done.join('、') };
   }
 
@@ -8449,6 +8503,9 @@
       breakthroughReady.sort((a, b) => b.rarity - a.rarity || b.ownedPieces - a.ownedPieces);
     } catch {}
 
+    let weaponPieces = [];
+    try { weaponPieces = weaponCatalog(core, discoverWeaponQuestAreas(core), true); } catch { /* 专武表加载中时保留其他图鉴 */ }
+
     return {
       assetHostUrl,
       account,
@@ -8460,6 +8517,7 @@
       activeEvents,
       exchanges: exchanges.slice(0, 30),
       pieces,
+      weaponPieces,
       breakthroughReady,
     };
   }
@@ -8480,11 +8538,9 @@
     let assetHostUrl = '';
     let webLoader = null;
     try {
-      const loader = Singleton[SingletonConst.ASSET_LOADER] || Singleton.assetLoader;
-      if (loader && typeof loader.getHostUrl === 'function') {
-        assetHostUrl = String(loader.getHostUrl() || '');
-        if (assetHostUrl && !assetHostUrl.endsWith('/')) assetHostUrl += '/';
-      }
+      const loader = Singleton[SingletonConst.ASSET_LOADER] || Singleton.assetLoader || Singleton.AssetLoader;
+      assetHostUrl = String(loader?.getHostUrl?.() || loader?._hostUrl || '');
+      if (assetHostUrl && !assetHostUrl.endsWith('/')) assetHostUrl += '/';
       webLoader = (loader && loader._loader) || loader || null;
     } catch {}
     const ICON_CONST = (ResourceConstants && ResourceConstants.ICON) || {};
@@ -8510,6 +8566,55 @@
       }
       const first = relCandidates.find(Boolean);
       return first ? `${assetHostUrl}${ensurePngLocal(String(first).replace(/^\/+/, ''))}` : '';
+    };
+
+    const collectPortraitAssets = (kind, id, owned) => {
+      if (!assetHostUrl || !id) return [];
+      const key = kind.toUpperCase();
+      const prefix = ILLUST_CONST[key] || 'image/' + kind + '/stand/';
+      const types = ResourceConstants?.STAND_IMAGE_TYPE || {};
+      const homeForm = Number(safeCall(owned, 'getHomeSettingFormId', 0));
+      const ids = [id];
+      if (Number.isSafeInteger(homeForm) && homeForm > 0 && homeForm !== id) ids.push(homeForm);
+      const candidates = [];
+      // Stand assets use unit/form ID + two-digit image type, unlike profile thumbnails.
+      for (const [type, suffix, label] of [
+        ['FULL', '03', '完整立绘'], ['EFFECT', '02', '特效立绘'],
+        ['SIMPLE', '01', '普通立绘'], ['BUST_UP', '04', '半身立绘'],
+      ]) {
+        for (const unit of ids) {
+          const code = String(types[type] ?? suffix).padStart(2, '0');
+          candidates.push([unit === id ? label : '主页' + label, prefix + unit + code + '.png']);
+        }
+      }
+      const profile = ILLUST_CONST[key + '_PROFILE'] || 'image/' + kind + '/profile/';
+      candidates.push(['档案图', profile + id + '.png']);
+      const deck = kind === 'summon' ? ILLUST_CONST.SUMMON_DECK_MAIN : ILLUST_CONST.CHARACTER_DECK;
+      if (deck) candidates.push(['编队图', deck + id + '.png']);
+      const portraits = [];
+      const seen = new Set();
+      for (const [label, path] of candidates) {
+        const rel = path.replace(/^\/+/, '');
+        const full = assetHostUrl + rel;
+        let url = full;
+        let known;
+        try {
+          const manifest = webLoader?._manifest;
+          if (typeof manifest?.getManifestData === 'function') {
+            known = Boolean(manifest.getManifestData(full) || manifest.getManifestData(rel));
+          }
+          if (webLoader?._convertToMD5Path && webLoader?._makeRemoteUrl) {
+            const resolved = webLoader._makeRemoteUrl(webLoader._convertToMD5Path(full));
+            if (/^https:\/\//i.test(resolved)) url = resolved;
+          }
+        } catch {}
+        if (!seen.has(url)) {
+          seen.add(url);
+          portraits.push({ label, url, known });
+        }
+      }
+      const verified = portraits.filter(p => p.known);
+      return (verified.length ? verified : portraits).map(({ label, url }) => ({ label, url }));
     };
 
     const formatSkillDesc = (rawDesc, effectMaster, attackRange) => {
@@ -8926,11 +9031,13 @@
         }
       } catch {}
 
+      const charPortraits = collectPortraitAssets('character', numId, ownedModel);
       return {
         kind: 'character',
         id: numId,
         assetHostUrl,
         iconPath: resolveDetailAssetUrl(`${ICON_CONST.CHARACTER || 'image/character/icon/'}${numId}.png`),
+        portraits: charPortraits,
         name: safeCall(mm, 'getName', `魂友 #${numId}`),
         rarityLabel: RARITY_LABELS[safeCall(mm, 'getRarity', 0)] || '',
         attr: ATTR_NAMES[attrCode] || '无',
@@ -9051,6 +9158,8 @@
         profiles.push({ title: cleanTitle, text: safeCall(t, 'getText', '') });
       }
 
+      const summonPortraits = collectPortraitAssets('summon', numId, ownedModel);
+
       const attrCode = Number(safeCall(mm, 'getAttribute', 0));
       return {
         kind: 'summon',
@@ -9061,6 +9170,7 @@
           `${ILLUST_CONST.SUMMON_PROFILE || 'image/summon/profile/'}${numId}.png`,
           `${ICON_CONST.SUMMON || 'image/summon/icon/'}${numId}.png`
         ),
+        portraits: summonPortraits,
         name: safeCall(mm, 'getName', `神器 #${numId}`),
         rarityLabel: RARITY_LABELS[safeCall(mm, 'getRarity', 0)] || '',
         attr: ATTR_NAMES[attrCode] || '无',
@@ -9766,9 +9876,562 @@
     };
   }
 
+  // ==================== 15. WEAPON FRAGMENT QUEST FARM & CROSS-SERVER OFFICIAL GLOSSARY ====================
+  // PIECE is the general breakthrough/limited quest category. It is not EQUIPMENT.
+  function discoverWeaponQuestAreas(core) {
+    const { GameConst, dao } = core;
+    const masters = req('QuestMasterUtils');
+    const cats = GameConst.AREA_CATEGORY || {};
+    const category = cats.EQUIPMENT ?? cats.WEAPON ?? 33;
+    let list = [];
+    try { list = masters?.getAreaMastersByCategory?.(category) || []; } catch {}
+    if (!list.length) {
+      list = (dao.QuestAreaMasters || []).filter(a => {
+        const id = safeCall(a, 'getAreaId', 0);
+        let cat = null;
+        try { cat = safeCall(masters?.getAreaCategoryMasterByAreaId?.(id), 'getAreaCategory', null); } catch { return false; }
+        return cat === category || (cat == null && safeCall(a, 'getDisplayEquipmentId', 0) > 0);
+      });
+    }
+    const seen = new Set();
+    return list.filter(a => {
+      const id = safeCall(a, 'getAreaId', 0);
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    }).sort((a,b) => safeCall(a,'getOrder',0) - safeCall(b,'getOrder',0));
+  }
+
+  function weaponCatalog(core, areas, includeOutsideQuests = false) {
+    const { dao, GameConst, Singleton, SingletonConst } = core;
+    const types = GameConst.UNIT_TYPE || {};
+    const pieces = req('PieceUtils');
+    const equips = req('EquipmentMasterUtils');
+    const inventory = req('EquipmentUtils');
+    const chars = req('CharacterMasterUtils');
+    const summons = req('SummonMasterUtils');
+    const icons = req('ResourceConstants')?.ICON || {};
+    const loader = Singleton[SingletonConst.ASSET_LOADER] || Singleton.assetLoader || Singleton.AssetLoader;
+    const host = String(safeCall(loader, 'getHostUrl', loader?._hostUrl || '')).replace(/\/?$/, '/');
+    const web = loader?._loader || loader;
+    const attempt = fn => { try { return fn(); } catch { return undefined; } };
+    const icon = path => {
+      if (!path || host === '/') return '';
+      const url = host + path.replace(/^\/+/, '') + (/\.(?:png|jpg|webp)$/i.test(path) ? '' : '.png');
+      return attempt(() => web._makeRemoteUrl(web._convertToMD5Path(url))) || url;
+    };
+    const byId = (list, method) => new Map((list || []).map(m => [safeCall(m, method, 0), m]));
+    const equipmentById = byId(dao.EquipmentMainMasters, 'getEquipmentId');
+    const pieceById = byId((dao.UserPieces || []).filter(p => safeCall(p,'getUnitType',types.EQUIPMENT ?? 3) === (types.EQUIPMENT ?? 3)), 'getPieceId');
+    const equippedGroups = new Set((dao.UserEquipments || []).map(m =>
+      safeCall(equipmentById.get(safeCall(m,'getEquipmentId',0)), 'getGroupId', 0)));
+    const unitTables = [
+      {kind:'character', type:types.CHARACTER ?? 1, api:chars, masters:dao.CharacterMainMasters,
+        method:'getCharacterId', users:dao.UserCharacters, prefix:icons.CHARACTER || 'image/character/icon/'},
+      {kind:'summon', type:types.SUMMON ?? 2, api:summons, masters:dao.SummonMainMasters,
+        method:'getSummonId', users:dao.UserSummons, prefix:icons.SUMMON || 'image/summon/icon/'},
+    ];
+    for (const table of unitTables) {
+      table.byId = byId(table.masters, table.method);
+      table.owned = byId(table.users, table.method);
+    }
+    const rows = [];
+    const seen = new Set();
+    function add(area, table, unitId, equipmentId) {
+      const areaId = safeCall(area, 'getAreaId', 0);
+      const unit = table?.byId.get(unitId) || attempt(() => table?.api?.getMainMaster(unitId));
+      equipmentId ||= safeCall(unit, 'getPieceEquipmentId', 0);
+      const em = equipmentById.get(equipmentId) || attempt(() => equips?.getMainMaster(equipmentId));
+      const group = safeCall(em, 'getGroupId', 0) || equipmentId;
+      const key = [table?.kind, unitId, group].join(':');
+      if (!areaId && (!group || seen.has(key))) return;
+      seen.add(key);
+      const detail = group && attempt(() => pieces?.getPieceExchangeDetailMasterByUnit(types.EQUIPMENT ?? 3, group));
+      const pieceId = safeCall(detail, 'getCostPieceId', 0) || group;
+      const balance = pieceId && (attempt(() => pieces?.getUserPiece(pieceId)) || pieceById.get(pieceId));
+      const raw = balance ? safeCall(balance, 'getCount', null) : (pieceId && Array.isArray(dao.UserPieces) ? 0 : null);
+      const count = Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+      let exchanged = null;
+      if (detail && typeof pieces?.getUserPieceExchangeHistory === 'function') {
+        exchanged = attempt(() => Boolean(pieces.getUserPieceExchangeHistory(detail.getPieceExchangeId(), detail.getListId()))) ?? null;
+      }
+      if (exchanged === null && areaId) exchanged = attempt(() => pieces?.isCompletePieceExchangeArea(areaId)) ?? null;
+      const ownedCount = equipmentId ? attempt(() => inventory?.getGroupEquipmentPossessionCount(equipmentId)) : null;
+      const hasWeapon = Number.isFinite(ownedCount) ? ownedCount > 0 :
+        (group && Array.isArray(dao.UserEquipments) ? equippedGroups.has(group) : null);
+      const unlocked = exchanged === true || hasWeapon === true ? true : (exchanged === false && hasWeapon !== true ? false : null);
+      const attrCode = Number(safeCall(unit, 'getAttribute', 0) || safeCall(em, 'getAttribute', 0));
+      rows.push({
+        areaId, kind:table?.kind, unitId, equipmentId, pieceId, count, exchanged, unlocked,
+        owned: table && unitId && Array.isArray(table.users) ? table.owned.has(unitId) : null,
+        attrCode, attr:ATTR_NAMES[attrCode] || '无',
+        name:safeCall(unit,'getName',safeCall(area,'getName','未知角色')),
+        weaponName:safeCall(em,'getName',''),
+        icon:table && unitId ? icon(table.prefix + unitId) : '',
+        weaponIcon:equipmentId ? icon((icons.EQUIPMENT || 'image/equipment/icon/') + (safeCall(em,'getIconName','') || equipmentId)) : '',
+      });
+    }
+    for (const area of areas) {
+      const type = safeCall(area,'getDisplayUnitType',types.CHARACTER ?? 1);
+      const table = unitTables.find(t => t.type === type);
+      add(area, table, safeCall(area,'getDisplayUnitId',0), safeCall(area,'getDisplayEquipmentId',0));
+    }
+    if (includeOutsideQuests) {
+      for (const table of unitTables) {
+        for (const [id, m] of table.byId) {
+          const equipment = safeCall(m, 'getPieceEquipmentId', 0);
+          if (id && equipment) add(null, table, id, equipment);
+        }
+      }
+    }
+    return rows;
+  }
+
+  function weaponPlayable(model, id) {
+    try {
+      if (model?.getStage && !model.getStage(id)) return false;
+      return !!model && (!model.isPlayableStage || !!model.isPlayableStage(id));
+    } catch { return false; }
+  }
+
+  function weaponRemaining(core, questModel, st) {
+    const qu = req('QuestUtils');
+    const id = st.getStageId();
+    const aid = st.getAreaId();
+    const max = safeCall(st,'getMaxBattleCount',null);
+    const raw = qu?.getBattleRemainCount?.(id);
+    if (Number.isSafeInteger(raw) && raw >= 0) return raw;
+    if (max !== 0 || (raw != null && raw !== -1)) return null;
+    const area = typeof questModel?.getAreaRemainCount === 'function'
+      ? questModel.getAreaRemainCount(aid) : qu?.getAreaRemainCount?.(aid);
+    if (area === undefined || area === -1) return -1;
+    return Number.isSafeInteger(area) && area >= 0 ? area : null;
+  }
+
+  function weaponStages(core, areaId) {
+    const masters = req('QuestMasterUtils');
+    const stages = masters?.getStageMastersByAreaId?.(areaId) || core.dao.QuestStageMasters || [];
+    return stages.filter(s => safeCall(s, 'getAreaId', areaId) === areaId)
+      .sort((a,b) => safeCall(b,'getDifficulty',0) - safeCall(a,'getDifficulty',0) || b.getStageId() - a.getStageId());
+  }
+
+  function weaponSelected(row, options, first = false) {
+    if (!row || !options.targets.some(t => t.areaId === row.areaId && t.unitId === row.unitId && t.equipmentId === row.equipmentId)) return false;
+    return first || (row.count !== null && row.count < 100 && (options.includeExchanged === true || row.exchanged === false));
+  }
+
+  async function getWeaponQuestOverview() {
+    const core = getCore();
+    if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页，无法扫描武器关卡');
+    const { Singleton, SingletonConst, GameConst, dao } = core;
+    const QuestMasterUtils = req('QuestMasterUtils');
+    const QuestUtils = req('QuestUtils');
+    const CampaignUtils = req('CampaignUtils');
+    const questService = Singleton[SingletonConst.SERVICE_QUEST];
+    if (!questService) throw new Error('关卡服务未就绪');
+
+    const questModel = await withTimeout(callCb(questService.getQuestData, questService), 15000, '同步武器关卡数据');
+    if (Singleton[SingletonConst.QUEST_DATA]) {
+      Singleton[SingletonConst.QUEST_DATA].questModel = questModel;
+    } else {
+      Singleton[SingletonConst.QUEST_DATA] = { questModel };
+    }
+    await withTimeout(callCb(questService.getUserData, questService), 12000, '同步武器关卡记录');
+
+    const areas = discoverWeaponQuestAreas(core);
+    const userQuests = (QuestUtils && typeof QuestUtils.getUserQuests === 'function' ? QuestUtils.getUserQuests() : []) || [];
+    const uqByStage = new Map();
+    for (const uq of userQuests) {
+      const sid = Number(safeCall(uq, 'getStageId', 0));
+      if (sid) uqByStage.set(sid, uq);
+    }
+
+    const equipNameById = new Map();
+    for (const em of dao.EquipmentMainMasters || []) {
+      const id = Number(safeCall(em, 'getEquipmentId', 0));
+      if (id) equipNameById.set(id, String(safeCall(em, 'getName', '') || ''));
+    }
+    const itemNameById = new Map();
+    for (const im of dao.ItemMainMasters || []) {
+      const id = Number(safeCall(im, 'getItemId', 0));
+      if (id) itemNameById.set(id, String(safeCall(im, 'getName', '') || ''));
+    }
+    const dropsByRewardId = new Map();
+    for (const d of dao.QuestDropMasters || []) {
+      const rid = Number(safeCall(d, 'getRewardId', 0) || (d._data && d._data.dropId) || 0);
+      if (!rid) continue;
+      const itemId = Number(safeCall(d, 'getItemId', 0) || (d._data && d._data.itemId) || 0);
+      const itemType = Number(safeCall(d, 'getItemType', 0) || (d._data && d._data.itemType) || 0);
+      let label = '';
+      if (GameConst && GameConst.ITEM_TYPE && itemType === GameConst.ITEM_TYPE.EQUIPMENT) {
+        label = equipNameById.get(itemId) || '';
+      } else {
+        label = itemNameById.get(itemId) || equipNameById.get(itemId) || '';
+      }
+      if (!label) continue;
+      if (!dropsByRewardId.has(rid)) dropsByRewardId.set(rid, []);
+      const arr = dropsByRewardId.get(rid);
+      if (!arr.includes(label) && arr.length < 4) arr.push(label);
+    }
+
+    const resultAreas = [];
+    const rows = new Map(weaponCatalog(core, areas).map(row => [row.areaId, row]));
+    for (const area of areas) {
+      const areaId = Number(safeCall(area, 'getAreaId', 0));
+      const areaName = String(safeCall(area, 'getName', `武器区域 #${areaId}`) || '');
+      const stages = weaponStages(core, areaId)
+        .map((st) => {
+          const sid = Number(safeCall(st, 'getStageId', 0));
+          const uq = uqByStage.get(sid);
+          const cleared = Boolean(uq && Number(safeCall(uq, 'getClearCount', 0)) > 0);
+          const rate = CampaignUtils
+            ? CampaignUtils.getMaxRateByStageAndCampaignType(st, questModel, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
+            : 1;
+          const apCost = Math.ceil(Number(safeCall(st, 'getStamina', 0)) * (rate !== undefined ? rate : 1));
+          const stageRemain = weaponRemaining(core, questModel, st);
+          const playable = weaponPlayable(questModel, sid);
+          const dropRid = Number(safeCall(st, 'getDropRewardId', 0) || safeCall(st, 'getRewardId', 0) || (st._data && (st._data.dropRewardId || st._data.rewardId)) || 0);
+          const drops = dropRid ? dropsByRewardId.get(dropRid) || [] : [];
+          return {
+            stageId: sid,
+            areaId,
+            areaName,
+            stageName: String(safeCall(st, 'getName', `关卡 #${sid}`) || ''),
+            apCost,
+            cleared,
+            remainCount: stageRemain, playable,
+            difficulty: Number(safeCall(st,'getDifficulty',0)), drops,
+          };
+        });
+
+      if (stages.length > 0) {
+        resultAreas.push({
+          areaId,
+          areaName,
+          ...rows.get(areaId),
+          stages,
+        });
+      }
+    }
+
+    return {
+      totalAreas: resultAreas.length,
+      totalStages: resultAreas.reduce((acc, a) => acc + a.stages.length, 0),
+      areas: resultAreas,
+    };
+  }
+
+  async function runWeaponQuestFarm(options = {}) {
+    stopRequested = false;
+    await ensureInGame();
+    await waitNotTransitioning();
+    if (stopRequested) return { status: 'skipped', summary: '已按请求停止武器碎片扫荡' };
+    closeSafePopups(true);
+
+    const core = getCore();
+    const { Singleton, SingletonConst, GameConst, UserUtils, ItemUtils } = core;
+    const QuestMasterUtils = req('QuestMasterUtils');
+    const QuestUtils = req('QuestUtils');
+    const CampaignUtils = req('CampaignUtils');
+    const DeckUtils = req('DeckUtils');
+    const questService = Singleton[SingletonConst.SERVICE_QUEST];
+    if (!questService) throw new Error('关卡服务未就绪');
+
+    const questModel = await withTimeout(callCb(questService.getQuestData, questService), 15000, '同步武器关卡数据');
+    if (Singleton[SingletonConst.QUEST_DATA]) {
+      Singleton[SingletonConst.QUEST_DATA].questModel = questModel;
+    } else {
+      Singleton[SingletonConst.QUEST_DATA] = { questModel };
+    }
+    await withTimeout(callCb(questService.getUserData, questService), 12000, '同步武器关卡记录');
+    if (stopRequested) return { status: 'skipped', summary: '已按请求停止武器碎片扫荡' };
+
+    const basic = UserUtils.getUserBasicData();
+    let deckId = Number(options.deckId) || safeCall(basic, 'getDailyBulkSkipDeckId', 0) || safeCall(basic, 'getMainDeckId', 0);
+    if (DeckUtils && typeof DeckUtils.getDeck === 'function' && !DeckUtils.getDeck(deckId)) {
+      deckId = safeCall(basic, 'getMainDeckId', 0);
+    }
+    if (!deckId) throw new Error('未找到可用的扫荡编队');
+
+    const targetStageId = Math.max(0, Math.floor(Number(options.stageId) || 0));
+    const targetAreaId = Math.max(0, Math.floor(Number(options.areaId) || 0));
+    const maxRuns = Math.max(1, Math.min(200, Math.floor(Number(options.maxRuns) || 10)));
+    const apReserve = Math.max(0, Math.floor(Number(options.apReserve) || 0));
+    const allowSkipTickets = Boolean(options.allowSkipTickets);
+    const useApPotion = Boolean(options.useApPotion);
+    const maxApPotions = Math.max(0, Math.floor(Number(options.maxApPotions ?? 0) || 0));
+    const runMaxSkipTickets = Math.max(0, Math.floor(Number(options.runMaxSkipTickets ?? 0) || 0));
+
+    const { count, readAP, readTickets } = sweepReaders(core);
+    let ticketBudget = runMaxSkipTickets || Infinity;
+    let apBudget = Infinity;
+
+    const areas = discoverWeaponQuestAreas(core);
+    if (areas.length === 0) {
+      return { status: 'skipped', summary: '当前未检测到开放中的武器关卡（请先在游戏内进入一次关卡页刷新主表）' };
+    }
+
+    const userQuests = (QuestUtils && typeof QuestUtils.getUserQuests === 'function' ? QuestUtils.getUserQuests() : []) || [];
+    const uqByStage = new Map();
+    for (const uq of userQuests) {
+      const sid = Number(safeCall(uq, 'getStageId', 0));
+      if (sid) uqByStage.set(sid, uq);
+    }
+
+    const candidates = [];
+    const selected = options.targets;
+    if (Array.isArray(selected) && !selected.length) return {status:'skipped', summary:'未选择角色'};
+    const rows = new Map(weaponCatalog(core, areas).map(row => [row.areaId, row]));
+    for (const area of areas) {
+      const aid = Number(safeCall(area, 'getAreaId', 0));
+      const row = rows.get(aid);
+      if (selected && !weaponSelected(row, options)) continue;
+      if (targetAreaId > 0 && aid !== targetAreaId) continue;
+      const areaName = String(safeCall(area, 'getName', `武器区域 #${aid}`) || '');
+      for (const st of weaponStages(core, aid)) {
+        const sid = st.getStageId();
+        if (!weaponPlayable(questModel, sid)) continue;
+        if (weaponRemaining(core, questModel, st) === 0) continue;
+        if (targetStageId > 0 && sid !== targetStageId) continue;
+        const uq = uqByStage.get(sid);
+        if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
+        candidates.push({ area, areaId: aid, areaName, st, stageId: sid, uq });
+        if (targetStageId === 0) break; // when sweeping all areas, pick highest cleared stage per area
+      }
+    }
+
+    if (candidates.length === 0) {
+      return { status: 'skipped', summary: '所选角色无可扫荡关卡，请刷新碎片、兑换及通关状态' };
+    }
+
+    let totalRuns = 0;
+    let totalApSpent = 0;
+    let totalTicketsSpent = 0;
+    let apPotionsUsed = 0;
+    const doneDetails = [];
+    const reasons = new Set();
+
+    for (const cand of candidates) {
+      if (stopRequested || totalRuns >= maxRuns) break;
+      const { areaId, areaName, st, stageId, uq } = cand;
+      const stageName = String(safeCall(st, 'getName', `关卡 #${stageId}`) || '');
+
+      const rate = CampaignUtils
+        ? CampaignUtils.getMaxRateByStageAndCampaignType(st, questModel, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
+        : 1;
+      const baseAp = count(safeCall(st, 'getStamina', null));
+      const multiplier = rate === undefined ? 1 : rate;
+      if (baseAp === null || !Number.isFinite(multiplier) || multiplier < 0) {
+        reasons.add('无法确认单次 AP 消耗');
+        continue;
+      }
+      const unitAp = Math.ceil(baseAp * multiplier);
+
+      const stageModel = await withTimeout(callCb(questService.getStageData, questService, stageId), 12000, `读取武器关 ${stageName}`);
+      if (stopRequested) break;
+
+      const unitTickets = count(safeCall(stageModel, 'getSkipTicketCount', null));
+      if (unitTickets === null) {
+        reasons.add('无法确认关卡详情或扫荡券消耗');
+        continue;
+      }
+      if ((stageModel.isUnlockSkip && !stageModel.isUnlockSkip()) ||
+          (stageModel.isCanSkip && !stageModel.isCanSkip()) ||
+          (stageModel.isPassSkipCondition && !stageModel.isPassSkipCondition(uq))) {
+        reasons.add(`${stageName}未满足扫荡条件`);
+        continue;
+      }
+
+      if (unitTickets > 0 && !allowSkipTickets) {
+        reasons.add('未允许使用扫荡券');
+        continue;
+      }
+
+      let runs = maxRuns - totalRuns;
+      const rem = weaponRemaining(core, questModel, st);
+      if (rem === null) { reasons.add('无法确认挑战次数'); continue; }
+      if (rem >= 0) runs = Math.min(runs, rem);
+      if (selected) {
+        const live = weaponCatalog(core, [cand.area])[0];
+        if (!weaponSelected(live, options)) { reasons.add('目标已变化或碎片已足够'); continue; }
+        runs = Math.min(runs, 100 - live.count);
+      }
+      if (typeof stageModel.getSkipRemainPlayCount === 'function') {
+        const rem = stageModel.getSkipRemainPlayCount(uq);
+        if (rem !== undefined && rem !== -1) {
+          if (count(rem) === null) { reasons.add('无法确认扫荡次数'); continue; }
+          runs = Math.min(runs, Number(rem));
+        }
+      }
+      if (runs <= 0) {
+        reasons.add(`${stageName}今日次数已用完`);
+        continue;
+      }
+
+      if (unitTickets > 0) {
+        const liveTickets = readTickets();
+        if (liveTickets === null) {
+          reasons.add('无法确认扫荡券库存');
+          continue;
+        }
+        ticketBudget = Math.min(ticketBudget, liveTickets);
+        runs = Math.min(runs, Math.floor(ticketBudget / unitTickets));
+        if (runs <= 0) {
+          reasons.add('扫荡券不足或已达单次运行上限');
+          continue;
+        }
+      }
+
+      if (unitAp > 0) {
+        const liveAp = readAP();
+        if (liveAp === null) { reasons.add('无法确认 AP 余额'); break; }
+        apBudget = Math.min(apBudget, liveAp);
+        let availAp = Math.max(0, apBudget - apReserve);
+        if (availAp < unitAp && useApPotion && maxApPotions > apPotionsUsed && !stopRequested) {
+          if (liveAp !== apBudget) { reasons.add('等待 AP 同步'); break; }
+          const needAp = apReserve + unitAp * Math.min(runs, 5);
+          await recoverApIfNeeded(needAp, maxApPotions - apPotionsUsed, (cnt) => {
+            apPotionsUsed += cnt;
+          });
+          apBudget = readAP();
+          if (apBudget === null) { reasons.add('无法确认补药后 AP 余额'); break; }
+          availAp = Math.max(0, apBudget - apReserve);
+        }
+        if (stopRequested) break;
+        const maxByAp = Math.floor(availAp / unitAp);
+        runs = Math.min(runs, maxByAp);
+        if (runs <= 0) {
+          reasons.add('预留后 AP 不足');
+          continue;
+        }
+      }
+
+      if (stopRequested) break;
+      if (selected && !weaponSelected(weaponCatalog(core, [cand.area])[0], options)) {
+        reasons.add('目标已变化或碎片已足够');
+        continue;
+      }
+      const skipRes = await withTimeout(
+        callCbCompat(questService.skipBattle, questService, [stageId, deckId, runs]),
+        15000,
+        `扫荡武器关 ${stageName}`
+      );
+      if (skipRes === false || skipRes == null) {
+        reasons.add('扫荡未确认，已停止');
+        break;
+      }
+
+      totalRuns += runs;
+      totalApSpent += runs * unitAp;
+      totalTicketsSpent += runs * unitTickets;
+      ticketBudget -= runs * unitTickets;
+      apBudget -= runs * unitAp;
+      doneDetails.push(`${areaName}·${stageName}×${runs}`);
+      if (stopRequested) break;
+      await sleep(280);
+    }
+
+    refreshGlobalHeader();
+    const why = [...reasons].join('、');
+    const status = reasons.has('扫荡未确认，已停止') ? 'unconfirmed' : stopRequested ? 'stopped' : 'done';
+    if (totalRuns <= 0) {
+      return { status: status === 'done' ? 'skipped' : status,
+        summary: why || (stopRequested ? '已按请求停止' : '暂无可扫荡的武器碎片关卡'), apPotionsUsed };
+    }
+    const ticketNote = totalTicketsSpent > 0 ? `，用券 ${totalTicketsSpent} 张` : '';
+    const potionNote = apPotionsUsed > 0 ? `，喝 AP 药 ${apPotionsUsed} 瓶` : '';
+    return {
+      status,
+      summary: `${status === 'stopped' ? '已停止，' : ''}已扫荡武器碎片关 ${totalRuns} 次，消耗 ${totalApSpent} AP${ticketNote}${potionNote}${why ? `（${why}）` : ''}`,
+      details: doneDetails.join('、'),
+      totalRuns,
+      apPotionsUsed,
+      ticketsSpent: totalTicketsSpent,
+    };
+  }
+
+  /**
+   * Read-only master text exporter keyed by numeric master ID.
+   * Used to align JP <-> TW/CN official translations by shared master IDs (ZERO personal/account IDs).
+   */
+  function exportMasterTextById() {
+    const core = getCore();
+    if (!core.ready || !core.dao) throw new Error('游戏主表尚未加载完成');
+    const { dao } = core;
+    const out = {
+      character: {},
+      summon: {},
+      equipment: {},
+      equipmentDesc: {},
+      item: {},
+      itemDesc: {},
+      skill: {},
+      skillDesc: {},
+      ability: {},
+      abilityDesc: {},
+      ring: {},
+      area: {},
+      stage: {},
+      event: {},
+    };
+    const put = (bucket, id, text) => {
+      const n = Number(id);
+      const t = String(text || '').trim();
+      if (Number.isFinite(n) && n > 0 && t && t.length <= 240) {
+        bucket[String(n)] = t;
+      }
+    };
+
+    for (const m of dao.CharacterMainMasters || []) {
+      put(out.character, safeCall(m, 'getCharacterId', 0), safeCall(m, 'getName', ''));
+    }
+    for (const m of dao.SummonMainMasters || []) {
+      put(out.summon, safeCall(m, 'getSummonId', 0), safeCall(m, 'getName', ''));
+    }
+    for (const m of dao.EquipmentMainMasters || []) {
+      const id = safeCall(m, 'getEquipmentId', 0);
+      put(out.equipment, id, safeCall(m, 'getName', ''));
+      put(out.equipmentDesc, id, safeCall(m, 'getDescription', ''));
+    }
+    for (const m of dao.ItemMainMasters || []) {
+      const id = safeCall(m, 'getItemId', 0);
+      put(out.item, id, safeCall(m, 'getName', ''));
+      put(out.itemDesc, id, safeCall(m, 'getDescription', ''));
+    }
+    for (const m of dao.SkillMainMasters || []) {
+      const id = safeCall(m, 'getSkillId', 0);
+      put(out.skill, id, safeCall(m, 'getName', ''));
+      put(out.skillDesc, id, safeCall(m, 'getDescription', ''));
+    }
+    for (const m of dao.AbilityMainMasters || []) {
+      const id = safeCall(m, 'getAbilityId', 0);
+      put(out.ability, id, safeCall(m, 'getName', ''));
+      put(out.abilityDesc, id, safeCall(m, 'getDescription', ''));
+    }
+    for (const m of dao.RingEffectListMasters || dao.RingMainMasters || []) {
+      const id = safeCall(m, 'getRingEffectId', 0) || safeCall(m, 'getRingId', 0);
+      put(out.ring, id, safeCall(m, 'getName', ''));
+    }
+    for (const m of dao.QuestAreaMasters || []) {
+      put(out.area, safeCall(m, 'getAreaId', 0), safeCall(m, 'getName', ''));
+    }
+    for (const m of dao.QuestStageMasters || []) {
+      put(out.stage, safeCall(m, 'getStageId', 0), safeCall(m, 'getName', ''));
+    }
+    for (const m of dao.EventMainMasters || []) {
+      put(out.event, safeCall(m, 'getEventId', 0), safeCall(m, 'getName', ''));
+    }
+
+    let totalEntries = 0;
+    for (const bucket of Object.values(out)) {
+      totalEntries += Object.keys(bucket).length;
+    }
+    return { totalEntries, tables: out };
+  }
+
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.3',
+      version: '3.0.0-tw.4',
     getSnapshot,
     requestStop,
     clearStop,
@@ -9816,7 +10479,10 @@
     getWikiData,
     getWikiDetail,
     searchWikiByEffect,
-      findWikiDrops,
+    findWikiDrops,
+    getWeaponQuestOverview,
+    runWeaponQuestFarm,
+    exportMasterTextById,
     },
     writable: true,
     configurable: true,

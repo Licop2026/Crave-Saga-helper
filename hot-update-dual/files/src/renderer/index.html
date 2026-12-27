@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.0.9</span>
+          <span id="ver-label">v1.1.0</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -413,7 +413,8 @@
                 <input id="cn-api-key" type="password" placeholder="sk-...">
               </label>
             </div>
-            <div class="drawer-actions" style="margin-top:8px;">
+            <div class="drawer-actions" style="margin-top:8px;flex-wrap:wrap;gap:6px;">
+              <button class="ghost-btn" id="btn-cn-sync-official" title="从已登录的台服/国际服提取简体官方译名并同步覆盖日服机翻（按游戏主表 ID 精准对齐）">📖 从台服同步官译</button>
               <button class="ghost-btn" id="btn-cn-toggle-orig" title="一键在中文译文与日文原文间切换">原文/译文切换</button>
               <button class="ghost-btn" id="btn-cn-clear-cache" title="清空本地已缓存的在线翻译结果">清空缓存</button>
               <button class="primary-btn compact-primary" id="btn-cn-save">保存汉化设置</button>
@@ -439,7 +440,7 @@
         <div class="settings-pane" data-settings-pane="guard" hidden>
           <div class="ring-install-section" style="margin-top:0;padding-top:0;border-top:none;">
             <div class="ring-section-head">
-              <span class="field-caption">单次运行统一消耗上限（AP/RP药用于日常与RAID，扫荡券用于活动限次扫荡；0 = 不限）</span>
+              <span class="field-caption">单次运行统一消耗上限（AP/RP药用于日常与RAID，扫荡券用于活动限次及武器关扫荡；0 = 不限）</span>
             </div>
             <div class="field-grid compact" style="margin-bottom:10px;">
               <label>
@@ -534,7 +535,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.0.9（内置版）</span>
+          <span id="update-current-ver">当前：v1.1.0（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -863,8 +864,9 @@
 
         <!-- ==================== TAB 2: QUEST AUTO-PUSH & BUDOKAI ==================== -->
         <div class="module-panel" id="panel-push" hidden>
-          <div class="sub-segment" role="tablist" aria-label="推图与剧情挖矿切换">
-            <button type="button" class="sub-seg-btn" id="subtab-quest" data-sub="quest" aria-selected="true">主线 / 活动推图</button>
+          <div class="sub-segment" role="tablist" aria-label="推图、武器碎片与剧情挖矿切换">
+            <button type="button" class="sub-seg-btn" id="subtab-quest" data-sub="quest" aria-selected="true">主线 / 活动</button>
+            <button type="button" class="sub-seg-btn" id="subtab-weapon" data-sub="weapon" aria-selected="false">武器碎片</button>
             <button type="button" class="sub-seg-btn" id="subtab-mining" data-sub="mining" aria-selected="false">剧情挖矿 <em class="tab-pill" id="tab-pill-mining" hidden>0</em></button>
           </div>
 
@@ -946,6 +948,69 @@
           <div class="hint-box">
             自动跳过已解锁的前置/后置剧情并领石，3 倍速 FULL AUTO 推进；战败绝不碎石复活。
           </div>
+          </div>
+
+          <!-- Sub-panel: Weapon Fragment Quest Farm -->
+          <div id="subpanel-weapon" hidden>
+            <div class="mining-head-row">
+              <div class="mining-kpi">
+                <div class="kpi-cell">
+                  <span class="kpi-label">已检测武器区域</span>
+                  <strong class="kpi-val accent-crystal" id="weapon-areas-cnt">-- 个</strong>
+                </div>
+                <div class="kpi-cell">
+                  <span class="kpi-label">可选角色</span>
+                  <strong class="kpi-val accent-gem" id="weapon-stages-cnt">-- 位</strong>
+                </div>
+              </div>
+              <button class="ghost-btn" id="btn-scan-weapon-quests" title="重新读取角色、碎片和剩余次数">刷新</button>
+            </div>
+
+            <div class="wq-modes">
+              <button id="wq-first" type="button" aria-pressed="false">首通拿石</button>
+              <button id="wq-farm" type="button" aria-pressed="true">扫荡碎片</button>
+            </div>
+            <div class="wq-filters">
+              <select id="wq-attr" aria-label="角色属性"><option value="0">全部属性</option><option value="1">火</option><option value="2">水</option><option value="3">风</option><option value="4">土</option><option value="5">光</option><option value="6">暗</option></select>
+              <select id="wq-target" aria-label="碎片筛选"><option value="missing">未兑换且不足 100 片</option><option value="stock">全部不足 100 片</option></select>
+            </div>
+            <div class="wq-filters wq-pick">
+              <strong>选择角色</strong>
+              <span id="wq-selection-count" aria-live="polite">可多选</span>
+              <button type="button" class="ghost-btn" id="wq-select-all">全选当前</button>
+            </div>
+            <div id="wq-load-status" role="status" hidden></div>
+            <div id="wq-list" role="group" aria-label="选择角色"></div>
+            <div class="field-grid compact">
+              <label>
+                <span>本次总次数上限</span>
+                <input id="wq-max-runs" type="number" min="1" max="200" value="10">
+              </label>
+
+              <label>
+                <span>AP 预留值</span>
+                <input id="wq-ap-reserve" type="number" min="0" max="900" value="0">
+              </label>
+
+              <label class="check-line">
+                <input type="checkbox" id="wq-use-ap-potion">
+                <span>AP 不足喝药</span>
+              </label>
+
+              <label title="本次武器碎片扫荡累计最多喝 AP 药瓶数（0=不喝药，绝不碎石）">
+                <span>AP 药上限（瓶）</span>
+                <input id="wq-max-ap-potions" type="number" min="0" max="999" value="3">
+              </label>
+
+              <label class="check-line wide" id="wq-ticket-row">
+                <input type="checkbox" id="wq-allow-skip-tickets">
+                <span>允许在需要扫荡券的关卡消耗扫荡券（默认关闭）</span>
+              </label>
+            </div>
+
+            <div class="master-actions"><button type="button" class="primary-btn big-run" id="btn-run-weapon-quest" disabled>扫荡碎片</button></div>
+            <div id="wq-message" role="status"></div>
+            <div class="hint-box" id="wq-hint"></div>
           </div>
 
           <!-- Sub-panel: Story Gem Mining (moved into Push tab) -->
