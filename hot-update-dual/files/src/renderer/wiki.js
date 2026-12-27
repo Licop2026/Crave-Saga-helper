@@ -26,13 +26,88 @@ function trLocal(text) {
   return (meta.dict && meta.dict[k]) || (meta.cache && meta.cache[k]) || k;
 }
 
+const WIKI_T2S_MAP = new Map([
+  ['絆', '绊'], ['導', '导'], ['師', '师'], ['劍', '剑'], ['槍', '枪'], ['錘', '锤'], ['雙', '双'], ['單', '单'],
+  ['風', '风'], ['闇', '暗'], ['屬', '属'], ['強', '强'], ['體', '体'], ['戰', '战'], ['鬥', '斗'], ['擊', '击'],
+  ['禦', '御'], ['護', '护'], ['療', '疗'], ['復', '复'], ['覺', '觉'], ['聖', '圣'], ['龍', '龙'], ['竜', '龙'],
+  ['獸', '兽'], ['獣', '兽'], ['靈', '灵'], ['霊', '灵'], ['術', '术'], ['藝', '艺'], ['裝', '装'], ['備', '备'],
+  ['飾', '饰'], ['環', '环'], ['練', '练'], ['鍛', '锻'], ['鑄', '铸'], ['鐵', '铁'], ['鉄', '铁'], ['銀', '银'],
+  ['銅', '铜'], ['寶', '宝'], ['書', '书'], ['藥', '药'], ['薬', '药'], ['幣', '币'], ['錢', '钱'], ['萬', '万'],
+  ['億', '亿'], ['無', '无'], ['極', '极'], ['絕', '绝'], ['終', '终'], ['開', '开'], ['關', '关'], ['門', '门'],
+  ['間', '间'], ['時', '时'], ['機', '机'], ['會', '会'], ['員', '员'], ['隊', '队'], ['編', '编'], ['組', '组'],
+  ['總', '总'], ['統', '统'], ['級', '级'], ['階', '阶'], ['質', '质'], ['類', '类'], ['種', '种'], ['個', '个'],
+  ['條', '条'], ['項', '项'], ['點', '点'], ['數', '数'], ['連', '连'], ['續', '续'], ['斷', '断'], ['異', '异'],
+  ['狀', '状'], ['態', '态'], ['變', '变'], ['轉', '转'], ['換', '换'], ['進', '进'], ['勝', '胜'], ['敗', '败'],
+  ['討', '讨'], ['遠', '远'], ['獎', '奖'], ['勵', '励'], ['禮', '礼'], ['贈', '赠'], ['領', '领'], ['獲', '获'],
+  ['買', '买'], ['賣', '卖'], ['儲', '储'], ['庫', '库'], ['國', '国'], ['區', '区'], ['島', '岛'], ['嶺', '岭'],
+  ['淵', '渊'], ['獄', '狱'], ['紅', '红'], ['藍', '蓝'], ['綠', '绿'], ['黃', '黄'], ['蒼', '苍'], ['緋', '绯'],
+  ['輝', '辉'], ['閃', '闪'], ['燿', '耀'], ['嵐', '岚'], ['燼', '烬'], ['焔', '焰'], ['氷', '冰'], ['凍', '冻'],
+  ['砕', '碎'], ['斬', '斩'], ['滅', '灭'], ['殲', '歼'], ['覇', '霸'], ['鎮', '镇'], ['喚', '唤'], ['奧', '奥'],
+  ['義', '义'], ['傳', '传'], ['說', '说'], ['記', '记'], ['錄', '录'], ['歷', '历'], ['劇', '剧'], ['節', '节'],
+  ['話', '话'], ['語', '语'], ['詞', '词'], ['譯', '译'], ['漢', '汉'], ['簡', '简'], ['實', '实'], ['驗', '验'],
+  ['試', '试'], ['習', '习'], ['學', '学'], ['長', '长'], ['團', '团'], ['軍', '军'], ['騎', '骑'], ['衛', '卫'],
+  ['獵', '猎'], ['賊', '贼'], ['賢', '贤'], ['醫', '医'], ['廚', '厨'], ['樂', '乐']
+]);
+
+function normWikiText(s) {
+  const out = String(s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  let res = '';
+  for (const ch of out) {
+    res += WIKI_T2S_MAP.get(ch) || ch;
+  }
+  return res;
+}
+
 function matchKeyword(rawText, kw) {
   if (!kw) return true;
-  const low = kw.toLowerCase();
-  const orig = String(rawText || '').toLowerCase();
-  if (orig.includes(low)) return true;
-  const zh = trLocal(rawText).toLowerCase();
-  return zh.includes(low);
+  const q = normWikiText(kw);
+  if (!q) return true;
+  if (normWikiText(rawText).includes(q)) return true;
+  return normWikiText(trLocal(rawText)).includes(q);
+}
+
+const WIKI_FAV_KEY = 'wiki_favorites_v1';
+const WIKI_RECENT_KEY = 'wiki_recent_v1';
+
+function loadWikiSavedList(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWikiSavedList(key, list) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function isWikiFav(kind, id) {
+  return loadWikiSavedList(WIKI_FAV_KEY).some((x) => x.kind === kind && Number(x.id) === Number(id));
+}
+
+function toggleWikiFav(kind, id, name) {
+  const list = loadWikiSavedList(WIKI_FAV_KEY);
+  const idx = list.findIndex((x) => x.kind === kind && Number(x.id) === Number(id));
+  if (idx >= 0) {
+    list.splice(idx, 1);
+  } else {
+    list.unshift({ kind, id: Number(id), name: String(name || '') });
+  }
+  saveWikiSavedList(WIKI_FAV_KEY, list.slice(0, 40));
+  return idx < 0;
+}
+
+function recordWikiRecent(kind, id, name) {
+  if (!kind || !id) return;
+  const list = loadWikiSavedList(WIKI_RECENT_KEY).filter((x) => !(x.kind === kind && Number(x.id) === Number(id)));
+  list.unshift({ kind, id: Number(id), name: String(name || '') });
+  saveWikiSavedList(WIKI_RECENT_KEY, list.slice(0, 12));
 }
 
 function buildIconUrl(iconPath) {
@@ -360,9 +435,21 @@ function renderAccountSection() {
       <h2>待养成提醒（未满 Lv.80 的已持有 SSR 魂友）</h2>
       ${todoHtml(acc.ssrTodoChars)}
     </div>
+
+    ${(() => {
+      const favs = loadWikiSavedList(WIKI_FAV_KEY);
+      const recents = loadWikiSavedList(WIKI_RECENT_KEY);
+      if (!favs.length && !recents.length) return '';
+      const kindLabel = (k) => (k === 'character' ? '魂友' : k === 'summon' ? '神器' : '武器');
+      const chipList = (arr) => arr.map((x) => `<button type="button" class="preset-chip" data-kind="${x.kind}" data-id="${x.id}">${kindLabel(x.kind)} · ${trLocal(x.name)}</button>`).join('');
+      return `<div class="section-card">
+        ${favs.length ? `<h2>我的收藏（${favs.length}）</h2><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:${recents.length ? '10px' : '0'};">${chipList(favs)}</div>` : ''}
+        ${recents.length ? `<h2>最近查看</h2><div style="display:flex;flex-wrap:wrap;gap:6px;">${chipList(recents)}</div>` : ''}
+      </div>`;
+    })()}
   `;
 
-  for (const el of $('wiki-content').querySelectorAll('.entry-card[data-kind]')) {
+  for (const el of $('wiki-content').querySelectorAll('.entry-card[data-kind], .preset-chip[data-kind]')) {
     el.addEventListener('click', (e) => {
       if (e.target.closest('[data-quick-upgrade]')) return;
       openDetail(el.dataset.kind, Number(el.dataset.id));
@@ -1029,8 +1116,9 @@ async function openDetail(kind, id) {
     $('detail-body').innerHTML = `<div class="empty-state">${(res && res.error) || '请刷新后重试'}</div>`;
     return;
   }
-  detailCache.set(cacheKey, res.detail);
-  currentDetail = res.detail;
+  const detailObj = { ...res.detail, kind, id };
+  detailCache.set(cacheKey, detailObj);
+  currentDetail = detailObj;
   try {
     renderDetailPanel(currentDetail);
   } catch (err) {
@@ -1039,6 +1127,9 @@ async function openDetail(kind, id) {
 }
 
 function renderDetailPanel(d) {
+  if (d && d.kind && d.id) {
+    recordWikiRecent(d.kind, d.id, d.name);
+  }
   $('detail-name').textContent = trLocal(d.name);
   const ATTR_NAME_TO_CODE = { '火': 1, '水': 2, '风': 3, '土': 4, '光': 5, '暗': 6 };
   const attrCode = ATTR_NAME_TO_CODE[d.attr] || 0;
@@ -1051,7 +1142,20 @@ function renderDetailPanel(d) {
   tagParts.push(`<span class="tag ${d.owned ? 'tag-owned' : ''}">${d.owned ? '已持有' : '未持有'}</span>`);
   if (d.voiceActor) tagParts.push(`<span class="tag">CV：${d.voiceActor}</span>`);
   if (d.illustrator) tagParts.push(`<span class="tag">画师：${d.illustrator}</span>`);
+  if (d.kind && d.id) {
+    const faved = isWikiFav(d.kind, d.id);
+    tagParts.push(`<button type="button" class="cmp-mini-btn" id="btn-detail-fav" data-picked="${faved}">${faved ? '★ 已收藏' : '☆ 收藏'}</button>`);
+  }
   $('detail-tags').innerHTML = tagParts.join('');
+  const favBtn = $('btn-detail-fav');
+  if (favBtn && d.kind && d.id) {
+    favBtn.addEventListener('click', () => {
+      const nowFav = toggleWikiFav(d.kind, d.id, d.name);
+      favBtn.dataset.picked = String(nowFav);
+      favBtn.textContent = nowFav ? '★ 已收藏' : '☆ 收藏';
+      if (currentSection === 'account') renderAccountSection();
+    });
+  }
 
   const avatarWrap = $('detail-avatar-wrap');
   const avatarImg = $('detail-avatar');

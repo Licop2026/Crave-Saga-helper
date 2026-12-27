@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.0.2</span>
+          <span id="ver-label">v1.0.4</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -108,6 +108,12 @@
       <span class="tool-sep" aria-hidden="true"></span>
 
       <div class="tool-group">
+        <button class="tool-btn" id="btn-mini-mode" title="切换迷你挂机悬浮窗（后台任务不中断）">
+          <span>迷你窗</span>
+        </button>
+        <button class="tool-btn danger-text" id="btn-stop-all" title="全局急停所有账号任务（快捷键 Ctrl/⌘+Shift+S）">
+          <span>急停</span>
+        </button>
         <button class="tool-btn" id="btn-proxy" title="双服独立代理、加速缓存、日服汉化、定时托管与兼容探针">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="8" cy="8" r="5.6"/>
@@ -251,7 +257,19 @@
       </div>
     </div>
 
-    <aside class="sidebar">
+    <div class="panel-resizer" id="panel-resizer" title="左右拖动调整侧边栏宽度"></div>
+    <aside class="sidebar" id="sidebar">
+      <section class="surface fault-banner" id="fault-banner" hidden>
+        <div class="fault-banner-head">
+          <span class="fault-tag" id="fault-banner-tag">异常提示</span>
+          <strong class="fault-title" id="fault-banner-title"></strong>
+        </div>
+        <p class="fault-advice" id="fault-banner-advice"></p>
+        <div class="fault-actions">
+          <button type="button" class="ghost-btn" id="btn-fault-reload">刷新游戏</button>
+          <button type="button" class="ghost-btn" id="btn-fault-dismiss">知道了</button>
+        </div>
+      </section>
       <!-- Collapsible 3-Tab Settings Center (Network / Acceleration & i18n / Guard & Diagnostics) -->
       <section class="surface proxy-drawer" id="proxy-drawer" hidden>
         <div class="section-head">
@@ -396,8 +414,23 @@
               </label>
             </div>
             <div class="drawer-actions" style="margin-top:8px;">
+              <button class="ghost-btn" id="btn-cn-toggle-orig" title="一键在中文译文与日文原文间切换">原文/译文切换</button>
               <button class="ghost-btn" id="btn-cn-clear-cache" title="清空本地已缓存的在线翻译结果">清空缓存</button>
               <button class="primary-btn compact-primary" id="btn-cn-save">保存汉化设置</button>
+            </div>
+            <div class="field-grid compact" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+              <label>
+                <span>个人术语/纠错（日文原文）</span>
+                <input id="cn-glossary-src" type="text" placeholder="输入游戏日文词条">
+              </label>
+              <label>
+                <span>目标中文译文</span>
+                <input id="cn-glossary-dst" type="text" placeholder="输入期望中文译名">
+              </label>
+              <div class="wide inline-action-row">
+                <span class="section-desc" id="cn-glossary-count" style="margin:0;">个人术语表：0 条</span>
+                <button type="button" class="ghost-btn" id="btn-cn-correct">保存纠错并生效</button>
+              </div>
             </div>
           </div>
         </div>
@@ -405,6 +438,23 @@
         <!-- Settings Pane 3: Guard, Safety, Backup & Diagnostics -->
         <div class="settings-pane" data-settings-pane="guard" hidden>
           <div class="ring-install-section" style="margin-top:0;padding-top:0;border-top:none;">
+            <div class="ring-section-head">
+              <span class="field-caption">单次运行统一消耗上限（AP/RP药用于日常与RAID，扫荡券用于活动限次扫荡；0 = 不限）</span>
+            </div>
+            <div class="field-grid compact" style="margin-bottom:10px;">
+              <label>
+                <span>单次 AP 药上限</span>
+                <input id="opt-runMaxApPotions" type="number" min="0" max="999" value="0" placeholder="0=不限">
+              </label>
+              <label>
+                <span>单次 RP/BP 药上限</span>
+                <input id="opt-runMaxBpPotions" type="number" min="0" max="999" value="0" placeholder="0=不限">
+              </label>
+              <label>
+                <span>单次扫荡券上限</span>
+                <input id="opt-runMaxSkipTickets" type="number" min="0" max="9999" value="0" placeholder="0=不限">
+              </label>
+            </div>
             <div class="ring-section-head">
               <span class="field-caption">账号安全、防风控与通知</span>
             </div>
@@ -484,7 +534,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.0.3（内置版）</span>
+          <span id="update-current-ver">当前：v1.0.4（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -1012,6 +1062,26 @@
               <input id="opt-raidMaxBattles" type="number" min="1" max="200" value="20">
             </label>
 
+            <label title="挂机超过该分钟数后自动停手（0 = 不限时）">
+              <span>挂机时长上限（分）</span>
+              <input id="opt-raidMaxDurationMin" type="number" min="0" max="720" value="0" placeholder="0=不限">
+            </label>
+
+            <label title="连续失败或全灭达到此次数后自动停手（0 = 不限）">
+              <span>连败停手次数</span>
+              <input id="opt-raidMaxConsecutiveLosses" type="number" min="0" max="50" value="0" placeholder="0=不限">
+            </label>
+
+            <div class="wide boss-deck-box">
+              <span class="field-caption">Boss 专属编队（按 Boss 名/关卡ID 优先选队）</span>
+              <div class="inline-action-row" style="margin-top:4px;">
+                <input id="raid-boss-key" type="text" placeholder="Boss 名称关键词或关卡ID（如：炎竜 / attr:1）">
+                <input id="raid-boss-deck-id" type="number" min="1" max="99999" placeholder="编队ID" style="width:84px;flex:0 0 84px;">
+                <button type="button" class="ghost-btn" id="btn-raid-boss-bind">绑定</button>
+              </div>
+              <ul class="ring-ability-list" id="raid-boss-deck-list" style="margin-top:6px;"></ul>
+            </div>
+
             <label title="仅进入当前人数严格低于此值的救援房（填 0 不限，例如填 5 只进 0-4 人房）">
               <span>进房人数上限（低于）</span>
               <input id="opt-raidMaxEntryCount" type="number" min="0" max="50" value="0" placeholder="0=不限">
@@ -1327,10 +1397,25 @@
               </select>
             </label>
 
+            <label>
+              <span>关键词匹配模式</span>
+              <select id="opt-ringStopMatchMode">
+                <option value="any">任一关键词命中即停</option>
+                <option value="all">全部关键词同时命中</option>
+              </select>
+            </label>
+
+            <label title="仅当词条数值大于等于此门槛时触发停手（0 = 不限）">
+              <span>最低数值门槛</span>
+              <input id="opt-ringStopMinValue" type="number" min="0" max="9999" value="0" placeholder="0=不限">
+            </label>
+
             <label class="wide">
               <span>词条关键词停手（可选，逗号分隔）</span>
               <input id="opt-ringStopKeyword" type="text" placeholder="如：ATK, CRT率, 上限（留空不按名停）">
             </label>
+
+            <p class="section-desc wide" id="ring-overshoot-hint" style="margin:2px 0 0;">按每批 50 抽停手时，命中当批最多可能多抽 49 次。</p>
 
             <label class="check-line wide">
               <input type="checkbox" id="opt-ringDrawAll">
@@ -1543,6 +1628,15 @@
               <li class="ring-empty-tip">暂无本地预设，可将常用编队保存以便随时一键恢复</li>
             </ul>
           </div>
+
+          <div class="ring-install-section">
+            <div class="ring-section-head">
+              <span class="field-caption">最近编队快照（覆盖前自动备份 · 支持一键还原）</span>
+            </div>
+            <ul class="ring-ability-list" id="deck-snapshot-list">
+              <li class="ring-empty-tip">覆盖、复制或清空编队前会自动保存快照（已消耗的养成材料无法通过快照回退）</li>
+            </ul>
+          </div>
         </div>
       </section>
 
@@ -1555,6 +1649,18 @@
         <ol class="log-list" id="log-list"></ol>
       </section>
     </aside>
+  </div>
+
+  <div class="preview-modal-backdrop" id="preview-modal" hidden>
+    <div class="preview-modal-card" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+      <h3 class="preview-modal-title" id="preview-modal-title">确认执行操作</h3>
+      <ul class="preview-modal-lines" id="preview-modal-lines"></ul>
+      <p class="preview-modal-warn" id="preview-modal-warn"></p>
+      <div class="preview-modal-actions">
+        <button type="button" class="ghost-btn" id="btn-preview-cancel">取消</button>
+        <button type="button" class="primary-btn compact-primary" id="btn-preview-confirm">确认执行</button>
+      </div>
+    </div>
   </div>
 
   <script src="./app.js"></script>

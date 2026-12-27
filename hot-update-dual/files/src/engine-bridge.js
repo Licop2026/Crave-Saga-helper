@@ -1319,7 +1319,9 @@
       };
     }
 
-    // Privacy-safe player snapshot: NEVER includes displayId or userCd!
+    // Privacy-safe player snapshot: NEVER includes raw displayId or userCd!
+    // Only emits a local one-way SHA-256 anonymous fingerprint for account isolation.
+    const accountFingerprint = computeAccountFingerprint(basic);
     return {
       ready: true,
       loggedIn: true,
@@ -1328,6 +1330,7 @@
       player: {
         name: basic.getUserName(),
         level: basic.getLevel(),
+        accountFingerprint,
         ap,
         maxAp,
         bp,
@@ -1344,6 +1347,78 @@
       },
       badges,
       decks: decks.slice(0, 50),
+    };
+  }
+
+  function sha256Hex(input) {
+    const bytes = [];
+    const str = String(input || '');
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code < 0x80) bytes.push(code);
+      else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+      else bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while ((bytes.length % 64) !== 56) bytes.push(0);
+    for (let i = 7; i >= 0; i--) bytes.push((bitLen / Math.pow(2, i * 8)) & 0xff);
+    const w = new Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < bytes.length; off += 64) {
+      for (let i = 0; i < 16; i++) {
+        w[i] = ((bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3]) >>> 0;
+      }
+      for (let i = 16; i < 64; i++) {
+        const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+        const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+        const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+        const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+        const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+        const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0; d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+  }
+
+  function computeAccountFingerprint(basic) {
+    try {
+      if (!basic) return '';
+      const raw = typeof basic.getUserCd === 'function' ? String(basic.getUserCd() || '').trim() : '';
+      if (!raw) return '';
+      return 'afp_' + sha256Hex('cs-dual-helper-account-v1:' + raw).slice(0, 24);
+    } catch {
+      return '';
+    }
+  }
+
+  function getAccountIdentity() {
+    const core = getCore();
+    if (!core.ready || !core.basic) return { ready: false, name: '', accountFingerprint: '' };
+    return {
+      ready: true,
+      name: typeof core.basic.getUserName === 'function' ? String(core.basic.getUserName() || '').trim() : '',
+      accountFingerprint: computeAccountFingerprint(core.basic),
     };
   }
 
@@ -2442,7 +2517,7 @@
     return 0;
   }
 
-  function pickDeckForBattle(core, stageModel, deckStrategy = 'counter', fixedDeckId = 0, isRaidHost = false) {
+  function pickDeckForBattle(core, stageModel, deckStrategy = 'counter', fixedDeckId = 0, isRaidHost = false, bossDecks = null) {
     const { GameConst, basic, dao } = core;
     const DeckUtils = req('DeckUtils');
     const fallbackId =
@@ -2467,6 +2542,35 @@
       }
     }
     const counterAttr = (GameConst.WEAKNESS_ATTRIBUTE && GameConst.WEAKNESS_ATTRIBUTE[enemyAttr]) || 0;
+
+    if (bossDecks && typeof bossDecks === 'object') {
+      const stageIdKey = stageModel && typeof stageModel.getStageId === 'function' ? String(stageModel.getStageId()) : '';
+      const stageName = (stageModel && typeof stageModel.getName === 'function' ? String(stageModel.getName() || '') : '').toLowerCase();
+      const attrKey = enemyAttr ? `attr:${enemyAttr}` : '';
+      let mappedDeckId = 0;
+      let matchedKey = '';
+      if (stageIdKey && Number(bossDecks[stageIdKey]) > 0) {
+        mappedDeckId = Number(bossDecks[stageIdKey]);
+        matchedKey = stageIdKey;
+      } else if (stageName) {
+        for (const [k, v] of Object.entries(bossDecks)) {
+          if (!k || k.startsWith('attr:') || !(Number(v) > 0)) continue;
+          if (stageName.includes(String(k).trim().toLowerCase())) {
+            mappedDeckId = Number(v);
+            matchedKey = k;
+            break;
+          }
+        }
+      }
+      if (!mappedDeckId && attrKey && Number(bossDecks[attrKey]) > 0) {
+        mappedDeckId = Number(bossDecks[attrKey]);
+        matchedKey = attrKey;
+      }
+      if (mappedDeckId > 0) {
+        const chosenId = ensureValid(mappedDeckId);
+        return { deckId: chosenId, deckAttr: detectDeckMainAttr(core, chosenId), counterAttr, note: `Boss专属队(${matchedKey})` };
+      }
+    }
 
     if (deckStrategy === 'fixed' && Number(fixedDeckId) > 0) {
       const chosenId = ensureValid(Number(fixedDeckId));
@@ -3706,7 +3810,7 @@
           return withSpent({ action: 'retry_claim', summary: '检测到新的未领取 RAID 结果，立即结算…' });
         }
 
-        const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false);
+        const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false, options && options.raidBossDecks);
         const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
         const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], friendAttr);
         if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) {
@@ -3925,7 +4029,7 @@
         }
       }
 
-      const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true);
+      const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true, options && options.raidBossDecks);
       const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
       const friendChoice = pickBestFriendSummon(stageDetail.friends || [], friendAttr);
       if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) continue;
@@ -5402,6 +5506,26 @@
     };
   }
 
+  function getSixAttrTargetDeckIds(options = {}) {
+    const core = getCore();
+    if (!core.ready || !core.basic) {
+      throw new Error('游戏尚未进入主页，无法读取六属性目标编队');
+    }
+    const DeckUtils = req('DeckUtils');
+    const { GameConst } = core;
+    const allDecks = (DeckUtils && DeckUtils.getDecks ? DeckUtils.getDecks() : []).filter(
+      (d) => d && d.getType && d.getType() === GameConst.DECK_TYPE.QUEST
+    );
+    const startDeckId = Number(options.startDeckId || 0);
+    let startIdx = startDeckId ? allDecks.findIndex((d) => d.getDeckId() === startDeckId) : 0;
+    if (startIdx < 0) startIdx = 0;
+    const targetDecks = allDecks.slice(startIdx, startIdx + 6);
+    if (targetDecks.length < 6) {
+      throw new Error(`从所选编队起剩余编队槽不足 6 个（当前仅余 ${targetDecks.length} 个），请选择靠前的起始编队`);
+    }
+    return targetDecks.map((d) => Number(d.getDeckId()));
+  }
+
   async function buildEventBoostDeck(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) {
@@ -5460,10 +5584,40 @@
       return (isBoost ? 1e9 : 0) + rarity * 1e6 + lv * 1e4 + status;
     };
 
-    const pickedChars = allChars
-      .slice()
-      .sort((a, b) => scoreUnit(b, boostCharIds.has(b.userData.getCharacterId())) - scoreUnit(a, boostCharIds.has(a.userData.getCharacterId())))
-      .slice(0, GameConst.ORGANIZE_CHARACTER_MAX_COUNT || 5);
+    const maxCharSlots = GameConst.ORGANIZE_CHARACTER_MAX_COUNT || 5;
+    const prevDeck = DeckUtils.getDeck(deckId);
+    const prevChars = prevDeck && typeof prevDeck.getCharacters === 'function' ? (prevDeck.getCharacters() || []) : [];
+    const beforeNames = prevChars.filter(Boolean).map((c) => (c.mainMaster && c.mainMaster.getName ? c.mainMaster.getName() : '魂友'));
+
+    const lockedSet = new Set(
+      Array.isArray(options.lockedSlots)
+        ? options.lockedSlots.map((n) => Math.floor(Number(n))).filter((n) => n >= 1 && n <= maxCharSlots)
+        : []
+    );
+    const lockedByPos = new Map();
+    const usedCharCds = new Set();
+    for (let i = 0; i < prevChars.length; i++) {
+      const pos = i + 1;
+      const c = prevChars[i];
+      if (lockedSet.has(pos) && c && c.userData && typeof c.userData.getCharacterCd === 'function') {
+        lockedByPos.set(pos, c);
+        usedCharCds.add(c.userData.getCharacterCd());
+      }
+    }
+
+    const sortedCandidates = allChars
+      .filter((c) => !usedCharCds.has(c.userData.getCharacterCd()))
+      .sort((a, b) => scoreUnit(b, boostCharIds.has(b.userData.getCharacterId())) - scoreUnit(a, boostCharIds.has(a.userData.getCharacterId())));
+
+    const pickedChars = [];
+    let candIdx = 0;
+    for (let pos = 1; pos <= maxCharSlots; pos++) {
+      if (lockedByPos.has(pos)) {
+        pickedChars.push(lockedByPos.get(pos));
+      } else if (candIdx < sortedCandidates.length) {
+        pickedChars.push(sortedCandidates[candIdx++]);
+      }
+    }
 
     const pickedSummons = allSummons
       .slice()
@@ -5472,6 +5626,7 @@
 
     const matchedCharCount = pickedChars.filter((c) => boostCharIds.has(c.userData.getCharacterId())).length;
     const matchedSummonCount = pickedSummons.filter((s) => boostSummonIds.has(s.userData.getSummonId())).length;
+    const afterNames = pickedChars.map((c) => (c.mainMaster && c.mainMaster.getName ? c.mainMaster.getName() : '魂友'));
 
     const deckCharacters = pickedChars.map((c, idx) => ({
       characterCd: c.userData.getCharacterCd(),
@@ -5500,10 +5655,18 @@
     refreshGlobalHeader();
     const updated = DeckUtils.getDeck(deckId);
     const summaryObj = summarizeDeckModel(updated, core.basic.getMainDeckId());
+    const lockedNote = lockedByPos.size > 0 ? `，保留锁定 ${lockedByPos.size} 槽` : '';
     return {
       status: 'done',
       deck: summaryObj,
-      summary: `已针对「${eventName}」生成活动编队（含加成魂友 ${matchedCharCount} 名、加成神器 ${matchedSummonCount} 个，已自动配满武器）`,
+      diff: {
+        beforeChars: beforeNames,
+        afterChars: afterNames,
+        keptLocked: lockedByPos.size,
+        matchedCharCount,
+        matchedSummonCount,
+      },
+      summary: `已针对「${eventName}」生成活动编队（含加成魂友 ${matchedCharCount} 名、加成神器 ${matchedSummonCount} 个${lockedNote}，已自动配满武器）`,
     };
   }
 
@@ -5597,6 +5760,45 @@
     };
   }
 
+  function inspectDeckPresetDiff(options = {}) {
+    const core = getCore();
+    if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
+    const CharacterUtils = req('CharacterUtils');
+    const SummonUtils = req('SummonUtils');
+    const EquipmentUtils = req('EquipmentUtils');
+    const preset = options.preset;
+    if (!preset || typeof preset !== 'object') throw new Error('无效的编队快照数据');
+    const allEquips = (EquipmentUtils && EquipmentUtils.getEquipments ? EquipmentUtils.getEquipments() : [])
+      .filter((e) => e && e.userData && e.userData.getEquipmentCd);
+    const usedEquipCds = new Set();
+    const missingChars = [];
+    const missingSummons = [];
+    const missingEquips = [];
+    let duplicateEquipChoices = 0;
+    for (const pc of preset.characters || []) {
+      const uc = CharacterUtils && CharacterUtils.getUserCharacterByCharacterId(pc.characterId);
+      if (!uc) {
+        missingChars.push(pc.name || `魂友#${pc.characterId}`);
+        continue;
+      }
+      for (const pe of pc.equipments || []) {
+        const cands = allEquips.filter((e) => e.userData.getEquipmentId() === pe.equipmentId && !usedEquipCds.has(e.userData.getEquipmentCd()));
+        if (cands.length === 0) {
+          missingEquips.push(`武器#${pe.equipmentId}`);
+        } else {
+          if (cands.length > 1) duplicateEquipChoices++;
+          usedEquipCds.add(cands[0].userData.getEquipmentCd());
+        }
+      }
+    }
+    for (const ps of preset.summons || []) {
+      const us = SummonUtils && SummonUtils.getUserSummonBySummonId(ps.summonId);
+      if (!us) missingSummons.push(ps.name || `神器#${ps.summonId}`);
+    }
+    const hasMissing = missingChars.length > 0 || missingSummons.length > 0 || missingEquips.length > 0;
+    return { hasMissing, missingChars, missingSummons, missingEquips, duplicateEquipChoices };
+  }
+
   async function applyDeckPreset(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
@@ -5608,6 +5810,7 @@
 
     const deckId = Number(options.deckId || 0);
     const preset = options.preset;
+    const strictSnapshot = Boolean(options.strictSnapshot);
     if (!deckId || !DeckUtils || !DeckUtils.getDeck(deckId) || !preset) {
       throw new Error('请选择有效的目标编队与预设');
     }
@@ -5617,6 +5820,7 @@
     const deckEquipments = [];
     const usedEquipCds = new Set();
     const missingUnits = [];
+    const missingEquips = [];
 
     const allEquips = (EquipmentUtils && EquipmentUtils.getEquipments ? EquipmentUtils.getEquipments() : [])
       .filter((e) => e && e.userData && e.userData.getEquipmentCd);
@@ -5647,6 +5851,8 @@
         const eqCd = pickEquipmentCd(pe.equipmentId);
         if (eqCd) {
           deckEquipments.push({ characterCd: charCd, equipmentCd: eqCd, position: pe.position });
+        } else {
+          missingEquips.push(`武器#${pe.equipmentId}`);
         }
       }
     }
@@ -5660,21 +5866,28 @@
       deckSummons.push({ summonCd: us.getSummonCd(), position: ps.position });
     }
 
-    if (deckCharacters.length === 0 && deckSummons.length === 0) {
+    if (strictSnapshot && (missingUnits.length > 0 || missingEquips.length > 0)) {
+      const parts = [];
+      if (missingUnits.length > 0) parts.push(`缺少单位：${missingUnits.slice(0, 4).join('、')}`);
+      if (missingEquips.length > 0) parts.push(`缺少武器 ${missingEquips.length} 件`);
+      throw new Error(`快照存在差异（${parts.join('；')}），为防静默覆盖已中止还原`);
+    }
+
+    if (!strictSnapshot && deckCharacters.length === 0 && deckSummons.length === 0) {
       throw new Error('当前账号未持有该预设中的任何魂友或神器');
     }
 
     await withTimeout(
       callCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, deckEquipments),
       20000,
-      '套用编队预设'
+      strictSnapshot ? '还原编队快照' : '套用编队预设'
     );
     refreshGlobalHeader();
 
     const missHint = missingUnits.length > 0 ? `（跳过未持有：${missingUnits.slice(0, 3).join('、')}${missingUnits.length > 3 ? '…' : ''}）` : '';
     return {
       status: 'done',
-      summary: `已将预设「${preset.name}」套用到编队（上阵魂友 ${deckCharacters.length}、神器 ${deckSummons.length}、武器 ${deckEquipments.length}）${missHint}`,
+      summary: `已将${strictSnapshot ? '快照' : '预设'}「${preset.name}」应用到编队（上阵魂友 ${deckCharacters.length}、神器 ${deckSummons.length}、武器 ${deckEquipments.length}）${missHint}`,
     };
   }
 
@@ -7134,6 +7347,10 @@
     let budget = readAP();
     if (budget === null) return skip('暂时读不到当前 AP，请回到主页刷新后重试');
     let ticketBudget = readTickets();
+    const runMaxSkipTickets = Math.max(0, Math.floor(Number(options.runMaxSkipTickets) || 0));
+    if (ticketBudget !== null && runMaxSkipTickets > 0) {
+      ticketBudget = Math.min(ticketBudget, runMaxSkipTickets);
+    }
     const cleared = new Map();
     for (const record of quests.getUserQuests() || []) {
       const id = count(safeCall(record, 'getStageId', null));
@@ -9475,6 +9692,7 @@
     runDiagnosticsProbe,
     getPreloadAssetManifest,
     setPowerSaver,
+    getAccountIdentity,
     ensureInGame,
     navigateTo,
     closeSafePopups,
@@ -9495,11 +9713,13 @@
     exceedLimitByPiece,
     organizeDeckEquipmentsOnly,
     autoOrganizeSixAttrDecks,
+    getSixAttrTargetDeckIds,
     buildEventBoostDeck,
     copyDeck,
     renameDeck,
     clearDeck,
     exportDeckPreset,
+    inspectDeckPresetDiff,
     applyDeckPreset,
     configureI18n,
     drainPendingTranslations,

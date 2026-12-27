@@ -1,16 +1,18 @@
 {
   "region": "dual",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T07:12:36.399Z",
+  "publishedAt": "2026-12-27T09:55:12.880Z",
   "notes": [
-    "修复活动每日限次关在缺失扫荡券常量时误判库存无限的问题",
-    "修复多活动共享世界 ID 时的活动关卡与推图隔离逻辑"
+    "新增高风险操作预览确认弹窗、异常分级恢复横幅与单次运行统一消耗上限",
+    "新增 RAID Boss 专属编队映射、进阶停手条件（时长/连败）与活动加成队锁定槽位保留",
+    "新增编队自动快照与一键还原、洗练多条件匹配与词条对比、安全重复武器筛选",
+    "新增日服个人术语表纠错、百科简繁日跨语种互搜、可拖拽侧栏/迷你挂机窗与纯净游戏截图"
   ],
   "files": {
     "package.json": {
-      "sha256": "b3ea254a8eedcec6e0e2e9befc51f9c0049056c46080a4cb2dfbcedcc5137d8c",
+      "sha256": "c7f257b8c484be95f39950144a196d2e1432b24bfa6aa17728043bc6da434bc1",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -22,36 +24,36 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "d568a73c26ad5d6c2cffa414d0ac8c79f51c41ed7204eeb79d69a4ffa8ce4fd3",
-      "size": 400259
+      "sha256": "3cc85da8e680211b755e28adf055409bf4d5703de3d4c2f66421c148bc25e966",
+      "size": 411000
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "e2c9423c0fd76aa9dfd74d7fcc5c7599f4ae18ca9805ae75dcb453a6f429f7e5",
-      "size": 195805
+      "sha256": "f6b657a4d0197e0bee2c8655d91eb40ee0655f7ffc5fbf10062b41aae9c11c2a",
+      "size": 218372
     },
     "src/preload.js": {
-      "sha256": "d84aa40d95dc829d7dede1dfc1236cada8e6a72f84824d8bb933c6a48acd2aeb",
-      "size": 6105
+      "sha256": "e64a14d9763bafa85b74740cc3d0996795b8ad2b66d532eb0330def209f2130a",
+      "size": 7125
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "2a4a178b300b49fe3588fe89aa2b34214235409b5784985410f459270de225ae",
-      "size": 118109
+      "sha256": "247ec551e37d148efb79157492ae3eb0ceb24e6dc7ef790974daac0b1e762fc8",
+      "size": 145208
     },
     "src/renderer/index.html": {
-      "sha256": "3425b33d9655e5ea4d27b1c267bab24436bf64a15384c6553aa57e51b2922ea3",
-      "size": 102254
+      "sha256": "1558cce764a32b9f28a0c1361d9216812c3d82434c3997052ff8c68adcf78b09",
+      "size": 108435
     },
     "src/renderer/styles.css": {
-      "sha256": "b6a0ffd16a32561c8892bec08e691a900098246eab4ad3d5d0f412b3cbc0bfc4",
-      "size": 50638
+      "sha256": "555c9db9c4013034eb238ff4c204f0048c642031e9d9b203e0ebac181806c9b2",
+      "size": 53308
     },
     "src/renderer/wiki.css": {
       "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
@@ -62,8 +64,16 @@
       "size": 6942
     },
     "src/renderer/wiki.js": {
-      "sha256": "49614b977f774651a1b546c824ed9f707297ee906fce703fd6957260ce544113",
-      "size": 56084
+      "sha256": "5c3fe981dd6fcf3328571ee265aa770b3e089c0fb30664c7042642cabd8196b0",
+      "size": 61774
+    },
+    "src/ring-matcher.js": {
+      "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
+      "size": 7777
+    },
+    "src/safety-guard.js": {
+      "sha256": "de38cd3f289af35242bf47f91f1df8e8ecdea708a4207b5d79a085024c923625",
+      "size": 9177
     },
     "src/updater.js": {
       "sha256": "8006ba2b30b9718b2d614bb52dd2864b1daca16450841648c0919e1907b71ba5",
@@ -72,6 +82,10 @@
     "src/wiki-preload.js": {
       "sha256": "5ad200e1cfadaa73f7ed4c51f1d8c77c76006c3f9a5cd60024d854883856637d",
       "size": 1097
+    },
+    "src/zh-convert.js": {
+      "sha256": "9704327966982630649b8b1a00b624a499c7d781108e8bfba00cde4430b30cad",
+      "size": 5649
     }
   }
 }

@@ -998,9 +998,17 @@ function renderRingPanel(state) {
   setValIfIdle('opt-ringBatchSize', opts.ringBatchSize ?? 50);
   setValIfIdle('opt-ringMaxDraws', opts.ringMaxDraws ?? 100);
   setValIfIdle('opt-ringStopMinRank', opts.ringStopMinRank ?? 0);
+  setValIfIdle('opt-ringStopMatchMode', opts.ringStopMatchMode === 'all' ? 'all' : 'any');
+  setValIfIdle('opt-ringStopMinValue', opts.ringStopMinValue ?? 0);
   setValIfIdle('opt-ringStopKeyword', opts.ringStopKeyword || '');
   $('opt-ringDrawAll').checked = Boolean(opts.ringDrawAll);
   $('opt-ringMaxDraws').disabled = Boolean(opts.ringDrawAll);
+  if ($('ring-overshoot-hint')) {
+    const bSize = Math.max(1, Number(opts.ringBatchSize) || 50);
+    $('ring-overshoot-hint').textContent = bSize > 1
+      ? `按每批 ${bSize} 抽停手时，命中当批最多可能多抽 ${bSize - 1} 次。`
+      : '单抽模式无多抽余量。';
+  }
 
   const books = (overview && overview.books) || [];
   const bookSig = `${activeSlot}:${overview ? overview.unitType : ''}:${books.map((b) => `${b.itemType}:${b.itemId}:${b.count}`).join(',')}:${opts.ringBookKey || ''}`;
@@ -1118,6 +1126,40 @@ function renderDeckPreview(overview) {
   }
 }
 
+function captureActiveDeckTargetContext(overrideDeckId) {
+  const cfg = (latestState && latestState.config) || {};
+  const slotId = getActiveSlotFromConfig(cfg);
+  const slotInfo = (latestState && latestState.slots && latestState.slots[slotId]) || {};
+  const eng = (latestState && latestState.engine) || slotInfo.engine || {};
+  const player = eng.player || null;
+  const edition = (latestState && latestState.activeEdition) || slotInfo.edition || cfg.edition || 'tw_com';
+  const region = (latestState && latestState.activeRegion) || slotInfo.region || (String(edition).startsWith('jp') ? 'jp' : 'tw');
+  const playerName = player && player.name ? String(player.name).trim() : '';
+  const accountFingerprint = player && player.accountFingerprint ? String(player.accountFingerprint).trim() : '';
+  const accountKey = accountFingerprint ? `${region}:${accountFingerprint}` : '';
+  const deckId = Number(overrideDeckId || deckBuilderSelectedId) || 0;
+  return { slotId, region, edition, playerName, accountFingerprint, accountKey, deckId };
+}
+
+function showDeckErrorInUi(title, errorMsg) {
+  const msg = String(errorMsg || '操作未执行');
+  const faultBanner = $('fault-banner');
+  if (faultBanner) {
+    faultBanner.hidden = false;
+    faultBanner.dataset.code = 'deck_guard';
+    if ($('fault-banner-tag')) $('fault-banner-tag').textContent = '编队保护';
+    if ($('fault-banner-title')) $('fault-banner-title').textContent = title || '编队操作已中止';
+    if ($('fault-banner-advice')) $('fault-banner-advice').textContent = msg;
+  }
+}
+
+function handleDeckIpcResult(title, res) {
+  if (res && res.ok === false) {
+    showDeckErrorInUi(title, res.error || '编队操作已中止');
+  }
+  return res;
+}
+
 function renderDeckPresets(state) {
   const listEl = $('deck-preset-list');
   if (!listEl) return;
@@ -1161,10 +1203,23 @@ function renderDeckPresets(state) {
     applyBtn.disabled = !canApply;
     applyBtn.addEventListener('click', () => {
       if (!deckBuilderSelectedId) return;
+      const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
       applyBtn.disabled = true;
-      window.helperApi.deckApplyPreset({ deckId: deckBuilderSelectedId, presetId: p.id }).finally(() => {
-        applyBtn.disabled = false;
-      });
+      window.helperApi
+        .deckApplyPreset(
+          {
+            deckId: ctx.deckId,
+            presetId: p.id,
+            expectedRegion: ctx.region,
+            expectedAccountKey: ctx.accountKey,
+          },
+          ctx.slotId
+        )
+        .then((res) => handleDeckIpcResult('套用预设失败', res))
+        .catch((err) => showDeckErrorInUi('套用预设失败', err && err.message ? err.message : String(err)))
+        .finally(() => {
+          applyBtn.disabled = false;
+        });
     });
 
     const delBtn = document.createElement('button');
@@ -1748,8 +1803,14 @@ function renderState(state) {
   setValIfIdle('opt-raidMode', opts.raidMode || 'rescue');
   setValIfIdle('opt-raidRescueSource', opts.raidRescueSource || 'all');
   setValIfIdle('opt-raidMaxBattles', opts.raidMaxBattles ?? 20);
+  setValIfIdle('opt-raidMaxDurationMin', opts.raidMaxDurationMin ?? 0);
+  setValIfIdle('opt-raidMaxConsecutiveLosses', opts.raidMaxConsecutiveLosses ?? 0);
   setValIfIdle('opt-raidMaxEntryCount', opts.raidMaxEntryCount ?? 0);
   setValIfIdle('opt-raidMinBossHpPct', opts.raidMinBossHpPct ?? 0);
+  setValIfIdle('opt-runMaxApPotions', opts.runMaxApPotions ?? 0);
+  setValIfIdle('opt-runMaxBpPotions', opts.runMaxBpPotions ?? 0);
+  setValIfIdle('opt-runMaxSkipTickets', opts.runMaxSkipTickets ?? 0);
+  renderEnhancedPanels(state);
   setValIfIdle('opt-raidHostAttr', opts.raidHostAttr ?? 0);
   setValIfIdle('opt-raidSwitchTurn', opts.raidSwitchTurn ?? 0);
   setValIfIdle('opt-raidDeckStrategy', opts.raidDeckStrategy || 'last');
@@ -2191,11 +2252,24 @@ $('btn-run-push').addEventListener('click', () => window.helperApi.runQuestPush(
 $('btn-run-raid').addEventListener('click', () => window.helperApi.runRaidFarm());
 $('btn-run-mining').addEventListener('click', () => window.helperApi.runStoryMining());
 $('btn-scan-stories').addEventListener('click', () => window.helperApi.scanStories());
-$('btn-run-ring-draw').addEventListener('click', () => {
-  if ($('opt-ringDrawAll') && $('opt-ringDrawAll').checked) {
-    const ok = window.confirm('当前已勾选「抽完所选全部洗练书」（不可逆操作），确定要一次性抽完吗？');
-    if (!ok) return;
-  }
+$('btn-run-ring-draw').addEventListener('click', async () => {
+  if (actionModalBusy) return;
+  const opts = (latestState && latestState.config && latestState.config.options) || {};
+  const books = (latestState && latestState.ringOverview && latestState.ringOverview.books) || [];
+  const selBook = books.find((b) => `${b.itemType}:${b.itemId}` === opts.ringBookKey) || books[0];
+  const bookKey = opts.ringBookKey || '';
+  const ok = await openActionPreviewModal(
+    'ringDraw',
+    {
+      bookName: selBook ? selBook.name : '当前选中洗练书',
+      bookCount: selBook ? selBook.count : '--',
+      batchSize: opts.ringBatchSize ?? 50,
+      maxDraws: opts.ringMaxDraws ?? 100,
+      drawAll: Boolean(opts.ringDrawAll),
+    },
+    { checkBookKey: bookKey }
+  );
+  if (!ok) return;
   window.helperApi.runRingDraw();
 });
 $('btn-scan-ring').addEventListener('click', () => {
@@ -2303,6 +2377,7 @@ for (const btn of document.querySelectorAll('#deck-lock-char-group .pill-toggle'
 
 $('btn-deck-auto').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const attr = Number($('deck-opt-attr').value) || 0;
   const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
   const unitTypes = [...document.querySelectorAll('#deck-scope-group .pill-toggle')]
@@ -2311,17 +2386,26 @@ $('btn-deck-auto').addEventListener('click', () => {
   const excludeCharacterPositions = [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
     .filter((b) => b.dataset.on === 'true')
     .map((b) => Number(b.dataset.pos));
-  window.helperApi.deckAutoOrganize({
-    deckId: deckBuilderSelectedId,
-    unitTypes,
-    attributes: attr > 0 ? [attr] : [],
-    policies: policy > 0 ? [policy] : [],
-    excludeCharacterPositions,
-  });
+  window.helperApi
+    .deckAutoOrganize(
+      {
+        deckId: ctx.deckId,
+        unitTypes,
+        attributes: attr > 0 ? [attr] : [],
+        policies: policy > 0 ? [policy] : [],
+        excludeCharacterPositions,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('智能配队已中止', res))
+    .catch((err) => showDeckErrorInUi('智能配队已中止', err && err.message ? err.message : String(err)));
 });
 
 function runDeckUpgradeForge(autoOrganizeFirst) {
   if (!deckBuilderSelectedId) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const attr = Number($('deck-opt-attr').value) || 0;
   const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
   const unitTypes = [...document.querySelectorAll('#deck-scope-group .pill-toggle')]
@@ -2330,19 +2414,27 @@ function runDeckUpgradeForge(autoOrganizeFirst) {
   const excludeCharacterPositions = [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
     .filter((b) => b.dataset.on === 'true')
     .map((b) => Number(b.dataset.pos));
-  window.helperApi.deckUpgradeAndForge({
-    deckId: deckBuilderSelectedId,
-    autoOrganizeFirst,
-    unitTypes,
-    attributes: attr > 0 ? [attr] : [],
-    policies: policy > 0 ? [policy] : [],
-    excludeCharacterPositions,
-    upgradeChars: $('deck-upg-chars').checked,
-    upgradeCharAbilities: $('deck-upg-abilities').checked,
-    upgradeSummons: $('deck-upg-summons').checked,
-    upgradeEquips: $('deck-upg-equips').checked,
-    autoInstallRings: $('deck-upg-rings').checked,
-  });
+  window.helperApi
+    .deckUpgradeAndForge(
+      {
+        deckId: ctx.deckId,
+        autoOrganizeFirst,
+        unitTypes,
+        attributes: attr > 0 ? [attr] : [],
+        policies: policy > 0 ? [policy] : [],
+        excludeCharacterPositions,
+        upgradeChars: $('deck-upg-chars').checked,
+        upgradeCharAbilities: $('deck-upg-abilities').checked,
+        upgradeSummons: $('deck-upg-summons').checked,
+        upgradeEquips: $('deck-upg-equips').checked,
+        autoInstallRings: $('deck-upg-rings').checked,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult(autoOrganizeFirst ? '配队并养成已中止' : '养成操作已中止', res))
+    .catch((err) => showDeckErrorInUi('编队养成已中止', err && err.message ? err.message : String(err)));
 }
 
 if ($('btn-deck-upgrade-only')) {
@@ -2354,55 +2446,181 @@ if ($('btn-deck-organize-upgrade')) {
 
 $('btn-deck-equips-only').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
-  window.helperApi.deckOrganizeEquips({ deckId: deckBuilderSelectedId });
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
+  window.helperApi
+    .deckOrganizeEquips(
+      {
+        deckId: ctx.deckId,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('重配武器已中止', res))
+    .catch((err) => showDeckErrorInUi('重配武器已中止', err && err.message ? err.message : String(err)));
 });
 
 $('btn-deck-six-attrs').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
-  window.helperApi.deckSixAttrs({
-    startDeckId: deckBuilderSelectedId,
-    autoRename: true,
-    policies: policy > 0 ? [policy] : [],
-  });
+  window.helperApi
+    .deckSixAttrs(
+      {
+        startDeckId: ctx.deckId,
+        autoRename: true,
+        policies: policy > 0 ? [policy] : [],
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('一键六属性队已中止', res))
+    .catch((err) => showDeckErrorInUi('一键六属性队已中止', err && err.message ? err.message : String(err)));
 });
 
-$('btn-deck-event-boost').addEventListener('click', () => {
-  if (!deckBuilderSelectedId) return;
+function getSelectedLockedPositions() {
+  return [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
+    .filter((b) => b.dataset.on === 'true')
+    .map((b) => Math.floor(Number(b.dataset.pos)))
+    .filter((n) => n >= 1 && n <= 5);
+}
+
+function getSelectedDeckDisplayName(deckId) {
+  const decks = (latestState && latestState.deckOverview && latestState.deckOverview.decks) || [];
+  const found = decks.find((d) => Number(d.deckId) === Number(deckId));
+  return (found && found.name) || `编队 #${deckId}`;
+}
+
+$('btn-deck-event-boost').addEventListener('click', async () => {
+  if (!deckBuilderSelectedId || actionModalBusy) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
+  const targetDeckId = ctx.deckId;
   const eventId = Number($('deck-event-select').value) || 0;
-  window.helperApi.deckEventBoost({ deckId: deckBuilderSelectedId, eventId });
+  const lockedSlots = getSelectedLockedPositions();
+  const ok = await openActionPreviewModal(
+    'deckOverwrite',
+    {
+      deckId: targetDeckId,
+      deckName: getSelectedDeckDisplayName(targetDeckId),
+      actionLabel: '一键生成活动加成队',
+      lockedCount: lockedSlots.length,
+    },
+    { checkDeckId: targetDeckId, checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+  );
+  if (!ok) return;
+  window.helperApi
+    .deckEventBoost(
+      {
+        deckId: targetDeckId,
+        eventId,
+        lockedSlots,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('生成活动加成队已中止', res))
+    .catch((err) => showDeckErrorInUi('生成活动加成队已中止', err && err.message ? err.message : String(err)));
 });
 
-$('btn-deck-copy').addEventListener('click', () => {
+$('btn-deck-copy').addEventListener('click', async () => {
   const sourceDeckId = Number($('deck-copy-source').value) || 0;
-  if (!deckBuilderSelectedId || !sourceDeckId) return;
-  window.helperApi.deckCopy({ sourceDeckId, targetDeckId: deckBuilderSelectedId });
+  if (!deckBuilderSelectedId || !sourceDeckId || actionModalBusy) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
+  const targetDeckId = ctx.deckId;
+  const ok = await openActionPreviewModal(
+    'deckOverwrite',
+    {
+      deckId: targetDeckId,
+      deckName: getSelectedDeckDisplayName(targetDeckId),
+      actionLabel: `从编队 #${sourceDeckId} 复制覆盖`,
+    },
+    { checkDeckId: targetDeckId, checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+  );
+  if (!ok) return;
+  window.helperApi
+    .deckCopy(
+      {
+        sourceDeckId,
+        targetDeckId,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('复制覆盖编队已中止', res))
+    .catch((err) => showDeckErrorInUi('复制覆盖编队已中止', err && err.message ? err.message : String(err)));
 });
 
 $('btn-deck-rename').addEventListener('click', () => {
   const name = ($('deck-rename-input').value || '').trim();
   if (!deckBuilderSelectedId || !name) return;
-  window.helperApi.deckRename({ deckId: deckBuilderSelectedId, name }).then((res) => {
-    if (res && res.ok) $('deck-rename-input').value = '';
-  });
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
+  window.helperApi
+    .deckRename({ deckId: ctx.deckId, name }, ctx.slotId)
+    .then((res) => {
+      if (res && res.ok) $('deck-rename-input').value = '';
+      else handleDeckIpcResult('重命名编队失败', res);
+    })
+    .catch((err) => showDeckErrorInUi('重命名编队失败', err && err.message ? err.message : String(err)));
 });
 
 $('btn-deck-clear-equips').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
-  window.helperApi.deckClear({ deckId: deckBuilderSelectedId, releaseType: 2 });
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
+  window.helperApi
+    .deckClear(
+      {
+        deckId: ctx.deckId,
+        releaseType: 2,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('卸下武器已中止', res))
+    .catch((err) => showDeckErrorInUi('卸下武器已中止', err && err.message ? err.message : String(err)));
 });
 
-$('btn-deck-clear-all').addEventListener('click', () => {
-  if (!deckBuilderSelectedId) return;
-  window.helperApi.deckClear({ deckId: deckBuilderSelectedId, releaseType: 1 });
+$('btn-deck-clear-all').addEventListener('click', async () => {
+  if (!deckBuilderSelectedId || actionModalBusy) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
+  const targetDeckId = ctx.deckId;
+  const ok = await openActionPreviewModal(
+    'deckClear',
+    {
+      deckId: targetDeckId,
+      deckName: getSelectedDeckDisplayName(targetDeckId),
+    },
+    { checkDeckId: targetDeckId, checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+  );
+  if (!ok) return;
+  window.helperApi
+    .deckClear(
+      {
+        deckId: targetDeckId,
+        releaseType: 1,
+        expectedRegion: ctx.region,
+        expectedAccountKey: ctx.accountKey,
+      },
+      ctx.slotId
+    )
+    .then((res) => handleDeckIpcResult('清空编队已中止', res))
+    .catch((err) => showDeckErrorInUi('清空编队已中止', err && err.message ? err.message : String(err)));
 });
 
 $('btn-deck-save-preset').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
+  const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const presetName = ($('deck-preset-name').value || '').trim();
-  window.helperApi.deckSavePreset({ deckId: deckBuilderSelectedId, presetName }).then((res) => {
-    if (res && res.ok) $('deck-preset-name').value = '';
-  });
+  window.helperApi
+    .deckSavePreset({ deckId: ctx.deckId, presetName }, ctx.slotId)
+    .then((res) => {
+      if (res && res.ok) $('deck-preset-name').value = '';
+      else handleDeckIpcResult('保存本地预设失败', res);
+    })
+    .catch((err) => showDeckErrorInUi('保存本地预设失败', err && err.message ? err.message : String(err)));
 });
 
 // Push / Mining sub-tab switcher
@@ -2732,8 +2950,13 @@ const OPTION_PATCH_READERS = {
   'opt-raidMode': () => ({ raidMode: $('opt-raidMode').value }),
   'opt-raidRescueSource': () => ({ raidRescueSource: $('opt-raidRescueSource').value }),
   'opt-raidMaxBattles': () => ({ raidMaxBattles: Math.max(1, Math.min(200, Number($('opt-raidMaxBattles').value) || 20)) }),
+  'opt-raidMaxDurationMin': () => ({ raidMaxDurationMin: Math.max(0, Math.min(720, Math.floor(Number($('opt-raidMaxDurationMin').value) || 0))) }),
+  'opt-raidMaxConsecutiveLosses': () => ({ raidMaxConsecutiveLosses: Math.max(0, Math.min(50, Math.floor(Number($('opt-raidMaxConsecutiveLosses').value) || 0))) }),
   'opt-raidMaxEntryCount': () => ({ raidMaxEntryCount: Math.max(0, Math.min(50, Math.floor(Number($('opt-raidMaxEntryCount').value) || 0))) }),
   'opt-raidMinBossHpPct': () => ({ raidMinBossHpPct: Math.max(0, Math.min(100, Math.floor(Number($('opt-raidMinBossHpPct').value) || 0))) }),
+  'opt-runMaxApPotions': () => ({ runMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-runMaxApPotions').value) || 0))) }),
+  'opt-runMaxBpPotions': () => ({ runMaxBpPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-runMaxBpPotions').value) || 0))) }),
+  'opt-runMaxSkipTickets': () => ({ runMaxSkipTickets: Math.max(0, Math.min(9999, Math.floor(Number($('opt-runMaxSkipTickets').value) || 0))) }),
   'opt-raidHostAttr': () => ({ raidHostAttr: Number($('opt-raidHostAttr').value) || 0 }),
   'opt-raidSwitchTurn': () => ({ raidSwitchTurn: Number($('opt-raidSwitchTurn').value) || 0 }),
   'opt-raidDeckStrategy': () => ({ raidDeckStrategy: $('opt-raidDeckStrategy').value }),
@@ -2753,6 +2976,8 @@ const OPTION_PATCH_READERS = {
   'opt-ringMaxDraws': () => ({ ringMaxDraws: Math.max(1, Math.min(9999, Number($('opt-ringMaxDraws').value) || 100)) }),
   'opt-ringDrawAll': () => ({ ringDrawAll: $('opt-ringDrawAll').checked }),
   'opt-ringStopMinRank': () => ({ ringStopMinRank: Math.max(0, Math.min(10, Number($('opt-ringStopMinRank').value) || 0)) }),
+  'opt-ringStopMatchMode': () => ({ ringStopMatchMode: $('opt-ringStopMatchMode').value === 'all' ? 'all' : 'any' }),
+  'opt-ringStopMinValue': () => ({ ringStopMinValue: Math.max(0, Math.min(9999, Number($('opt-ringStopMinValue').value) || 0)) }),
   'opt-ringStopKeyword': () => ({ ringStopKeyword: ($('opt-ringStopKeyword').value || '').trim() }),
 };
 
@@ -2799,6 +3024,11 @@ const OPTION_INPUT_IDS = [
   'opt-raidMaxEntryCount',
   'opt-raidMinBossHpPct',
   'opt-raidMaxBattles',
+  'opt-raidMaxDurationMin',
+  'opt-raidMaxConsecutiveLosses',
+  'opt-runMaxApPotions',
+  'opt-runMaxBpPotions',
+  'opt-runMaxSkipTickets',
   'opt-raidHostAttr',
   'opt-raidSwitchTurn',
   'opt-raidDeckStrategy',
@@ -2815,6 +3045,8 @@ const OPTION_INPUT_IDS = [
   'opt-ringMaxDraws',
   'opt-ringDrawAll',
   'opt-ringStopMinRank',
+  'opt-ringStopMatchMode',
+  'opt-ringStopMinValue',
   'opt-ringStopKeyword',
 ];
 
@@ -2982,6 +3214,417 @@ if ($('btn-update-releases')) {
     window.helperApi.openReleases();
   });
 }
+
+// ============================================================================
+// Pillar 1-4 UI Enhancements: Preview Modal, Fault Banner, Boss Decks,
+// Deck Snapshots, Custom Glossary, Resizable Panel, Mini Mode
+// ============================================================================
+
+let previewModalResolver = null;
+let actionModalBusy = false;
+
+function closeActionPreviewModal(confirmed) {
+  const modal = $('preview-modal');
+  if (modal) modal.hidden = true;
+  actionModalBusy = false;
+  if (typeof previewModalResolver === 'function') {
+    const resolve = previewModalResolver;
+    previewModalResolver = null;
+    resolve(Boolean(confirmed));
+  }
+}
+
+async function openActionPreviewModal(kind, params = {}, guardContext = null) {
+  if (actionModalBusy || previewModalResolver) return false;
+  const modal = $('preview-modal');
+  if (!modal || !window.helperApi || typeof window.helperApi.getActionPreview !== 'function') {
+    return false;
+  }
+  actionModalBusy = true;
+  const startCtx = captureActiveDeckTargetContext();
+  let preview = null;
+  try {
+    const res = await window.helperApi.getActionPreview(kind, params);
+    if (res && res.ok && res.preview) {
+      preview = res.preview;
+    } else if (res && typeof res.title === 'string' && Array.isArray(res.lines)) {
+      preview = res;
+    }
+  } catch {
+    actionModalBusy = false;
+    return false;
+  }
+  if (!preview || !Array.isArray(preview.lines)) {
+    actionModalBusy = false;
+    return false;
+  }
+
+  if ($('preview-modal-title')) {
+    $('preview-modal-title').textContent = preview.title || '确认执行操作';
+  }
+  if ($('preview-modal-lines')) {
+    $('preview-modal-lines').replaceChildren(
+      ...preview.lines.map((txt) => {
+        const li = document.createElement('li');
+        li.textContent = String(txt);
+        return li;
+      })
+    );
+  }
+  if ($('preview-modal-warn')) {
+    const warn = preview.warning ? String(preview.warning) : '';
+    $('preview-modal-warn').textContent = warn;
+    $('preview-modal-warn').hidden = !warn;
+  }
+  if ($('btn-preview-confirm')) {
+    $('btn-preview-confirm').textContent = preview.confirmLabel || '确认执行';
+  }
+  modal.hidden = false;
+  const confirmed = await new Promise((resolve) => {
+    previewModalResolver = resolve;
+  });
+  if (!confirmed) return false;
+
+  // Abort if active slot, region, account, or target changed while modal was open
+  const nowCtx = captureActiveDeckTargetContext();
+  if (
+    nowCtx.slotId !== startCtx.slotId ||
+    nowCtx.region !== startCtx.region ||
+    nowCtx.accountKey !== startCtx.accountKey
+  ) {
+    showDeckErrorInUi('操作已取消', '确认期间窗口、区服或角色已变化，已取消执行。');
+    return false;
+  }
+  if (guardContext && guardContext.checkDeckId && Number(deckBuilderSelectedId) !== Number(guardContext.checkDeckId)) {
+    showDeckErrorInUi('操作已取消', '确认期间目标编队已切换，已取消执行。');
+    return false;
+  }
+  if (guardContext && Object.prototype.hasOwnProperty.call(guardContext, 'checkRegion') && nowCtx.region !== guardContext.checkRegion) {
+    showDeckErrorInUi('操作已取消', '确认期间目标区服已变化，已取消执行。');
+    return false;
+  }
+  if (guardContext && Object.prototype.hasOwnProperty.call(guardContext, 'checkAccountKey') && nowCtx.accountKey !== guardContext.checkAccountKey) {
+    showDeckErrorInUi('操作已取消', '确认期间当前角色身份已变化，已取消执行。');
+    return false;
+  }
+  if (guardContext && Object.prototype.hasOwnProperty.call(guardContext, 'checkBookKey')) {
+    const curBookKey = (latestState && latestState.config && latestState.config.options && latestState.config.options.ringBookKey) || '';
+    if (curBookKey !== guardContext.checkBookKey) return false;
+  }
+  return true;
+}
+
+if ($('btn-preview-confirm')) {
+  $('btn-preview-confirm').addEventListener('click', () => closeActionPreviewModal(true));
+}
+if ($('btn-preview-cancel')) {
+  $('btn-preview-cancel').addEventListener('click', () => closeActionPreviewModal(false));
+}
+if ($('preview-modal')) {
+  $('preview-modal').addEventListener('click', (e) => {
+    if (e.target === $('preview-modal')) closeActionPreviewModal(false);
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('preview-modal') && !$('preview-modal').hidden) {
+    closeActionPreviewModal(false);
+  }
+});
+
+let lastBossDeckSig = '';
+let lastSnapshotSig = '';
+
+function renderEnhancedPanels(state) {
+  if (!state) return;
+  const cfg = state.config || {};
+  const opts = cfg.options || {};
+  const activeSlot = getActiveSlotFromConfig(cfg);
+  const slotInfo = (state.slots && state.slots[activeSlot]) || {};
+
+  // 1. Dynamic sidebar panel width & Mini mode
+  const pw = Number(state.panelWidth || cfg.panelWidth || 416);
+  if (Number.isFinite(pw) && pw >= 340 && pw <= 620) {
+    document.documentElement.style.setProperty('--sidebar-w', `${pw}px`);
+  }
+  const isMini = Boolean(state.miniMode || cfg.miniMode);
+  document.body.classList.toggle('mini-mode', isMini);
+  if ($('btn-mini-mode')) {
+    $('btn-mini-mode').dataset.active = String(isMini);
+  }
+
+  // 2. Structured Fault Banner
+  const faultBanner = $('fault-banner');
+  const fault = state.lastFault || slotInfo.lastFault || null;
+  if (faultBanner) {
+    if (fault && fault.title) {
+      faultBanner.hidden = false;
+      faultBanner.dataset.code = fault.category || fault.code || 'unknown';
+      if ($('fault-banner-tag')) $('fault-banner-tag').textContent = fault.label || fault.tag || '异常提示';
+      if ($('fault-banner-title')) $('fault-banner-title').textContent = fault.title;
+      if ($('fault-banner-advice')) $('fault-banner-advice').textContent = fault.advice || '';
+    } else {
+      faultBanner.hidden = true;
+    }
+  }
+
+  // 3. Custom Glossary count
+  if ($('cn-glossary-count')) {
+    const cnt = Number(state.customGlossaryCount || 0);
+    $('cn-glossary-count').textContent = `个人术语表：${cnt} 条`;
+  }
+
+  // 4. RAID Boss-specific deck bindings
+  const bossMap = opts.raidBossDecks && typeof opts.raidBossDecks === 'object' ? opts.raidBossDecks : {};
+  const bossEntries = Object.entries(bossMap);
+  const bossSig = `${activeSlot}:${JSON.stringify(bossEntries)}`;
+  const bossListEl = $('raid-boss-deck-list');
+  if (bossListEl && bossSig !== lastBossDeckSig) {
+    lastBossDeckSig = bossSig;
+    if (bossEntries.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'ring-empty-tip';
+      li.textContent = '尚未绑定 Boss 专属编队（将按上方常规选队策略自动选择）';
+      bossListEl.replaceChildren(li);
+    } else {
+      bossListEl.replaceChildren(
+        ...bossEntries.map(([key, deckId]) => {
+          const li = document.createElement('li');
+          li.className = 'ring-ability-row';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'ring-ability-name';
+          nameEl.textContent = `${key} → 编队 #${deckId}`;
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'ghost-btn ring-install-btn danger-text';
+          delBtn.textContent = '解绑';
+          delBtn.addEventListener('click', () => {
+            const next = { ...(latestState?.config?.options?.raidBossDecks || {}) };
+            delete next[key];
+            window.helperApi.updateConfig({ options: { raidBossDecks: next } });
+          });
+          li.append(nameEl, delBtn);
+          return li;
+        })
+      );
+    }
+  }
+
+  // 5. Auto Deck Snapshots (1-click restore with reliable anonymous account identity isolation)
+  const snapshots = Array.isArray(cfg.deckSnapshots) ? cfg.deckSnapshots : [];
+  const snapBusy = Boolean(state.runningState && state.runningState.running);
+  const snapInGame = Boolean(state.engine && state.engine.connected && state.engine.place && state.engine.place.inGame);
+  const curReg = state.activeRegion || (slotInfo && slotInfo.region) || 'tw';
+  const curFingerprint = (state.engine && state.engine.player && state.engine.player.accountFingerprint)
+    ? String(state.engine.player.accountFingerprint).trim()
+    : '';
+  const curAccountKey = curFingerprint ? `${curReg}:${curFingerprint}` : '';
+  const visibleSnapshots = snapshots.filter((snap) => {
+    const isUnknownOwner = !snap.accountKey || Boolean(snap.ownerUnknown);
+    if (isUnknownOwner) return true;
+    return Boolean(curAccountKey) && snap.accountKey === curAccountKey;
+  });
+  const snapSig = `${activeSlot}:${curAccountKey}:${snapBusy}:${snapInGame}:${visibleSnapshots.map((s) => `${s.id}:${s.accountKey || ''}:${s.ownerUnknown ? 1 : 0}`).join(',')}`;
+  const snapListEl = $('deck-snapshot-list');
+  if (snapListEl && snapSig !== lastSnapshotSig) {
+    lastSnapshotSig = snapSig;
+    if (visibleSnapshots.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'ring-empty-tip';
+      li.textContent = snapshots.length > 0 && !curAccountKey
+        ? '当前未识别到稳定角色身份，请回主页刷新后再查看或还原快照'
+        : '暂无当前角色快照（执行一键编队、清空、套用预设前会自动备份原队伍）';
+      snapListEl.replaceChildren(li);
+    } else {
+      snapListEl.replaceChildren(
+        ...visibleSnapshots.slice(0, 12).map((snap) => {
+          const li = document.createElement('li');
+          li.className = 'ring-ability-row';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'ring-ability-name';
+          const dt = (snap.savedAt || snap.createdAt) ? new Date(snap.savedAt || snap.createdAt) : null;
+          const timeStr = dt && !Number.isNaN(dt.getTime())
+            ? `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+            : '';
+          const isUnknownOwner = !snap.accountKey || Boolean(snap.ownerUnknown);
+          const ownerMatched = !isUnknownOwner && Boolean(curAccountKey) && snap.accountKey === curAccountKey;
+          const ownerTag = isUnknownOwner
+            ? '归属未知'
+            : `${snap.region === 'jp' ? '日服' : '台服'}·${snap.playerName || '?'}`;
+          const deckTitle = snap.name || snap.deckName || '';
+          nameEl.textContent = `[${timeStr || '备份'}·${ownerTag}] #${snap.deckId} ${deckTitle} · ${snap.reason || '操作前'}`;
+          nameEl.title = `${deckTitle}（${(snap.characters || []).length}魂/${(snap.summons || []).length}神）`;
+
+          const restoreBtn = document.createElement('button');
+          restoreBtn.type = 'button';
+          restoreBtn.className = 'ghost-btn ring-install-btn';
+          restoreBtn.textContent = isUnknownOwner ? '未知' : ownerMatched ? '还原' : '异号';
+          restoreBtn.disabled = !snapInGame || snapBusy || !ownerMatched;
+          restoreBtn.title = isUnknownOwner
+            ? '旧快照归属账号未知，禁止按昵称认领或直接还原以防跨号误覆盖'
+            : ownerMatched
+              ? '还原此编队快照（还原前会自动备份当前队伍）'
+              : `该快照归属 ${ownerTag}，与当前账号不符`;
+          restoreBtn.addEventListener('click', async () => {
+            if (actionModalBusy) return;
+            const ctx = captureActiveDeckTargetContext(snap.deckId);
+            if (!ctx.accountKey || ctx.accountKey !== snap.accountKey || isUnknownOwner) {
+              showDeckErrorInUi('无法还原快照', '快照归属未知或与当前角色不符，已阻止还原。');
+              return;
+            }
+            const savedAtText = dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString('zh-CN') : '未知时间';
+            const ok = await openActionPreviewModal(
+              'deckRestoreSnapshot',
+              {
+                deckId: snap.deckId,
+                deckName: deckTitle || `编队 #${snap.deckId}`,
+                region: ctx.region,
+                playerName: ctx.playerName || snap.playerName || '当前角色',
+                savedAt: savedAtText,
+                diffLines: [
+                  `快照包含 ${(snap.characters || []).length} 名魂友、${(snap.summons || []).length} 名神器`,
+                  '确认后将先自动备份当前编队，再按严格模式校验并还原',
+                ],
+              },
+              { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+            );
+            if (!ok) return;
+            restoreBtn.disabled = true;
+            window.helperApi
+              .deckRestoreSnapshot(
+                {
+                  snapshotId: snap.id,
+                  deckId: snap.deckId,
+                  expectedRegion: ctx.region,
+                  expectedAccountKey: ctx.accountKey,
+                },
+                ctx.slotId
+              )
+              .then((res) => handleDeckIpcResult('还原编队快照失败', res))
+              .catch((err) => showDeckErrorInUi('还原编队快照失败', err && err.message ? err.message : String(err)))
+              .finally(() => {
+                restoreBtn.disabled = !snapInGame || snapBusy || !ownerMatched;
+              });
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'ghost-btn ring-install-btn danger-text';
+          delBtn.textContent = '删';
+          delBtn.addEventListener('click', () => {
+            window.helperApi.deckDeleteSnapshot(snap.id);
+          });
+
+          li.append(nameEl, restoreBtn, delBtn);
+          return li;
+        })
+      );
+    }
+  }
+}
+
+// Topbar: Mini Mode, Global Stop
+if ($('btn-mini-mode')) {
+  $('btn-mini-mode').addEventListener('click', () => {
+    window.helperApi.toggleMiniMode();
+  });
+}
+
+if ($('btn-stop-all')) {
+  $('btn-stop-all').addEventListener('click', () => {
+    window.helperApi.stopAllRuns();
+  });
+}
+
+// Fault Banner actions
+if ($('btn-fault-reload')) {
+  $('btn-fault-reload').addEventListener('click', () => {
+    const activeSlot = getActiveSlotFromConfig(latestState && latestState.config);
+    window.helperApi.dismissFault(activeSlot);
+    window.helperApi.reloadGame(activeSlot);
+  });
+}
+if ($('btn-fault-dismiss')) {
+  $('btn-fault-dismiss').addEventListener('click', () => {
+    const activeSlot = getActiveSlotFromConfig(latestState && latestState.config);
+    window.helperApi.dismissFault(activeSlot);
+  });
+}
+
+// RAID Boss Deck binding
+if ($('btn-raid-boss-bind')) {
+  $('btn-raid-boss-bind').addEventListener('click', () => {
+    const keyInput = $('raid-boss-key');
+    const deckInput = $('raid-boss-deck-id');
+    const key = String((keyInput && keyInput.value) || '').trim();
+    const deckId = Math.floor(Number((deckInput && deckInput.value) || 0));
+    if (!key || deckId <= 0) return;
+    const prev = (latestState && latestState.config && latestState.config.options && latestState.config.options.raidBossDecks) || {};
+    const next = { ...prev, [key]: deckId };
+    window.helperApi.updateConfig({ options: { raidBossDecks: next } });
+    if (keyInput) keyInput.value = '';
+    if (deckInput) deckInput.value = '';
+  });
+}
+
+// Custom Glossary / Translation Correction & Original/Translated Toggle
+if ($('btn-cn-toggle-orig')) {
+  $('btn-cn-toggle-orig').addEventListener('click', () => {
+    window.helperApi.toggleCnPatch();
+  });
+}
+if ($('btn-cn-correct')) {
+  $('btn-cn-correct').addEventListener('click', async () => {
+    const srcEl = $('cn-glossary-src');
+    const dstEl = $('cn-glossary-dst');
+    const src = String((srcEl && srcEl.value) || '').trim();
+    const dst = String((dstEl && dstEl.value) || '').trim();
+    if (!src || !dst) return;
+    const btn = $('btn-cn-correct');
+    btn.disabled = true;
+    try {
+      const res = await window.helperApi.correctTranslation(src, dst);
+      if (res && res.ok) {
+        if (srcEl) srcEl.value = '';
+        if (dstEl) dstEl.value = '';
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+// Sidebar Drag-to-Resize
+(function initPanelResizer() {
+  const resizer = $('panel-resizer');
+  if (!resizer) return;
+  let dragging = false;
+  let latestWidth = 416;
+
+  const onMove = (e) => {
+    if (!dragging) return;
+    const raw = Math.round(window.innerWidth - e.clientX);
+    latestWidth = Math.max(340, Math.min(620, raw));
+    document.documentElement.style.setProperty('--sidebar-w', `${latestWidth}px`);
+  };
+
+  const onUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('dragging');
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+    window.helperApi.setPanelWidth(latestWidth);
+  };
+
+  resizer.addEventListener('mousedown', (e) => {
+    if (document.body.classList.contains('mini-mode')) return;
+    e.preventDefault();
+    dragging = true;
+    resizer.classList.add('dragging');
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+})();
 
 window.helperApi.onState(renderState);
 window.helperApi.onLog(appendSingleLog);

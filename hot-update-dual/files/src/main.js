@@ -6,6 +6,7 @@ const {
   WebContentsView,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   net: electronNet,
@@ -23,6 +24,8 @@ const fs = require('fs');
 const path = require('path');
 const { createUpdater, getRuntimeInfo, markRuntimeHealthy } = require('./updater');
 const { createAssetCacheManager } = require('./asset-cache');
+const { classifyFault, createRunBudget, buildActionPreview } = require('./safety-guard');
+const { evaluateRingBatch, computeBatchOvershoot, compareRingAbilities } = require('./ring-matcher');
 const {
   EXACT_DICT,
   REGEX_RULES,
@@ -107,7 +110,15 @@ const ALL_SLOTS = [1, 2, 3];
 const TOPBAR_HEIGHT = 48;
 const DUAL_BAR_HEIGHT = 34;
 const DUAL_DIVIDER_WIDTH = 2;
-const PANEL_WIDTH = 416;
+const DEFAULT_PANEL_WIDTH = 416;
+const MIN_PANEL_WIDTH = 340;
+const MAX_PANEL_WIDTH = 620;
+
+function getPanelWidth() {
+  const raw = Number(config && config.panelWidth);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_PANEL_WIDTH;
+  return Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Math.round(raw)));
+}
 
 // Block hanging 3rd-party ad/tracker domains on DMM that stall TLS handshakes & window.onload
 const BLOCKED_AD_TRACKERS =
@@ -170,6 +181,15 @@ const DEFAULT_OPTIONS = {
   raidMaxBpPotions: 5,
   raidUseApPotion: true,
   raidMaxApPotions: 3,
+  raidMaxDurationMin: 0, // 0 = unlimited; stop RAID loop after N minutes
+  raidMaxConsecutiveLosses: 0, // 0 = unlimited; stop RAID loop after N consecutive losses/wipes
+  raidBossDecks: {}, // { [bossNameOrStageIdOrAttr]: deckId }
+
+  // Unified per-run consumption caps (0 = follow individual module limit)
+  runMaxApPotions: 0,
+  runMaxBpPotions: 0,
+  runMaxSkipTickets: 0,
+  runMaxGold: 0,
 
   // New Ring Forging (draw & install) options
   ringUnitType: 'character', // 'character' | 'summon'
@@ -179,12 +199,19 @@ const DEFAULT_OPTIONS = {
   ringDrawAll: false,
   ringStopMinRank: 0, // 0 = no stop by rank; 3/4 = stop when rank >= N
   ringStopKeyword: '', // comma-separated effect name keywords to stop on
+  ringStopMatchMode: 'any', // 'any' | 'all'
+  ringStopMinValue: 0, // 0 = disabled; minimum numeric value threshold
   equipSaleMaxRarity: 2, // 1=N, 2=N+R (default safe), 3=N+R+SR (never SSR+)
+  equipOrgMinDuplicates: 2,
+  equipOrgKeepCopies: 1,
 };
 
 const DEFAULT_CONFIG = {
   uiVersion: 24,
   theme: 'light', // 'light' | 'dark'
+  panelWidth: DEFAULT_PANEL_WIDTH,
+  miniMode: false,
+  globalStopShortcut: 'CommandOrControl+Shift+S',
   edition: 'tw_com', // Slot 1 edition: 'tw_com' | 'tw_cloud' | 'jp_r18' | 'jp_all'
   twEntryUrl: DEFAULT_ENTRY_URL, // Optional custom EROLABS mirror URL
   proxyMode: 'auto', // Legacy/fallback
@@ -201,6 +228,7 @@ const DEFAULT_CONFIG = {
   muted: false, // Slot 1 mute state
   activeTab: 'daily', // 'daily' | 'push' | 'raid' | 'mining' | 'ring' | 'deck'
   deckPresets: [], // Privacy-safe local deck presets (template IDs only, never any Cd)
+  deckSnapshots: [], // Auto-saved deck snapshots before destructive overwrite
   cnPatchEnabled: true, // Runtime Cocos UI localization (automatically applies ONLY to JP slots!)
   cnProvider: 'free', // 'offline' | 'free' | 'openai'
   cnApiBaseUrl: 'https://api.openai.com/v1',
@@ -251,6 +279,7 @@ function makeEmptyRunningState() {
     currentTask: null,
     progressText: '',
     taskStatuses: {},
+    lastFault: null,
   };
 }
 
@@ -276,6 +305,8 @@ function getTranslationCachePath() {
   return path.join(app.getPath('userData'), 'translation-cache.json');
 }
 
+let customGlossary = {};
+
 function getCustomGlossaryPath() {
   return path.join(app.getPath('userData'), 'custom-glossary.json');
 }
@@ -284,9 +315,34 @@ function loadCustomGlossary() {
   try {
     const raw = JSON.parse(fs.readFileSync(getCustomGlossaryPath(), 'utf8'));
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      mergeCustomGlossary(raw);
+      customGlossary = { ...raw };
+      mergeCustomGlossary(customGlossary);
+      return;
     }
   } catch {}
+  customGlossary = {};
+}
+
+function saveCustomGlossary(nextMap) {
+  const clean = {};
+  if (nextMap && typeof nextMap === 'object' && !Array.isArray(nextMap)) {
+    for (const [k, v] of Object.entries(nextMap)) {
+      const key = String(k || '').trim();
+      const val = String(v || '').trim();
+      if (key && val) clean[key] = val;
+    }
+  }
+  customGlossary = clean;
+  mergeCustomGlossary(customGlossary);
+  try {
+    fs.mkdirSync(path.dirname(getCustomGlossaryPath()), { recursive: true });
+    const file = getCustomGlossaryPath();
+    const tmp = file + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(customGlossary, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch {}
+  i18nConfigRevision++;
+  return customGlossary;
 }
 
 function loadTranslationCache() {
@@ -957,6 +1013,12 @@ function sanitizeSlotOptions(rawOpts) {
   const intClamps = {
     raidMaxApPotions: [0, 999],
     raidMaxBpPotions: [0, 999],
+    raidMaxDurationMin: [0, 720],
+    raidMaxConsecutiveLosses: [0, 50],
+    runMaxApPotions: [0, 999],
+    runMaxBpPotions: [0, 999],
+    runMaxSkipTickets: [0, 9999],
+    runMaxGold: [0, 999999999],
     pushMaxApPotions: [0, 999],
     maxApPotions: [0, 999],
     raidMaxEntryCount: [0, 50],
@@ -964,6 +1026,8 @@ function sanitizeSlotOptions(rawOpts) {
     raidFriendAttr: [0, 6],
     pushFriendAttr: [0, 6],
     equipSaleMaxRarity: [1, 3],
+    equipOrgMinDuplicates: [2, 50],
+    equipOrgKeepCopies: [1, 20],
     trainingLimit: [1, 20],
     apReserve: [0, 900],
     pushMaxStages: [1, 100],
@@ -972,6 +1036,7 @@ function sanitizeSlotOptions(rawOpts) {
     ringBatchSize: [1, 999],
     ringMaxDraws: [1, 9999],
     ringStopMinRank: [0, 10],
+    ringStopMinValue: [0, 9999],
   };
   for (const [k, [minV, maxV]] of Object.entries(intClamps)) {
     if (k in clean) {
@@ -1007,6 +1072,7 @@ function loadConfig() {
     const merged = {
       ...DEFAULT_CONFIG,
       ...raw,
+      miniMode: false,
       cnApiKey: decryptedKey,
       uiVersion: 24,
       edition: normalizeEditionId(raw.edition || DEFAULT_EDITION),
@@ -1354,6 +1420,7 @@ function buildPublicState() {
       guardPaused: Boolean(slots[sid].guardPausedByStop),
       guardPauseReason: slots[sid].guardPausedByStop ? (slots[sid].guardPauseReason || '安全暂停') : '',
       guardPausedAt: slots[sid].guardPausedByStop ? (slots[sid].guardPausedAt || 0) : 0,
+      lastFault: slots[sid].lastFault || null,
     };
   }
 
@@ -1366,8 +1433,13 @@ function buildPublicState() {
     activeRegion: activeEditionMeta.region,
     activeEditionMeta,
     visibleSlots,
+    panelWidth: getPanelWidth(),
+    miniMode: Boolean(config.miniMode),
+    lastFault: activeCtx.lastFault || null,
     config: {
       ...config,
+      panelWidth: getPanelWidth(),
+      miniMode: Boolean(config.miniMode),
       slotCount,
       dualMode: slotCount >= 2,
       activeSlot,
@@ -1386,6 +1458,7 @@ function buildPublicState() {
     i18nStats: {
       dictCount: Object.keys(EXACT_DICT).length + REGEX_RULES.length,
       cacheCount: Object.keys(translationCache).length,
+      customGlossaryCount: Object.keys(customGlossary).length,
     },
     autoGuardNextAt,
     dailyReport: ensureDailyReport(),
@@ -1638,8 +1711,11 @@ function getSlotBounds(slotId) {
   if (!mainWindow || mainWindow.isDestroyed()) {
     return { x: 0, y: TOPBAR_HEIGHT, width: 470, height: 740 };
   }
+  if (config && config.miniMode) {
+    return { x: 0, y: TOPBAR_HEIGHT, width: 0, height: 0, hidden: true };
+  }
   const [contentWidth, contentHeight] = mainWindow.getContentSize();
-  const totalGameWidth = Math.max(360, contentWidth - PANEL_WIDTH);
+  const totalGameWidth = Math.max(360, contentWidth - getPanelWidth());
   const visible = getVisibleSlots();
   const idx = visible.indexOf(slotId);
 
@@ -2524,8 +2600,20 @@ function pauseSlotGuard(slotId, reason) {
   }
 }
 
+function recordSlotFault(slotId, errMsg, contextLabel = '') {
+  const target = normalizeSlotId(slotId);
+  const fault = classifyFault(sanitizeLogText(errMsg), contextLabel);
+  if (slots[target]) {
+    slots[target].lastFault = fault;
+    if (slots[target].runningState) slots[target].runningState.lastFault = fault;
+  }
+  pushState();
+  return fault;
+}
+
 function checkFatalErrorAndPause(slotId, errMsg, contextLabel) {
   const msg = String(errMsg || '');
+  recordSlotFault(slotId, msg, contextLabel);
   if (/安全熔断|余额异常|安全告警/.test(msg)) {
     pauseSlotGuard(slotId, `${contextLabel}触发余额或消费安全告警`);
     return true;
@@ -2657,9 +2745,13 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
       addLog('info', `开始执行：${title}…`, slotId);
 
       try {
+        const taskRunBudget = createRunBudget(slotOptions);
+        const effectiveMaxApPotions = taskRunBudget.effectiveCap('apPotions', slotOptions.maxApPotions ?? 5);
         const payload = JSON.stringify({
           ...slotOptions,
           ...transientTaskOpts,
+          maxApPotions: effectiveMaxApPotions,
+          runMaxSkipTickets: taskRunBudget.caps.skipTickets,
           humanizedDelay: config.humanizedDelay !== false,
         });
         const result = await execInEngine(slotId, `window.__CS_HELPER__.runTask(${JSON.stringify(key)}, ${payload})`);
@@ -3099,6 +3191,11 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
   beginSlotRun(slotId, 'raid', `准备启动 ${catLabel} · ${modeLabel}…`);
 
   const budgetState = { bpPotionsUsed: 0, apPotionsUsed: 0 };
+  const runBudget = createRunBudget(opts);
+  const maxDurationMin = Math.max(0, Math.floor(Number(opts.raidMaxDurationMin) || 0));
+  const maxConsecutiveLosses = Math.max(0, Math.floor(Number(opts.raidMaxConsecutiveLosses) || 0));
+  const raidStartedAt = Date.now();
+  let consecutiveLosses = 0;
   let battlesDone = 0;
   let resultsClaimed = 0;
   let emptyWaitStreak = 0;
@@ -3108,7 +3205,10 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
   try {
     await execInEngine(slotId, 'window.__CS_HELPER__.ensureInGame({ requireInGame: true })');
-    addLog('info', `开始 ${catLabel} 挂机（模式：${modeLabel}，上限 ${maxBattles} 场）…`, slotId);
+    const extraCaps = [];
+    if (maxDurationMin > 0) extraCaps.push(`限时 ${maxDurationMin} 分钟`);
+    if (maxConsecutiveLosses > 0) extraCaps.push(`连败 ${maxConsecutiveLosses} 次停手`);
+    addLog('info', `开始 ${catLabel} 挂机（模式：${modeLabel}，上限 ${maxBattles} 场${extraCaps.length ? `，${extraCaps.join(' / ')}` : ''}）…`, slotId);
     let gemSnap = getSlotGemSnapshot(slotId);
 
     while (battlesDone < maxBattles) {
@@ -3116,25 +3216,35 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         addLog('warn', `已按请求停止 RAID 挂机（已参战 ${battlesDone} 场，领取结算 ${resultsClaimed} 场）`, slotId);
         break;
       }
+      if (maxDurationMin > 0 && Date.now() - raidStartedAt >= maxDurationMin * 60 * 1000) {
+        addLog('info', `⏱ 已达到设定时长上限（${maxDurationMin} 分钟），已安全停止 RAID 挂机`, slotId);
+        break;
+      }
+      if (maxConsecutiveLosses > 0 && consecutiveLosses >= maxConsecutiveLosses) {
+        addLog('warn', `🛑 已连续失败/全灭 ${consecutiveLosses} 场（达上限 ${maxConsecutiveLosses}），已安全停止 RAID 挂机`, slotId);
+        break;
+      }
 
       rs.progressText = `正在扫描 ${catLabel} (${battlesDone}/${maxBattles})…`;
       pushState();
 
       const liveOpts = getSlotProfile(slotId).options || {};
+      const rawApCap = Math.min(
+        Math.max(0, Math.floor(Number(opts.raidMaxApPotions ?? 5) || 0)),
+        Math.max(0, Math.floor(Number(liveOpts.raidMaxApPotions ?? 5) || 0))
+      );
+      const rawBpCap = Math.min(
+        Math.max(0, Math.floor(Number(opts.raidMaxBpPotions ?? 5) || 0)),
+        Math.max(0, Math.floor(Number(liveOpts.raidMaxBpPotions ?? 5) || 0))
+      );
       const stepOpts = {
         ...opts,
         ...liveOpts,
         ...eventOverrides,
         raidUseApPotion: Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
         raidUseBpPotion: Boolean(opts.raidUseBpPotion !== false && liveOpts.raidUseBpPotion !== false),
-        raidMaxApPotions: Math.min(
-          Math.max(0, Math.floor(Number(opts.raidMaxApPotions ?? 5) || 0)),
-          Math.max(0, Math.floor(Number(liveOpts.raidMaxApPotions ?? 5) || 0))
-        ),
-        raidMaxBpPotions: Math.min(
-          Math.max(0, Math.floor(Number(opts.raidMaxBpPotions ?? 5) || 0)),
-          Math.max(0, Math.floor(Number(liveOpts.raidMaxBpPotions ?? 5) || 0))
-        ),
+        raidMaxApPotions: runBudget.caps.apPotions > 0 ? Math.min(rawApCap, runBudget.caps.apPotions) : rawApCap,
+        raidMaxBpPotions: runBudget.caps.bpPotions > 0 ? Math.min(rawBpCap, runBudget.caps.bpPotions) : rawBpCap,
       };
 
       phase = modeLabel + ' · 扫描、结算或入场';
@@ -3230,16 +3340,20 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       recordDailyStat({ raidBattles: 1 });
 
       if (battleOutcome.outcome === 'suspended_wipe') {
+        consecutiveLosses++;
         addLog('warn', `⚡「${step.stageName}」队伍全灭，已切至后台等待结算。`, slotId);
       } else if (battleOutcome.outcome === 'suspended_turn') {
+        consecutiveLosses = 0;
         addLog(
           'success',
           `⚡「${step.stageName}」已打满 ${opts.raidSwitchTurn} 回合（伤害 ${(battleOutcome.damage || 0).toLocaleString()}），已挂入后台切下一车！`,
           slotId
         );
       } else if (battleOutcome.outcome === 'lose') {
+        consecutiveLosses++;
         addLog('warn', `「${step.stageName}」讨伐超时或失败`, slotId);
       } else if (battleOutcome.outcome === 'win') {
+        consecutiveLosses = 0;
         addLog('success', `✅ 讨伐完成：「${step.stageName}」（进度 ${battlesDone}/${maxBattles}）`, slotId);
       }
 
@@ -3347,9 +3461,12 @@ async function executeRingDrawFlow(slotId) {
     }
 
     const targetCap = drawAll ? targetBook.count : Math.min(maxDraws, targetBook.count);
+    const overshootInfo = computeBatchOvershoot(batchSize, targetCap);
+    const modeTag = opts.ringStopMatchMode === 'all' ? '全部关键词匹配' : '任一关键词匹配';
+    const minValTag = Number(opts.ringStopMinValue) > 0 ? `，数值≥${Number(opts.ringStopMinValue)}` : '';
     addLog(
       'info',
-      `开始${unitLabel}洗练抽词条：「${targetBook.name}」（库存 ${targetBook.count}，本次目标 ${targetCap} 抽，每批 ${batchSize} 抽）`,
+      `开始${unitLabel}洗练抽词条：「${targetBook.name}」（库存 ${targetBook.count}，本次目标 ${targetCap} 抽，每批 ${batchSize} 抽，${modeTag}${minValTag}；${overshootInfo.hint}）`,
       slotId
     );
     let gemSnap = getSlotGemSnapshot(slotId);
@@ -3385,21 +3502,19 @@ async function executeRingDrawFlow(slotId) {
       totalDrawn += res.drawn || 0;
       if (res.drawn > 0) recordDailyStat({ ringDraws: res.drawn });
       const batchItems = Array.isArray(res.items) ? res.items : [];
-      const hits = [];
-
       for (const it of batchItems) {
         const prev = gainedMap.get(it.ringEffectId);
         if (prev) prev.count += it.count;
         else gainedMap.set(it.ringEffectId, { ...it });
-
-        const rankHit = stopMinRank > 0 && Number(it.rank || 0) >= stopMinRank;
-        const kwHit =
-          stopKeywords.length > 0 &&
-          stopKeywords.some((kw) => String(it.name || '').toLowerCase().includes(kw));
-        if (rankHit || kwHit) {
-          hits.push(`R${it.rank} ${it.name}×${it.count}`);
-        }
       }
+
+      const evalRes = evaluateRingBatch(batchItems, {
+        ringStopMinRank: stopMinRank,
+        ringStopKeyword: opts.ringStopKeyword || '',
+        ringStopMatchMode: opts.ringStopMatchMode === 'all' ? 'all' : 'any',
+        ringStopMinValue: Number(opts.ringStopMinValue) || 0,
+      });
+      const hits = evalRes.hits;
 
       const topPreview = batchItems
         .slice(0, 4)
@@ -3411,8 +3526,8 @@ async function executeRingDrawFlow(slotId) {
         slotId
       );
 
-      if (hits.length > 0) {
-        stoppedReason = `命中目标词条：${hits.slice(0, 3).join('、')}`;
+      if (evalRes.hit) {
+        stoppedReason = evalRes.reason;
         addLog('success', `🎯 ${stoppedReason}，已自动停手！`, slotId);
         break;
       }
@@ -4735,20 +4850,239 @@ ipcMain.handle('helper:scan-decks', async (_event, slotId) => {
   }
 });
 
+function isDeckWindowOpen(target) {
+  const contents = slots[target]?.view?.webContents;
+  return Boolean(contents && !contents.isDestroyed() && getVisibleSlots().includes(target));
+}
+
+// Never authorize a deck write using the last UI poll.
+async function getSlotAccountIdentity(target) {
+  const live = await execInEngine(
+    target,
+    '(window.__CS_HELPER__ && typeof window.__CS_HELPER__.getAccountIdentity === "function") ? window.__CS_HELPER__.getAccountIdentity() : null'
+  ).catch(() => null);
+  const fingerprint = live?.ready === true && typeof live.accountFingerprint === 'string'
+    ? live.accountFingerprint.trim() : '';
+  if (!fingerprint) {
+    throw new Error(`无法确认账号 ${target} 的实时角色身份，已中止编队操作，请回游戏主页刷新后重试`);
+  }
+  return {
+    playerName: typeof live.name === 'string' ? live.name.trim() : '',
+    accountKey: `${getSlotRegion(target)}:${fingerprint}`,
+  };
+}
+
+function validateExportedDeckPreset(exported) {
+  if (!exported || typeof exported !== 'object' || Array.isArray(exported)) return false;
+  if (typeof exported.name !== 'string') return false;
+  if (!Array.isArray(exported.characters) || !Array.isArray(exported.summons)) return false;
+  return true;
+}
+
+function persistDeckSnapshotsAtomically(newSnaps) {
+  const prevSnapshots = Array.isArray(config.deckSnapshots) ? config.deckSnapshots : [];
+  const nextSnapshots = [...newSnaps, ...prevSnapshots].slice(0, 30);
+  config.deckSnapshots = nextSnapshots;
+  const savedOk = saveConfig();
+  if (!savedOk) {
+    config.deckSnapshots = prevSnapshots;
+    return false;
+  }
+  return true;
+}
+
+function checkDeckWindowContext(target, startIdentity) {
+  const slot = slots[target];
+  if (!isDeckWindowOpen(target) || slot.view !== startIdentity.view) {
+    return { ok: false, error: `账号 ${target} 窗口已关闭或未激活，已中止编队操作` };
+  }
+  if (startIdentity.requireActiveSlotMatch && normalizeSlotId() !== target) {
+    return { ok: false, error: `当前活动窗口已切换（原目标账号 ${target}），已中止编队操作` };
+  }
+  if ((slot.cacheEpoch || 0) !== startIdentity.cacheEpoch) {
+    return { ok: false, error: `账号 ${target} 会话或区服已发生变化，已中止编队操作` };
+  }
+  if (getSlotEdition(target) !== startIdentity.edition || getSlotRegion(target) !== startIdentity.region) {
+    return { ok: false, error: `账号 ${target} 区服已切换，已中止编队操作` };
+  }
+  return { ok: true };
+}
+
+async function verifySlotContextUnchanged(target, startIdentity) {
+  const before = checkDeckWindowContext(target, startIdentity);
+  if (!before.ok) return before;
+  const nowIdentity = await getSlotAccountIdentity(target);
+  const after = checkDeckWindowContext(target, startIdentity);
+  if (!after.ok) return after;
+  if (nowIdentity.accountKey !== startIdentity.accountKey) {
+    return { ok: false, error: `账号 ${target} 当前登录角色已变更，已中止编队操作以防误覆盖` };
+  }
+  return { ok: true, identity: nowIdentity };
+}
+
+async function runGuardedDeckAction({
+  slotId,
+  expectedRegion = '',
+  expectedAccountKey = '',
+  deckIdsToBackup = [],
+  resolveDeckIdsToBackup = null,
+  snapshotReason = '覆盖前快照',
+  label = '编队操作',
+  beforeBackup = null,
+  buildEngineExpr,
+}) {
+  // Resolve target slot ONCE at entry — never re-derive from activeSlot after async awaits!
+  const hadExplicitSlot = slotId !== undefined && slotId !== null && slotId !== '';
+  const target = normalizeSlotId(slotId);
+  const requireActiveSlotMatch = !hadExplicitSlot || normalizeSlotId() === target;
+  return withSlotActionLock(target, 'deck', `正在执行：${label}…`, async () => {
+    try {
+      const slot = slots[target];
+      if (!isDeckWindowOpen(target)) {
+        const msg = `账号 ${target} 窗口未开启，已中止${label}`;
+        addLog('warn', msg, target);
+        return { ok: false, error: msg };
+      }
+      const startIdentity = {
+        view: slot.view,
+        region: getSlotRegion(target),
+        edition: getSlotEdition(target),
+        cacheEpoch: slot.cacheEpoch || 0,
+        requireActiveSlotMatch,
+        ...(await getSlotAccountIdentity(target)),
+      };
+      const initialCheck = checkDeckWindowContext(target, startIdentity);
+      if (!initialCheck.ok) {
+        addLog('warn', initialCheck.error, target);
+        return initialCheck;
+      }
+      if (expectedRegion && expectedRegion !== startIdentity.region) {
+        const msg = `目标区服已切换，已中止${label}`;
+        addLog('warn', msg, target);
+        return { ok: false, error: msg };
+      }
+      if (expectedAccountKey && expectedAccountKey !== startIdentity.accountKey) {
+        const msg = `目标角色身份已变化，已中止${label}`;
+        addLog('warn', msg, target);
+        return { ok: false, error: msg };
+      }
+
+      if (typeof beforeBackup === 'function') {
+        const pre = await beforeBackup(target, startIdentity);
+        if (pre && pre.ok === false) {
+          if (pre.error) addLog('warn', pre.error, target);
+          return pre;
+        }
+      }
+
+      let targetDeckIds = Array.isArray(deckIdsToBackup)
+        ? deckIdsToBackup.map((n) => Number(n) || 0).filter((n) => n > 0)
+        : [];
+      if (typeof resolveDeckIdsToBackup === 'function') {
+        targetDeckIds = await resolveDeckIdsToBackup(target, startIdentity);
+      }
+      if (targetDeckIds.length === 0) {
+        const msg = `未指定有效的备份目标编队，已中止${label}`;
+        addLog('error', msg, target);
+        return { ok: false, error: msg };
+      }
+
+      // Export all target decks before modifying anything
+      const newSnaps = [];
+      for (const did of targetDeckIds) {
+        const exported = await execInEngine(
+          target,
+          `window.__CS_HELPER__.exportDeckPreset(${JSON.stringify({ deckId: did })})`
+        );
+        if (!validateExportedDeckPreset(exported)) {
+          const msg = `${snapshotReason}读取编队 #${did} 失败或数据不完整，已中止${label}以保护原编队`;
+          addLog('error', msg, target);
+          return { ok: false, error: msg };
+        }
+        const ctxCheck = await verifySlotContextUnchanged(target, startIdentity);
+        if (!ctxCheck.ok) {
+          addLog('warn', ctxCheck.error, target);
+          return ctxCheck;
+        }
+        newSnaps.push({
+          id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          slotId: target,
+          region: startIdentity.region,
+          playerName: startIdentity.playerName,
+          accountKey: startIdentity.accountKey,
+          ownerUnknown: false,
+          deckId: did,
+          name: exported.name || `编队 #${did}`,
+          reason: snapshotReason,
+          characters: exported.characters,
+          summons: exported.summons,
+          savedAt: Date.now(),
+        });
+      }
+
+      // Persist snapshots atomically; abort & roll back in-memory state if saveConfig() fails!
+      const persisted = persistDeckSnapshotsAtomically(newSnaps);
+      if (!persisted) {
+        const msg = `${snapshotReason}持久化保存失败，已中止${label}并保留原快照列表`;
+        addLog('error', msg, target);
+        return { ok: false, error: msg };
+      }
+
+      // Final session/identity verification immediately before executing mutation
+      const finalCheck = await verifySlotContextUnchanged(target, startIdentity);
+      if (!finalCheck.ok) {
+        addLog('warn', finalCheck.error, target);
+        return finalCheck;
+      }
+
+      const engineExpr = typeof buildEngineExpr === 'function' ? buildEngineExpr(target, startIdentity) : buildEngineExpr;
+      const res = await execInEngine(target, engineExpr);
+      if (res && res.summary) {
+        addLog('success', res.summary, target);
+      }
+      const token = beginSlotModuleQuery(target, 'deckOverview');
+      const updated = await execInEngine(target, 'window.__CS_HELPER__.getDeckOverview()').catch(() => null);
+      if (updated) commitSlotModuleCache(token, updated);
+      return { ok: true, result: res, snapshots: newSnaps };
+    } catch (err) {
+      const msg = err.message || String(err);
+      addLog('error', `${label}失败：${msg}`, target);
+      return { ok: false, error: msg };
+    }
+  });
+}
+
 ipcMain.handle('helper:deck-auto-organize', async (_event, payload, slotId) => {
-  return runDeckAction(
+  const p = payload || {};
+  return runGuardedDeckAction({
     slotId,
-    '智能配队',
-    `window.__CS_HELPER__.autoOrganizeDeck(${JSON.stringify(payload || {})})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: p.deckId ? [p.deckId] : [],
+    snapshotReason: '智能配队前',
+    label: '智能配队',
+    buildEngineExpr: `window.__CS_HELPER__.autoOrganizeDeck(${JSON.stringify(p)})`,
+  });
 });
 
 ipcMain.handle('helper:deck-upgrade-forge', async (_event, payload, slotId) => {
-  const res = await runDeckAction(
-    slotId,
-    payload && payload.autoOrganizeFirst ? '配队并一键升级洗练' : '一键升级与洗练编队',
-    `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(payload || {})})`
-  );
+  const p = payload || {};
+  const label = p.autoOrganizeFirst ? '配队并一键升级洗练' : '一键升级与洗练编队';
+  const res = p.autoOrganizeFirst
+    ? await runGuardedDeckAction({
+        slotId,
+        expectedRegion: p.expectedRegion || '',
+        expectedAccountKey: p.expectedAccountKey || '',
+        deckIdsToBackup: p.deckId ? [p.deckId] : [],
+        snapshotReason: '配队升级前',
+        label,
+        buildEngineExpr: `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(p)})`,
+      })
+    : await runDeckAction(
+        slotId,
+        label,
+        `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(p)})`
+      );
   if (res && res.ok && res.result && res.result.stats) {
     const st = res.result.stats;
     const upg = (st.charsUpgraded || 0) + (st.summonsUpgraded || 0) + (st.equipsUpgraded || 0);
@@ -4759,35 +5093,70 @@ ipcMain.handle('helper:deck-upgrade-forge', async (_event, payload, slotId) => {
 });
 
 ipcMain.handle('helper:deck-organize-equips', async (_event, payload, slotId) => {
-  return runDeckAction(
+  const p = payload || {};
+  return runGuardedDeckAction({
     slotId,
-    '自动配装武器',
-    `window.__CS_HELPER__.organizeDeckEquipmentsOnly(${JSON.stringify(payload || {})})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: p.deckId ? [p.deckId] : [],
+    snapshotReason: '自动配装武器前',
+    label: '自动配装武器',
+    buildEngineExpr: `window.__CS_HELPER__.organizeDeckEquipmentsOnly(${JSON.stringify(p)})`,
+  });
 });
 
 ipcMain.handle('helper:deck-six-attrs', async (_event, payload, slotId) => {
-  return runDeckAction(
+  const p = payload || {};
+  return runGuardedDeckAction({
     slotId,
-    '一键生成六属性队',
-    `window.__CS_HELPER__.autoOrganizeSixAttrDecks(${JSON.stringify(payload || {})})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    resolveDeckIdsToBackup: async (target) => {
+      const ids = await execInEngine(
+        target,
+        `window.__CS_HELPER__.getSixAttrTargetDeckIds(${JSON.stringify({ startDeckId: p.startDeckId || 0 })})`
+      );
+      if (!Array.isArray(ids) || ids.length < 6) {
+        throw new Error('未能确认 6 支目标属性编队，已中止生成');
+      }
+      return ids;
+    },
+    snapshotReason: '一键六属性队前',
+    label: '一键生成六属性队',
+    buildEngineExpr: `window.__CS_HELPER__.autoOrganizeSixAttrDecks(${JSON.stringify(p)})`,
+  });
 });
 
 ipcMain.handle('helper:deck-event-boost', async (_event, payload, slotId) => {
-  return runDeckAction(
+  const p = payload || {};
+  const normalizedPayload = {
+    ...p,
+    lockedSlots: Array.isArray(p.lockedSlots)
+      ? p.lockedSlots.map((n) => Math.floor(Number(n))).filter((n) => n >= 1 && n <= 5)
+      : [],
+  };
+  return runGuardedDeckAction({
     slotId,
-    '组建活动加成队',
-    `window.__CS_HELPER__.buildEventBoostDeck(${JSON.stringify(payload || {})})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: normalizedPayload.deckId ? [normalizedPayload.deckId] : [],
+    snapshotReason: '活动加成队前',
+    label: '组建活动加成队',
+    buildEngineExpr: `window.__CS_HELPER__.buildEventBoostDeck(${JSON.stringify(normalizedPayload)})`,
+  });
 });
 
 ipcMain.handle('helper:deck-copy', async (_event, payload, slotId) => {
-  return runDeckAction(
+  const p = payload || {};
+  return runGuardedDeckAction({
     slotId,
-    '复制编队',
-    `window.__CS_HELPER__.copyDeck(${JSON.stringify(payload || {})})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: p.targetDeckId ? [p.targetDeckId] : [],
+    snapshotReason: '复制覆盖前',
+    label: '复制编队',
+    buildEngineExpr: `window.__CS_HELPER__.copyDeck(${JSON.stringify(p)})`,
+  });
 });
 
 ipcMain.handle('helper:deck-rename', async (_event, payload, slotId) => {
@@ -4799,11 +5168,60 @@ ipcMain.handle('helper:deck-rename', async (_event, payload, slotId) => {
 });
 
 ipcMain.handle('helper:deck-clear', async (_event, payload, slotId) => {
-  return runDeckAction(
+  const p = payload || {};
+  const isEquipsOnly = Number(p.releaseType) === 2;
+  return runGuardedDeckAction({
     slotId,
-    '清空编队',
-    `window.__CS_HELPER__.clearDeck(${JSON.stringify(payload || {})})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: p.deckId ? [p.deckId] : [],
+    snapshotReason: isEquipsOnly ? '卸下武器前' : '清空编队前',
+    label: isEquipsOnly ? '卸下编队武器' : '清空编队',
+    buildEngineExpr: `window.__CS_HELPER__.clearDeck(${JSON.stringify(p)})`,
+  });
+});
+
+ipcMain.handle('helper:deck-restore-snapshot', async (_event, payload, slotId) => {
+  const p = payload || {};
+  const list = Array.isArray(config.deckSnapshots) ? config.deckSnapshots : [];
+  const snap = list.find((s) => s.id === p.snapshotId);
+  if (!snap) {
+    return { ok: false, error: '未找到指定编队快照' };
+  }
+  const deckId = Number(p.deckId || snap.deckId) || 0;
+  return runGuardedDeckAction({
+    slotId,
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: deckId ? [deckId] : [],
+    snapshotReason: '还原快照前',
+    label: `还原编队快照「${snap.name}」`,
+    beforeBackup: async (_target, startIdentity) => {
+      if (!snap.accountKey || snap.ownerUnknown) {
+        return { ok: false, error: '该旧快照归属账号未知，禁止直接还原以防跨号误覆盖' };
+      }
+      if (snap.region !== startIdentity.region || snap.accountKey !== startIdentity.accountKey) {
+        const snapReg = snap.region === 'jp' ? '日服' : '台服';
+        return {
+          ok: false,
+          error: `快照归属账号（${snapReg}·${snap.playerName || '未知'}）与当前登录角色不符，已拦截跨号恢复`,
+        };
+      }
+      return { ok: true };
+    },
+    buildEngineExpr: `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({ deckId, preset: snap, strictSnapshot: true })})`,
+  });
+});
+
+ipcMain.handle('helper:deck-delete-snapshot', (_event, snapshotId) => {
+  const prev = Array.isArray(config.deckSnapshots) ? config.deckSnapshots : [];
+  config.deckSnapshots = prev.filter((s) => s.id !== snapshotId);
+  if (!saveConfig()) {
+    config.deckSnapshots = prev;
+    return { ok: false, error: '删除快照保存配置失败' };
+  }
+  pushState();
+  return { ok: true };
 });
 
 ipcMain.handle('helper:deck-save-preset', async (_event, payload, slotId) => {
@@ -4822,9 +5240,11 @@ ipcMain.handle('helper:deck-save-preset', async (_event, payload, slotId) => {
       summons: exported.summons || [],
       savedAt: Date.now(),
     };
-    presets.unshift(preset);
-    config.deckPresets = presets.slice(0, 30);
-    saveConfig();
+    config.deckPresets = [preset, ...presets].slice(0, 30);
+    if (!saveConfig()) {
+      config.deckPresets = presets;
+      throw new Error('保存编队预设到配置文件失败');
+    }
     addLog(
       'success',
       `已保存本地编队预设「${preset.name}」（魂友 ${preset.characters.length} / 神器 ${preset.summons.length}）`,
@@ -4840,16 +5260,21 @@ ipcMain.handle('helper:deck-save-preset', async (_event, payload, slotId) => {
 });
 
 ipcMain.handle('helper:deck-apply-preset', async (_event, payload, slotId) => {
+  const p = payload || {};
   const presets = Array.isArray(config.deckPresets) ? config.deckPresets : [];
-  const preset = presets.find((p) => p.id === (payload && payload.presetId));
+  const preset = presets.find((x) => x.id === p.presetId);
   if (!preset) {
     return { ok: false, error: '未找到指定预设' };
   }
-  return runDeckAction(
+  return runGuardedDeckAction({
     slotId,
-    '套用编队预设',
-    `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({ deckId: payload.deckId, preset })})`
-  );
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: p.deckId ? [p.deckId] : [],
+    snapshotReason: '套用预设前',
+    label: '套用编队预设',
+    buildEngineExpr: `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({ deckId: p.deckId, preset })})`,
+  });
 });
 
 ipcMain.handle('helper:deck-delete-preset', (_event, presetId) => {
@@ -4923,22 +5348,132 @@ ipcMain.handle('helper:run-score-attack', async (_event, payload, slotId) => {
   return { ok: true };
 });
 
-ipcMain.handle('helper:stop-run', (_event, slotId) => {
+function stopSlotRunInternal(slotId, reason = '用户手动停止') {
   const target = normalizeSlotId(slotId);
   const ctx = slots[target];
-  pauseSlotGuard(target, '用户手动停止');
+  pauseSlotGuard(target, reason);
   const rs = ctx.runningState;
   if (rs.running && !rs.stopping) {
     rs.stopping = true;
     rs.progressText = '正在安全停止当前步骤…';
-    addLog('warn', '已收到停止指令，将在当前动作返回后立即停止…', target);
+    addLog('warn', `已收到停止指令（${reason}），将在当前动作返回后立即停止…`, target);
     const frame = findGameClientFrame(target);
     if (frame) {
       frame.executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.requestStop && window.__CS_HELPER__.requestStop()', true).catch(() => {});
     }
   }
+}
+
+function stopAllRunningSlots(reason = '全局一键停止') {
+  for (const sid of ALL_SLOTS) {
+    if (slots[sid].runningState.running || slots[sid].view) {
+      stopSlotRunInternal(sid, reason);
+    }
+  }
   pushState();
   return true;
+}
+
+ipcMain.handle('helper:stop-run', (_event, slotId) => {
+  stopSlotRunInternal(slotId, '用户手动停止');
+  pushState();
+  return true;
+});
+
+ipcMain.handle('helper:stop-all-runs', () => {
+  return stopAllRunningSlots('用户一键全部停止');
+});
+
+ipcMain.handle('helper:dismiss-fault', (_event, slotId) => {
+  const target = normalizeSlotId(slotId);
+  if (slots[target]) {
+    slots[target].lastFault = null;
+    if (slots[target].runningState) slots[target].runningState.lastFault = null;
+  }
+  pushState();
+  return true;
+});
+
+ipcMain.handle('helper:get-action-preview', (_event, kind, params) => {
+  const preview = buildActionPreview(kind, params || {});
+  return { ok: true, preview, ...preview };
+});
+
+ipcMain.handle('helper:compare-ring-abilities', (_event, oldAbility, newAbility) => {
+  return compareRingAbilities(oldAbility, newAbility);
+});
+
+ipcMain.handle('helper:get-custom-glossary', () => {
+  return { ok: true, glossary: { ...customGlossary } };
+});
+
+ipcMain.handle('helper:save-custom-glossary', async (_event, nextMap) => {
+  const saved = saveCustomGlossary(nextMap || {});
+  for (const [k, v] of Object.entries(saved)) {
+    translationCache[k] = v;
+  }
+  scheduleSaveTranslationCache();
+  for (const sid of ALL_SLOTS) {
+    await syncI18nToSlot(sid, true);
+  }
+  addLog('success', `已更新个人术语表（共 ${Object.keys(saved).length} 条）并实时同步到日服窗口`);
+  pushState();
+  return { ok: true, glossary: { ...saved } };
+});
+
+ipcMain.handle('helper:correct-translation', async (_event, sourceText, targetText) => {
+  const src = String(sourceText || '').trim();
+  const dst = String(targetText || '').trim();
+  if (!src || !dst) return { ok: false, error: '原文与译文均不能为空' };
+  const next = { ...customGlossary, [src]: dst };
+  saveCustomGlossary(next);
+  translationCache[src] = dst;
+  scheduleSaveTranslationCache();
+  for (const sid of ALL_SLOTS) {
+    const f = findGameClientFrame(sid);
+    if (!f) continue;
+    await f.executeJavaScript(`window.__CS_HELPER__ && window.__CS_HELPER__.applyTranslations(${JSON.stringify({ [src]: dst })})`, true).catch(() => {});
+  }
+  addLog('success', `已保存翻译纠错：「${src}」→「${dst}」`);
+  pushState();
+  return { ok: true, glossary: { ...customGlossary } };
+});
+
+let normalWindowBounds = null;
+
+ipcMain.handle('helper:set-panel-width', (_event, width) => {
+  const n = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Math.round(Number(width) || DEFAULT_PANEL_WIDTH)));
+  config.panelWidth = n;
+  saveConfig();
+  layoutGameViews();
+  pushState();
+  return { ok: true, panelWidth: n };
+});
+
+ipcMain.handle('helper:toggle-mini-mode', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+  const next = !Boolean(config.miniMode);
+  config.miniMode = next;
+  if (next) {
+    normalWindowBounds = mainWindow.getBounds();
+    mainWindow.setMinimumSize(360, 140);
+    mainWindow.setBounds({ ...normalWindowBounds, width: Math.max(380, getPanelWidth()), height: 220 });
+    mainWindow.setAlwaysOnTop(true, 'floating');
+  } else {
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setMinimumSize(980, 680);
+    if (normalWindowBounds) {
+      mainWindow.setBounds(normalWindowBounds);
+      normalWindowBounds = null;
+    } else {
+      mainWindow.setSize(1280, 830);
+    }
+  }
+  saveConfig();
+  layoutGameViews();
+  pushState();
+  addLog('info', next ? '已切换至迷你挂机窗口（后台任务正常运行）' : '已还原标准窗口布局');
+  return { ok: true, miniMode: next };
 });
 
 ipcMain.handle('helper:resume-slot-guard', (_event, target, pausedAt, edition) => {
@@ -5372,9 +5907,29 @@ if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function')
   app.setAppUserModelId('com.cravesaga.dual.helper');
 }
 
-app.whenReady().then(() => {
+function registerGlobalStopShortcut() {
+  try {
+    if (!globalShortcut || typeof globalShortcut.register !== 'function') return;
+    const accel = (config && config.globalStopShortcut) || 'CommandOrControl+Shift+S';
+    globalShortcut.unregisterAll();
+    globalShortcut.register(accel, () => {
+      stopAllRunningSlots(`全局快捷键 ${accel}`);
+    });
+  } catch {}
+}
+
+app.whenReady().then(async () => {
   loadTranslationCache();
-  return createMainWindow();
+  await createMainWindow();
+  registerGlobalStopShortcut();
+});
+
+app.on('will-quit', () => {
+  try {
+    if (globalShortcut && typeof globalShortcut.unregisterAll === 'function') {
+      globalShortcut.unregisterAll();
+    }
+  } catch {}
 });
 
 app.on('window-all-closed', () => {

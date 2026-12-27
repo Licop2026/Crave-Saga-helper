@@ -2752,3 +2752,143 @@ html[data-theme="dark"] .pill-toggle[data-on="true"] {
   justify-content: space-between;
   margin-bottom: 6px;
 }
+
+/* ==================== Resizable Sidebar & Mini Mode ==================== */
+.panel-resizer {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  flex: 0 0 5px;
+  transition: background-color 0.15s ease;
+  z-index: 20;
+}
+
+.panel-resizer:hover,
+.panel-resizer.dragging {
+  background: var(--accent, #6366f1);
+  opacity: 0.45;
+}
+
+body.mini-mode .game-stage,
+body.mini-mode .panel-resizer {
+  display: none !important;
+}
+
+body.mini-mode .sidebar {
+  width: 100% !important;
+  max-width: none !important;
+  flex: 1 1 auto !important;
+}
+
+/* ==================== Fault Classification Banner ==================== */
+.fault-banner {
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.08);
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+
+.fault-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.fault-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.fault-banner[data-category="maintenance"] .fault-tag {
+  background: #f59e0b;
+}
+
+.fault-banner[data-category="insufficient_resource"] .fault-tag {
+  background: #6366f1;
+}
+
+.fault-title {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.fault-advice {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  margin: 4px 0 8px;
+}
+
+.fault-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ==================== Action Preview Confirmation Modal ==================== */
+.preview-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 15, 24, 0.55);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+
+.preview-modal-backdrop[hidden] {
+  display: none !important;
+}
+
+.preview-modal-card {
+  width: min(400px, 90vw);
+  background: var(--surface, #fff);
+  color: var(--ink, #182234);
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  border-radius: 14px;
+  padding: 16px 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.preview-modal-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.preview-modal-lines {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.preview-modal-warn {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #d97706;
+  background: rgba(245, 158, 11, 0.1);
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+
+.preview-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.boss-deck-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
