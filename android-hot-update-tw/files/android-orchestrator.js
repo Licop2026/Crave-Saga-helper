@@ -791,12 +791,18 @@
       addLog('error', '游戏引擎尚未就绪，请先进入游戏主页');
       return;
     }
+    const damageType = opts && (opts.damageType === 'physical' || opts.damageType === 'magic')
+      ? opts.damageType
+      : 'auto';
+    const typeNote = damageType === 'physical' ? '（物理优先）' : damageType === 'magic' ? '（魔法优先）' : '';
     const label =
       kind === 'event'
         ? '组建活动加成队'
         : kind === 'upgradeMain'
           ? '一键升级目标编队'
-          : '一键六属性配队';
+          : kind === 'single'
+            ? `单队智能配队${typeNote}`
+            : `一键六属性配队${typeNote}`;
     running.active = true;
     running.stopping = false;
     running.mode = 'deck';
@@ -840,6 +846,16 @@
           upgradeEquips: true,
           forgeRings: false,
         });
+      } else if (kind === 'single') {
+        if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        locNote = formatSlotTag(targetDeckId);
+        const attr = Number((opts && opts.deckAttr) || 0);
+        res = await helper.autoOrganizeDeck({
+          deckId: targetDeckId,
+          attributes: attr > 0 ? [attr] : [],
+          damageType,
+          unitTypes: [1, 2, 3],
+        });
       } else {
         const startId = selectedDeckId || (decks[0] && Number(decks[0].id || 0)) || 0;
         const startIdx = Math.max(0, decks.findIndex((d) => Number(d.id) === startId));
@@ -849,7 +865,7 @@
         const g2 = Math.floor(endIdx / 10) + 1;
         const p2 = (endIdx % 10) + 1;
         locNote = g1 === g2 ? `GROUP ${g1} 部队${p1}~${p2}` : `GROUP ${g1} 部队${p1} ~ GROUP ${g2} 部队${p2}`;
-        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId });
+        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId, damageType });
       }
       const rawSummary = (res && res.summary) || `${label}完成！`;
       const summary = locNote ? `【已保存至 ${locNote}】${rawSummary}` : rawSummary;
@@ -887,6 +903,9 @@
         break;
       case 'deckSixAttrs':
         executeDeckAction('six', cmd.options || {});
+        break;
+      case 'deckSingle':
+        executeDeckAction('single', cmd.options || {});
         break;
       case 'deckEventBoost':
         executeDeckAction('event', cmd.options || {});
@@ -996,6 +1015,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊台服安卓引擎 v1.0.3-tw 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
+    addLog('success', '神绊台服安卓引擎 v1.0.4-tw 已就绪（零神绊石保护 + 防划走锁定 + 物理/魔法配队已启用）');
   }, 900);
 })();

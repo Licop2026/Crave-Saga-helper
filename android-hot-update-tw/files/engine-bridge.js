@@ -4179,6 +4179,7 @@
       const orgRes = await autoOrganizeDeck({
         deckId,
         attributes: options.attributes || [],
+        damageType: options.damageType || 'auto',
         unitTypes: options.unitTypes || [1, 2, 3],
         excludeCharacterPositions: options.excludeCharacterPositions || [],
         excludeSummonPositions: options.excludeSummonPositions || [],
@@ -4460,6 +4461,184 @@
     };
   }
 
+  async function buildTypedDeck(core, {
+    deckId,
+    attributes = [],
+    damageType = 'physical',
+    unitTypes = [1, 2, 3],
+    excludeCharPos = [],
+    excludeSummonPos = [],
+  }) {
+    const deckService = getDeckServiceOrThrow(core);
+    const DeckUtils = req('DeckUtils');
+    const CharacterUtils = req('CharacterUtils');
+    const SummonUtils = req('SummonUtils');
+    const { GameConst } = core;
+
+    const dm = DeckUtils && DeckUtils.getDeck(deckId);
+    if (!dm) throw new Error('请选择有效的目标编队');
+
+    const targetStatusType = damageType === 'magic' ? 2 : 1; // 1=物理, 2=魔法
+    const attrSet = new Set((attributes || []).map(Number).filter((x) => x >= 1 && x <= 6));
+    const maxChars = (GameConst && GameConst.ORGANIZE_CHARACTER_MAX_COUNT) || 5;
+    const maxSummons = (GameConst && GameConst.ORGANIZE_SUMMON_MAX_COUNT) || 5;
+    const lockCharSet = new Set((excludeCharPos || []).map(Number));
+    const lockSumSet = new Set((excludeSummonPos || []).map(Number));
+
+    const existingChars = (dm.getCharacters ? dm.getCharacters() : []) || [];
+    const existingSummons = (dm.getSummons ? dm.getSummons() : []) || [];
+
+    const readOffenseStat = (u) => {
+      const atk = Number(safeCall(u, 'getAttack', 0) || safeCall(u.userData, 'getAttack', 0) || 0);
+      const matk = Number(safeCall(u, 'getMagicAttack', 0) || safeCall(u.userData, 'getMagicAttack', 0) || 0);
+      const total = Number(safeCall(u, 'getTotalStatus', 0) || 0);
+      const primary = damageType === 'magic' ? matk : atk;
+      return primary > 0 ? primary * 2 + total : total;
+    };
+
+    // 1) Characters
+    let deckCharacters = [];
+    let matchedTypedCount = 0;
+    if (unitTypes.includes(1)) {
+      const lockedByPos = new Map();
+      const usedCds = new Set();
+      const usedCharIds = new Set();
+      for (let i = 0; i < existingChars.length; i++) {
+        const pos = i + 1;
+        const c = existingChars[i];
+        if (lockCharSet.has(pos) && c && c.userData && c.userData.getCharacterCd) {
+          const cd = c.userData.getCharacterCd();
+          const cid = Number(safeCall(c.userData, 'getCharacterId', 0));
+          lockedByPos.set(pos, cd);
+          usedCds.add(cd);
+          if (cid) usedCharIds.add(cid);
+          const st = Number(safeCall(c.mainMaster, 'getStatusType', 0));
+          if (st === targetStatusType) matchedTypedCount++;
+        }
+      }
+
+      const allChars = (CharacterUtils && CharacterUtils.getCharacters ? CharacterUtils.getCharacters() : [])
+        .filter((c) => c && c.userData && c.mainMaster && c.userData.getCharacterCd);
+
+      const scoreChar = (c) => {
+        const attr = Number(safeCall(c.mainMaster, 'getAttribute', 0));
+        const st = Number(safeCall(c.mainMaster, 'getStatusType', 0));
+        const rarity = Number(safeCall(c.mainMaster, 'getRarity', 0));
+        const lv = Number(safeCall(c.userData, 'getLevel', 1));
+        const attrBonus = attrSet.size === 0 ? 0 : attrSet.has(attr) ? 1e11 : 0;
+        const typeBonus = st === targetStatusType ? 1e9 : (st === 3 || st === 4 ? 2e8 : 0);
+        return attrBonus + typeBonus + rarity * 1e6 + lv * 1e4 + readOffenseStat(c);
+      };
+
+      const sortedChars = allChars.slice().sort((a, b) => scoreChar(b) - scoreChar(a));
+      let pickIdx = 0;
+      for (let pos = 1; pos <= maxChars; pos++) {
+        if (lockedByPos.has(pos)) {
+          deckCharacters.push({ characterCd: lockedByPos.get(pos), position: pos });
+          continue;
+        }
+        let chosen = null;
+        while (pickIdx < sortedChars.length) {
+          const cand = sortedChars[pickIdx++];
+          const cd = cand.userData.getCharacterCd();
+          const cid = Number(safeCall(cand.userData, 'getCharacterId', 0));
+          if (usedCds.has(cd) || (cid && usedCharIds.has(cid))) continue;
+          chosen = cand;
+          usedCds.add(cd);
+          if (cid) usedCharIds.add(cid);
+          break;
+        }
+        if (chosen) {
+          deckCharacters.push({ characterCd: chosen.userData.getCharacterCd(), position: pos });
+          const st = Number(safeCall(chosen.mainMaster, 'getStatusType', 0));
+          if (st === targetStatusType) matchedTypedCount++;
+        }
+      }
+    } else {
+      existingChars.forEach((c, idx) => {
+        if (c && c.userData && c.userData.getCharacterCd) {
+          deckCharacters.push({ characterCd: c.userData.getCharacterCd(), position: idx + 1 });
+        }
+      });
+    }
+
+    // 2) Summons
+    let deckSummons = [];
+    if (unitTypes.includes(2)) {
+      const lockedByPos = new Map();
+      const usedCds = new Set();
+      for (let i = 0; i < existingSummons.length; i++) {
+        const pos = i + 1;
+        const s = existingSummons[i];
+        if (lockSumSet.has(pos) && s && s.userData && s.userData.getSummonCd) {
+          const cd = s.userData.getSummonCd();
+          lockedByPos.set(pos, cd);
+          usedCds.add(cd);
+        }
+      }
+
+      const allSummons = (SummonUtils && SummonUtils.getSummons ? SummonUtils.getSummons() : [])
+        .filter((s) => s && s.userData && s.mainMaster && s.userData.getSummonCd);
+
+      const scoreSummon = (s) => {
+        const attr = Number(safeCall(s.mainMaster, 'getAttribute', 0));
+        const st = Number(safeCall(s.mainMaster, 'getStatusType', 0));
+        const rarity = Number(safeCall(s.mainMaster, 'getRarity', 0));
+        const lv = Number(safeCall(s.userData, 'getLevel', 1));
+        const attrBonus = attrSet.size === 0 ? 0 : attrSet.has(attr) ? 1e11 : 0;
+        const typeBonus = st === targetStatusType ? 5e8 : 0;
+        return attrBonus + typeBonus + rarity * 1e6 + lv * 1e4 + readOffenseStat(s);
+      };
+
+      const sortedSummons = allSummons.slice().sort((a, b) => scoreSummon(b) - scoreSummon(a));
+      let pickIdx = 0;
+      for (let pos = 1; pos <= maxSummons; pos++) {
+        if (lockedByPos.has(pos)) {
+          deckSummons.push({ summonCd: lockedByPos.get(pos), position: pos });
+          continue;
+        }
+        let chosen = null;
+        while (pickIdx < sortedSummons.length) {
+          const cand = sortedSummons[pickIdx++];
+          const cd = cand.userData.getSummonCd();
+          if (usedCds.has(cd)) continue;
+          chosen = cand;
+          usedCds.add(cd);
+          break;
+        }
+        if (chosen) {
+          deckSummons.push({ summonCd: chosen.userData.getSummonCd(), position: pos });
+        }
+      }
+    } else {
+      existingSummons.forEach((s, idx) => {
+        if (s && s.userData && s.userData.getSummonCd) {
+          deckSummons.push({ summonCd: s.userData.getSummonCd(), position: idx + 1 });
+        }
+      });
+    }
+
+    if (unitTypes.includes(1) || unitTypes.includes(2)) {
+      await withTimeout(
+        callCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, []),
+        20000,
+        `写入${damageType === 'magic' ? '魔法' : '物理'}优先编队`
+      );
+    }
+
+    if (unitTypes.includes(3)) {
+      for (const c of deckCharacters) {
+        await withTimeout(
+          callCb(deckService.organizeEquipments, deckService, deckId, c.characterCd),
+          15000,
+          '为角色自动配装武器'
+        );
+      }
+    }
+
+    return { matchedTypedCount, charCount: deckCharacters.length };
+  }
+
   async function autoOrganizeDeck(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) {
@@ -4490,32 +4669,49 @@
     const excludeSummonPos = Array.isArray(options.excludeSummonPositions)
       ? options.excludeSummonPositions.map(Number).filter((x) => x >= 1 && x <= 5)
       : [];
+    const damageType = options.damageType === 'physical' || options.damageType === 'magic'
+      ? options.damageType
+      : 'auto';
 
-    await withTimeout(
-      callCb(
-        deckService.organizeUnits,
-        deckService,
+    let typedInfo = null;
+    if (damageType === 'physical' || damageType === 'magic') {
+      typedInfo = await buildTypedDeck(core, {
         deckId,
-        unitTypes,
         attributes,
-        policies,
-        weaponTypes,
+        damageType,
+        unitTypes,
         excludeCharPos,
-        excludeSummonPos
-      ),
-      20000,
-      '服务端智能配队'
-    );
+        excludeSummonPos,
+      });
+    } else {
+      await withTimeout(
+        callCb(
+          deckService.organizeUnits,
+          deckService,
+          deckId,
+          unitTypes,
+          attributes,
+          policies,
+          weaponTypes,
+          excludeCharPos,
+          excludeSummonPos
+        ),
+        20000,
+        '服务端智能配队'
+      );
+    }
 
     refreshGlobalHeader();
     const updated = DeckUtils.getDeck(deckId);
     const activeDeckId = core.basic.getMainDeckId();
     const summaryObj = summarizeDeckModel(updated, activeDeckId);
     const attrLabel = attributes.length > 0 ? attributes.map((a) => ATTR_NAMES[a] || a).join('/') : '不限属性';
+    const typeLabel = damageType === 'physical' ? ' · 物理优先' : damageType === 'magic' ? ' · 魔法优先' : '';
+    const typedCountStr = typedInfo ? `，${damageType === 'magic' ? '魔法' : '物理'}魂友 ${typedInfo.matchedTypedCount}/${typedInfo.charCount}` : '';
     return {
       status: 'done',
       deck: summaryObj,
-      summary: `已为「${summaryObj ? summaryObj.name : deckId}」完成智能配队（${attrLabel}，总战力 ${summaryObj ? summaryObj.totalStatus.toLocaleString() : '--'}）`,
+      summary: `已为「${summaryObj ? summaryObj.name : deckId}」完成智能配队（${attrLabel}${typeLabel}${typedCountStr}，总战力 ${summaryObj ? summaryObj.totalStatus.toLocaleString() : '--'}）`,
     };
   }
 
@@ -4578,18 +4774,31 @@
     }
 
     const autoRename = options.autoRename !== false;
+    const damageType = options.damageType === 'physical' || options.damageType === 'magic'
+      ? options.damageType
+      : 'auto';
+    const typeSuffix = damageType === 'physical' ? '物理队' : damageType === 'magic' ? '魔法队' : '自动队';
     const results = [];
     for (let i = 0; i < 6; i++) {
       const attr = i + 1; // 1:火 2:水 3:风 4:土 5:光 6:暗
       const dm = targetDecks[i];
       const deckId = dm.getDeckId();
-      await withTimeout(
-        callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], [], [], [], []),
-        20000,
-        `生成${ATTR_NAMES[attr]}属性队`
-      );
+      if (damageType === 'physical' || damageType === 'magic') {
+        await buildTypedDeck(core, {
+          deckId,
+          attributes: [attr],
+          damageType,
+          unitTypes: [1, 2, 3],
+        });
+      } else {
+        await withTimeout(
+          callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], [], [], [], []),
+          20000,
+          `生成${ATTR_NAMES[attr]}属性队`
+        );
+      }
       if (autoRename) {
-        const nextName = `${ATTR_NAMES[attr]}属性自动队`;
+        const nextName = `${ATTR_NAMES[attr]}属性${typeSuffix}`;
         await withTimeout(
           callCb(deckService.setName, deckService, deckId, nextName),
           12000,
@@ -4606,10 +4815,11 @@
 
     refreshGlobalHeader();
     const detail = results.map((r) => `${r.attr}:${r.totalStatus.toLocaleString()}`).join(' · ');
+    const modeNote = damageType === 'physical' ? '物理优先' : damageType === 'magic' ? '魔法优先' : '综合最优';
     return {
       status: 'done',
       results,
-      summary: `已一键生成 6 支纯色最优编队（${detail}）`,
+      summary: `已一键生成 6 支纯色${modeNote}编队（${detail}）`,
     };
   }
 

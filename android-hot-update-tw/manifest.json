@@ -1,30 +1,30 @@
 {
   "region": "tw",
   "platform": "android",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "minAppVersion": "1.0.0",
-  "publishedAt": "2026-12-27T05:02:27.622Z",
+  "publishedAt": "2026-12-27T05:08:25.305Z",
   "notes": [
-    "神绊台服助手安卓版 v1.0.3 热更新包",
-    "统一 BP→RP 术语、新增 RAID 救援人数上限与最低 Boss 血量过滤",
-    "新增防黑边误滑锁定、自定义吃药累计上限（1-999）与编队策略切换（RAID 默认上次/默认编队）"
+    "神绊台服助手安卓版 v1.0.4 热更新包",
+    "智能配队新增「物理优先 / 魔法优先」倾向选择，支持单队智能配队与一键六属性物理/魔法队",
+    "自动优先挑选对应物理/魔法魂友与神器，并自动配齐对应 ATK/MATK 最优武器"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "bc32fb8a03990aaedb87a2823faa4eb041266024eecfb5d00061cc2c9dabb728",
-      "size": 342935
+      "sha256": "0d67d6cf2f8cebd895bea4964413d170c23f7d801e5457e5a17268fcedb638e2",
+      "size": 351621
     },
     "i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "android-orchestrator.js": {
-      "sha256": "cd2813702ddb7fe2667d571726e8ac8f68116146ef17b05ad20d9d7d4cd51db3",
-      "size": 35106
+      "sha256": "7d7931b99d1d7648d6402e1657c0d15fb422bc0fedea7ab3b553aa22878f5662",
+      "size": 35978
     },
     "panel.html": {
-      "sha256": "29bb4b9ab5928ca1881eb1a651f01ce40223f4c78ceef4acc6b4386234a9011a",
-      "size": 45987
+      "sha256": "9fe766ceff634b7bd7cf51a3defcca05ed27d5d924189dd86fb477db6067409e",
+      "size": 47992
     }
   }
 }
