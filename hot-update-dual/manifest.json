@@ -1,18 +1,18 @@
 {
   "region": "dual",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T05:07:25.086Z",
+  "publishedAt": "2026-12-27T06:36:13.150Z",
   "notes": [
-    "新增 RAID 救援进房过滤：支持设置进房人数上限与最低 Boss 血量百分比",
-    "RAID 默认出战编队改为沿用上次/默认编队，避免自动切换阵容",
-    "日常/推图/RAID 吃药上限统一扩展至 0-999 瓶（全程累计上限，绝不碎石）",
-    "智能配队与一键六属性队新增物理/魔法攻击倾向筛选"
+    "修复活动每日限次关 AP 读取异常（getCurrentStamina 兼容与零值保护）",
+    "活动中心升级为单活动选定执行（含限次关次数/AP预留/扫荡券库存校验与默认不重置抽箱）",
+    "活动推图/活动 RAID 固定触发账号且不篡改常规设置，无活动 RAID 时禁止回退常驻",
+    "统一桌面双端包与热更新包至 v1.0.3 保证内容完全一致"
   ],
   "files": {
     "package.json": {
-      "sha256": "3dd31af47008517376bbd70fd44bdb08bdcea6e1665311899b4a319e951ca457",
+      "sha256": "b3ea254a8eedcec6e0e2e9befc51f9c0049056c46080a4cb2dfbcedcc5137d8c",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -24,36 +24,36 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "6311526e0e956ec63e6e0ad8d4664b4084137edcb8fcb60aad6a1964d533aa7a",
-      "size": 379722
+      "sha256": "432e73dce30b2f850b51f523212dd6b0363fa2f3130f1faf157d5a0e065d4ac4",
+      "size": 398878
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "9072e15e75217392d18e0d0f4e83490020f3223c0ccf45c54d96a996e7f5f649",
-      "size": 192438
+      "sha256": "e2c9423c0fd76aa9dfd74d7fcc5c7599f4ae18ca9805ae75dcb453a6f429f7e5",
+      "size": 195805
     },
     "src/preload.js": {
-      "sha256": "60150563f1efcf724cb787487df2cf2ac014cd5c8c8ee6723b0121c72a40d446",
-      "size": 6001
+      "sha256": "d84aa40d95dc829d7dede1dfc1236cada8e6a72f84824d8bb933c6a48acd2aeb",
+      "size": 6105
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "477278c6753705fc23c4eb38e5baad7662890b99b6f183ba20848378891b41b4",
-      "size": 100570
+      "sha256": "2a4a178b300b49fe3588fe89aa2b34214235409b5784985410f459270de225ae",
+      "size": 118109
     },
     "src/renderer/index.html": {
-      "sha256": "5dee6cdbffc3857a130dfbf48d5de5eac8d33a100477f587d1412d4e8e48c093",
-      "size": 95764
+      "sha256": "3425b33d9655e5ea4d27b1c267bab24436bf64a15384c6553aa57e51b2922ea3",
+      "size": 102254
     },
     "src/renderer/styles.css": {
-      "sha256": "32cf19825e49c859d6275864399c1ad801f8ec8ef8c968a35fbe6598d13ebf9a",
-      "size": 47124
+      "sha256": "b6a0ffd16a32561c8892bec08e691a900098246eab4ad3d5d0f412b3cbc0bfc4",
+      "size": 50638
     },
     "src/renderer/wiki.css": {
       "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",

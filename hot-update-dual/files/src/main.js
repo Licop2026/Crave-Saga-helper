@@ -147,6 +147,7 @@ const DEFAULT_OPTIONS = {
   pushMaxStages: 15,
   pushDeckStrategy: 'counter', // 'counter' | 'last' | 'fixed'
   pushDeckId: 0,
+  pushFriendAttr: 0, // 0 = auto match deck attr; 1..6 = Fire/Water/Wind/Earth/Light/Dark
   pushUseApPotion: true,
   pushMaxApPotions: 5,
 
@@ -164,6 +165,7 @@ const DEFAULT_OPTIONS = {
   raidSwitchTurn: 0, // 0 = fight till end; 1/2/3 = background switch after N turns
   raidDeckStrategy: 'last', // 'last' | 'counter' | 'fixed'
   raidDeckId: 0,
+  raidFriendAttr: 0, // 0 = auto match deck attr; 1..6 = Fire/Water/Wind/Earth/Light/Dark
   raidUseBpPotion: true,
   raidMaxBpPotions: 5,
   raidUseApPotion: true,
@@ -959,6 +961,8 @@ function sanitizeSlotOptions(rawOpts) {
     maxApPotions: [0, 999],
     raidMaxEntryCount: [0, 50],
     raidMinBossHpPct: [0, 100],
+    raidFriendAttr: [0, 6],
+    pushFriendAttr: [0, 6],
     equipSaleMaxRarity: [1, 3],
     trainingLimit: [1, 20],
     apReserve: [0, 900],
@@ -2584,12 +2588,34 @@ async function maybeTakeMicroRest(slotId, doneCount, interval, label) {
   }
 }
 
+function sanitizeTransientTaskOptions(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  if (Number.isSafeInteger(Number(raw.eventId)) && Number(raw.eventId) > 0) {
+    out.eventId = Number(raw.eventId);
+  }
+  if (raw.apReserve !== undefined && Number.isFinite(Number(raw.apReserve)) && Number(raw.apReserve) >= 0) {
+    out.apReserve = Math.min(9999, Math.floor(Number(raw.apReserve)));
+  }
+  if (typeof raw.allowSkipTickets === 'boolean') out.allowSkipTickets = raw.allowSkipTickets;
+  if (typeof raw.onlyZeroAp === 'boolean') out.onlyZeroAp = raw.onlyZeroAp;
+  if (raw.maxRuns !== undefined && Number.isFinite(Number(raw.maxRuns)) && Number(raw.maxRuns) > 0) {
+    out.maxRuns = Math.min(99, Math.floor(Number(raw.maxRuns)));
+  }
+  if (typeof raw.allowBoxReset === 'boolean') out.allowBoxReset = raw.allowBoxReset;
+  if (raw.maxDraws !== undefined && Number.isFinite(Number(raw.maxDraws)) && Number(raw.maxDraws) > 0) {
+    out.maxDraws = Math.min(9999, Math.floor(Number(raw.maxDraws)));
+  }
+  return out;
+}
+
 /**
  * 1) Daily Pipeline Orchestrator (Per-Slot Independent!)
  */
 async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
   const rs = slots[slotId].runningState;
   const slotOptions = getSlotProfile(slotId).options || {};
+  const transientTaskOpts = sanitizeTransientTaskOptions(flowOpts && flowOpts.taskOptions);
 
   beginSlotRun(slotId, 'daily', '正在检查游戏主场景状态…');
   for (const k of taskKeys) rs.taskStatuses[k] = 'pending';
@@ -2631,7 +2657,11 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
       addLog('info', `开始执行：${title}…`, slotId);
 
       try {
-        const payload = JSON.stringify({ ...slotOptions, humanizedDelay: config.humanizedDelay !== false });
+        const payload = JSON.stringify({
+          ...slotOptions,
+          ...transientTaskOpts,
+          humanizedDelay: config.humanizedDelay !== false,
+        });
         const result = await execInEngine(slotId, `window.__CS_HELPER__.runTask(${JSON.stringify(key)}, ${payload})`);
         consecutiveErrors = 0;
         if (result && result.status === 'done') {
@@ -2874,9 +2904,25 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
 /**
  * 3) Mainline & Event Quest Auto-Push Orchestrator (Per-Slot Independent!)
  */
-async function executeQuestPushFlow(slotId) {
+async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null) {
   const rs = slots[slotId].runningState;
-  const opts = getSlotProfile(slotId).options || {};
+  const scopedEventId =
+    fromEventHub && extra && Number.isSafeInteger(Number(extra.eventId)) && Number(extra.eventId) > 0
+      ? Number(extra.eventId)
+      : 0;
+  const scopedMaxStages =
+    fromEventHub && extra && Number.isFinite(Number(extra.maxStages)) && Number(extra.maxStages) > 0
+      ? Math.max(1, Math.min(100, Math.floor(Number(extra.maxStages))))
+      : null;
+  const eventOverrides = fromEventHub
+    ? {
+        pushTarget: 'event',
+        eventHubOnly: true,
+        ...(scopedEventId > 0 ? { pushEventId: scopedEventId } : {}),
+        ...(scopedMaxStages ? { pushMaxStages: scopedMaxStages } : {}),
+      }
+    : {};
+  const opts = { ...getSlotProfile(slotId).options, ...eventOverrides };
   const maxStages = Math.max(1, Math.min(100, Number(opts.pushMaxStages) || 15));
   const modeLabel =
     opts.pushTarget === 'main_hard'
@@ -2914,6 +2960,7 @@ async function executeQuestPushFlow(slotId) {
       const stepOpts = {
         ...opts,
         ...liveOpts,
+        ...eventOverrides,
         pushUseApPotion: Boolean(opts.pushUseApPotion !== false && liveOpts.pushUseApPotion !== false),
         pushMaxApPotions: Math.min(
           Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
@@ -3016,9 +3063,25 @@ async function executeQuestPushFlow(slotId) {
 /**
  * 4) Regular & Event RAID Auto-Farm Orchestrator (Per-Slot Independent!)
  */
-async function executeRaidFarmFlow(slotId) {
+async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
   const rs = slots[slotId].runningState;
-  const opts = getSlotProfile(slotId).options || {};
+  const scopedEventId =
+    fromEventHub && extra && Number.isSafeInteger(Number(extra.eventId)) && Number(extra.eventId) > 0
+      ? Number(extra.eventId)
+      : 0;
+  const scopedMaxBattles =
+    fromEventHub && extra && Number.isFinite(Number(extra.maxBattles)) && Number(extra.maxBattles) > 0
+      ? Math.max(1, Math.min(200, Math.floor(Number(extra.maxBattles))))
+      : null;
+  const eventOverrides = fromEventHub
+    ? {
+        raidCategory: 'event',
+        eventHubOnly: true,
+        ...(scopedEventId > 0 ? { raidEventId: scopedEventId } : {}),
+        ...(scopedMaxBattles ? { raidMaxBattles: scopedMaxBattles } : {}),
+      }
+    : {};
+  const opts = { ...getSlotProfile(slotId).options, ...eventOverrides };
   const maxBattles = Math.max(1, Math.min(200, Number(opts.raidMaxBattles) || 20));
   const catLabel =
     opts.raidCategory === 'regular'
@@ -3061,6 +3124,7 @@ async function executeRaidFarmFlow(slotId) {
       const stepOpts = {
         ...opts,
         ...liveOpts,
+        ...eventOverrides,
         raidUseApPotion: Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
         raidUseBpPotion: Boolean(opts.raidUseBpPotion !== false && liveOpts.raidUseBpPotion !== false),
         raidMaxApPotions: Math.min(
@@ -4450,10 +4514,20 @@ ipcMain.handle('helper:open-game-devtools', (_event, slotId) => {
   return true;
 });
 
-ipcMain.handle('helper:teleport', async (_event, targetScene, slotId) => {
+ipcMain.handle('helper:teleport', async (_event, targetScene, slotId, navOpts) => {
   const target = normalizeSlotId(slotId);
+  const cleanNavOpts =
+    navOpts && typeof navOpts === 'object'
+      ? {
+          eventId: Number.isSafeInteger(Number(navOpts.eventId)) && Number(navOpts.eventId) > 0 ? Number(navOpts.eventId) : 0,
+          eventHubOnly: Boolean(navOpts.eventHubOnly),
+        }
+      : {};
   try {
-    await execInEngine(target, `window.__CS_HELPER__.navigateTo(${JSON.stringify(targetScene)})`);
+    await execInEngine(
+      target,
+      `window.__CS_HELPER__.navigateTo(${JSON.stringify(targetScene)}, ${JSON.stringify(cleanNavOpts)})`
+    );
     await pollSingleSlotState(target);
     pushState();
     return { ok: true };
@@ -4501,7 +4575,7 @@ ipcMain.handle('helper:run-dual-daily-all', async () => {
   return { ok: started > 0, started };
 });
 
-ipcMain.handle('helper:run-single-task', async (_event, taskKey, slotId) => {
+ipcMain.handle('helper:run-single-task', async (_event, taskKey, slotId, taskOptions) => {
   const target = normalizeSlotId(slotId);
   if (!TASK_META[taskKey] && taskKey !== 'enter') {
     throw new Error('未知任务类型');
@@ -4511,7 +4585,7 @@ ipcMain.handle('helper:run-single-task', async (_event, taskKey, slotId) => {
     addLog('warn', msg, target);
     return { ok: false, error: msg };
   }
-  executeTaskFlow(target, [taskKey]).catch((err) => {
+  executeTaskFlow(target, [taskKey], { taskOptions }).catch((err) => {
     addLog('warn', (err && err.message) || String(err), target);
   });
   return { ok: true };
@@ -4552,21 +4626,21 @@ ipcMain.handle('helper:run-story-mining', async (_event, slotId) => {
   return { ok: true };
 });
 
-ipcMain.handle('helper:run-quest-push', async (_event, slotId) => {
+ipcMain.handle('helper:run-quest-push', async (_event, slotId, origin, extra) => {
   const target = normalizeSlotId(slotId);
   if (slots[target].runningState.running) {
     return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
   }
-  executeQuestPushFlow(target).catch((err) => addLog('warn', (err && err.message) || String(err), target));
+  executeQuestPushFlow(target, origin === 'events', extra).catch((err) => addLog('warn', (err && err.message) || String(err), target));
   return { ok: true };
 });
 
-ipcMain.handle('helper:run-raid-farm', async (_event, slotId) => {
+ipcMain.handle('helper:run-raid-farm', async (_event, slotId, origin, extra) => {
   const target = normalizeSlotId(slotId);
   if (slots[target].runningState.running) {
     return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
   }
-  executeRaidFarmFlow(target).catch((err) => addLog('warn', (err && err.message) || String(err), target));
+  executeRaidFarmFlow(target, origin === 'events', extra).catch((err) => addLog('warn', (err && err.message) || String(err), target));
   return { ok: true };
 });
 

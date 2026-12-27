@@ -28,7 +28,7 @@ const TASK_KEYS = [
   'equipSale',
   'presents',
 ];
-const TAB_KEYS = ['daily', 'push', 'raid', 'mining', 'ring', 'deck'];
+const TAB_KEYS = ['daily', 'push', 'raid', 'events', 'ring', 'deck'];
 
 let latestState = null;
 let deckSignature = '';
@@ -168,6 +168,23 @@ let saSignature = '';
 let saSelectedEventId = 0;
 let saSelectedStageId = 0;
 let saAutoScannedSlot = 0;
+const evSelectedBySlot = { 1: 0, 2: 0, 3: 0 };
+const evPlanBySlot = {};
+let pendingBoostDeckEventId = 0;
+
+function getSlotEventPlanState(slotId, fallbackOpts = {}) {
+  const sid = [1, 2, 3].includes(Number(slotId)) ? Number(slotId) : 1;
+  if (!evPlanBySlot[sid]) {
+    evPlanBySlot[sid] = {
+      dailyMax: 15,
+      apReserve: Math.max(0, Math.floor(Number(fallbackOpts.apReserve) || 0)),
+      allowTickets: Boolean(fallbackOpts.allowSkipTickets),
+      boxMax: 100,
+      boxReset: false,
+    };
+  }
+  return evPlanBySlot[sid];
+}
 
 function applyTheme(theme) {
   const normalized = theme === 'light' ? 'light' : 'dark';
@@ -241,12 +258,16 @@ function appendSingleLog(entry) {
 }
 
 function switchTab(tabKey, persist = true) {
-  const target = TAB_KEYS.includes(tabKey) ? tabKey : 'daily';
+  const normalized = tabKey === 'mining' ? 'push' : tabKey;
+  const target = TAB_KEYS.includes(normalized) ? normalized : 'daily';
   for (const k of TAB_KEYS) {
     const btn = document.querySelector(`.tab-btn[data-tab="${k}"]`);
     const panel = $(`panel-${k}`);
     if (btn) btn.setAttribute('aria-selected', String(k === target));
     if (panel) panel.hidden = k !== target;
+  }
+  if (tabKey === 'mining') {
+    switchPushSubTab('mining');
   }
   if (persist) {
     window.helperApi.updateConfig({ activeTab: target });
@@ -455,8 +476,9 @@ function populateDeckSelects(activeSlot, decks, opts) {
     if (!sel) continue;
     sel.replaceChildren(new Option(defaultLabel, '0'));
     for (const d of decks) {
+      const grp = d.group ? `Group ${d.group} · ` : '';
       const suffix = d.isDefault ? '（主力）' : '';
-      sel.add(new Option(`${d.name}${suffix}`, String(d.id)));
+      sel.add(new Option(`${grp}${d.name}${suffix}`, String(d.id)));
     }
     sel.value = String(currentVal || 0);
   }
@@ -644,8 +666,192 @@ function renderStoryMiningPanel(state) {
 
   const totalUnread = b ? Number(b.unreadStories || 0) : 0;
   const miningPill = $('tab-pill-mining');
-  miningPill.hidden = totalUnread <= 0;
-  miningPill.textContent = totalUnread > 99 ? '99+' : String(totalUnread);
+  if (miningPill) {
+    miningPill.hidden = totalUnread <= 0;
+    miningPill.textContent = totalUnread > 99 ? '99+' : String(totalUnread);
+  }
+
+  // Render Events Hub active list & badge
+  const activeEvs = (b && Array.isArray(b.activeEvents) && b.activeEvents) || [];
+  const activeSlotForEv = Number(state.config && state.config.activeSlot) || 1;
+  const slotMapForEv = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+  let selectedEvId = Number(slotMapForEv[activeSlotForEv]) || 0;
+  if (!activeEvs.some((ev) => Number(ev.eventId) === selectedEvId)) {
+    selectedEvId = activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0;
+    slotMapForEv[activeSlotForEv] = selectedEvId;
+  }
+  const selectedEv = activeEvs.find((ev) => Number(ev.eventId) === selectedEvId) || null;
+  const actionableEvCount = activeEvs.filter(
+    (ev) => (typeof ev.dailyRemain === 'number' ? ev.dailyRemain > 0 : true)
+  ).length;
+  const evPill = $('tab-pill-events');
+  if (evPill) {
+    evPill.hidden = activeEvs.length <= 0;
+    evPill.textContent = String(actionableEvCount || activeEvs.length);
+    evPill.title =
+      actionableEvCount > 0 && actionableEvCount !== activeEvs.length
+        ? `当前开放 ${activeEvs.length} 个活动，其中 ${actionableEvCount} 个今日仍有未清事项`
+        : `当前开放 ${activeEvs.length} 个活动`;
+  }
+  const evList = $('events-active-list');
+  if (evList) {
+    if (activeEvs.length === 0) {
+      const li = document.createElement('li');
+      const tip = document.createElement('span');
+      tip.className = 'ring-empty-tip';
+      tip.textContent = hasEngineData ? '当前暂无检测到进行中的常规/限时活动' : '进游戏后自动检测当前开放活动';
+      li.append(tip);
+      evList.replaceChildren(li);
+    } else {
+      evList.replaceChildren(
+        ...activeEvs.map((ev) => {
+          const li = document.createElement('li');
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'ev-pick-btn';
+          const isPicked = Number(ev.eventId) === selectedEvId;
+          if (pickBtn.setAttribute) pickBtn.setAttribute('aria-pressed', String(isPicked));
+          const mainWrap = document.createElement('span');
+          mainWrap.className = 'ev-pick-main';
+          const tag = document.createElement('span');
+          tag.className = 'task-badge';
+          tag.textContent = ev.isScoreAttack
+            ? '武斗会'
+            : ev.isRaidEvent
+              ? '活动 RAID'
+              : ev.isBoxEvent
+                ? '箱池活动'
+                : '限时活动';
+          const name = document.createElement('span');
+          name.className = 'ev-pick-name';
+          name.textContent = ev.name || `活动 #${ev.eventId}`;
+          mainWrap.append(tag, name);
+
+          const statusEl = document.createElement('span');
+          statusEl.className = 'ev-pick-status';
+          if (ev.isScoreAttack) {
+            statusEl.textContent = '积分战';
+          } else if (typeof ev.dailyRemain === 'number') {
+            statusEl.textContent = ev.dailyRemain > 0 ? `限次余 ${ev.dailyRemain}` : '限次已清';
+            if (statusEl.dataset) statusEl.dataset.tone = ev.dailyRemain > 0 ? 'todo' : '';
+          } else if (typeof ev.boxCoins === 'number') {
+            statusEl.textContent = `箱币 ${ev.boxCoins}`;
+            if (statusEl.dataset) statusEl.dataset.tone = ev.boxCoins > 0 ? 'gold' : '';
+          } else {
+            statusEl.textContent = isPicked ? '当前选定' : '点击选择';
+            if (statusEl.dataset && isPicked) statusEl.dataset.tone = 'gold';
+          }
+
+          pickBtn.append(mainWrap, statusEl);
+          if (pickBtn.addEventListener) {
+            pickBtn.addEventListener('click', () => {
+              slotMapForEv[activeSlotForEv] = Number(ev.eventId) || 0;
+              if (typeof renderState === 'function' && latestState) renderState(latestState);
+            });
+          }
+          li.append(pickBtn);
+          return li;
+        })
+      );
+    }
+  }
+
+  if (typeof getSlotEventPlanState === 'function') {
+    const planSt = getSlotEventPlanState(activeSlotForEv, opts);
+    const p = state.engine && state.engine.player;
+    const regLabel = (state.activeEditionMeta && state.activeEditionMeta.badgeText) || (state.activeRegion === 'jp' ? '日服' : '台服');
+    if ($('ev-ctx-account')) {
+      $('ev-ctx-account').textContent = p
+        ? `账号 ${activeSlotForEv} · ${regLabel} · ${p.name}`
+        : `账号 ${activeSlotForEv} · ${regLabel}（待进游戏）`;
+    }
+    if ($('ev-ctx-metrics')) {
+      $('ev-ctx-metrics').textContent = p
+        ? `AP ${p.ap}/${p.maxAp || '--'} · RP ${p.bp}/${p.maxBp || '--'} · 券 ${p.skipTickets ?? 0}`
+        : 'AP -- · RP -- · 扫荡券 --';
+    }
+    if ($('ev-selected-title')) {
+      $('ev-selected-title').textContent = selectedEv
+        ? `目标：${selectedEv.name || `活动 #${selectedEv.eventId}`}`
+        : '当前无开放活动';
+    }
+    if ($('ev-budokai-jump-box')) {
+      $('ev-budokai-jump-box').hidden = !(selectedEv && selectedEv.isScoreAttack);
+    }
+    if ($('ev-param-grid')) {
+      $('ev-param-grid').hidden = Boolean(selectedEv && selectedEv.isScoreAttack);
+    }
+    const syncInput = (id, val) => {
+      const el = $(id);
+      if (el && (typeof document === 'undefined' || document.activeElement !== el)) el.value = String(val);
+    };
+    syncInput('ev-daily-max', planSt.dailyMax);
+    syncInput('ev-ap-reserve', planSt.apReserve);
+    syncInput('ev-box-max', planSt.boxMax);
+    if ($('ev-allow-tickets') && (typeof document === 'undefined' || document.activeElement !== $('ev-allow-tickets'))) {
+      $('ev-allow-tickets').checked = Boolean(planSt.allowTickets);
+    }
+    if ($('ev-box-reset') && (typeof document === 'undefined' || document.activeElement !== $('ev-box-reset'))) {
+      $('ev-box-reset').checked = Boolean(planSt.boxReset);
+    }
+    if ($('ev-ticket-label')) {
+      $('ev-ticket-label').textContent = p
+        ? `允许使用扫荡券（当前持有 ${p.skipTickets ?? 0} 张）`
+        : '允许使用扫荡券（自动核验库存）';
+    }
+    if ($('events-plan-summary')) {
+      if (!selectedEv) {
+        $('events-plan-summary').textContent = '尚未检测到开放活动；活动开启后可在此选定单个活动查看消耗预估并独立执行。';
+      } else if (selectedEv.isScoreAttack) {
+        $('events-plan-summary').textContent = `已选定武斗会「${selectedEv.name}」：请点击上方按钮切至「武斗会 / 积分战」执行挑战或保底扫荡。`;
+      } else {
+        const usableAp = p ? Math.max(0, Number(p.ap || 0) - Number(planSt.apReserve || 0)) : null;
+        const dailyNote =
+          typeof selectedEv.dailyRemain === 'number'
+            ? `今日限次剩余 ${selectedEv.dailyRemain} 次`
+            : '限次关进场自动核验剩余次数';
+        const boxNote =
+          selectedEv.isBoxEvent
+            ? typeof selectedEv.boxCoins === 'number' && selectedEv.boxCostPerOnce > 0
+              ? `箱币可抽 ${Math.min(planSt.boxMax, Math.floor(selectedEv.boxCoins / selectedEv.boxCostPerOnce))} 次（${planSt.boxReset ? '允许重置' : '不自动重置'}）`
+              : `抽箱上限 ${planSt.boxMax} 次（${planSt.boxReset ? '允许重置' : '不自动重置'}）`
+            : '无箱池';
+        $('events-plan-summary').textContent =
+          `作用范围：账号 ${activeSlotForEv} · 仅限「${selectedEv.name}」｜` +
+          (usableAp !== null ? `预留后可用 AP ${usableAp} · ` : '') +
+          `${dailyNote} · ${boxNote}`;
+      }
+    }
+  }
+
+  const canEvAct = Boolean(state.engine && state.engine.connected && state.engine.place && state.engine.place.inGame && !(state.runningState && state.runningState.running));
+  for (const bid of ['btn-ev-push', 'btn-ev-daily', 'btn-ev-box', 'btn-ev-raid', 'btn-ev-boost-deck', 'btn-ev-tp']) {
+    const bEl = $(bid);
+    if (!bEl) continue;
+    const cap = bid === 'btn-ev-daily' ? 'eventDailyQuests' : bid === 'btn-ev-box' ? 'eventBoxGacha' : '';
+    const unavailable = cap && state.engine?.capabilities?.[cap]?.supported === false;
+    const isSaSelected = Boolean(selectedEv && selectedEv.isScoreAttack);
+    const noTarget =
+      bid === 'btn-ev-raid'
+        ? !(selectedEv ? selectedEv.isRaidEvent : activeEvs.some((ev) => ev.isRaidEvent))
+        : bid === 'btn-ev-box'
+          ? !activeEvs.length || isSaSelected || Boolean(selectedEv && selectedEv.isBoxEvent === false)
+          : bid === 'btn-ev-daily' || bid === 'btn-ev-push'
+            ? !activeEvs.length || isSaSelected
+            : bid !== 'btn-ev-tp' && !activeEvs.length;
+    bEl.disabled = !canEvAct || Boolean(unavailable) || noTarget;
+    bEl.title = unavailable
+      ? state.engine.capabilities[cap].reason
+      : isSaSelected && (bid === 'btn-ev-daily' || bid === 'btn-ev-push' || bid === 'btn-ev-box' || bid === 'btn-ev-raid')
+        ? '所选活动为武斗会，请切至「武斗会 / 积分战」面板执行'
+        : noTarget
+          ? bid === 'btn-ev-raid'
+            ? '当前所选活动不是活动 RAID（绝不自动回退常驻）'
+            : bid === 'btn-ev-box' && selectedEv && selectedEv.isBoxEvent === false
+              ? '当前所选活动无活动箱子池'
+              : '尚未检测到匹配的活动'
+          : '';
+  }
 
   const preview = (scan && scan.preview) || [];
   const pBox = $('mining-preview-box');
@@ -874,7 +1080,8 @@ function renderDeckPreview(overview) {
     return;
   }
 
-  nameEl.textContent = `${d.name}${d.isDefault ? '（主力）' : ''}`;
+  const grpPrefix = d.group ? `Group ${d.group} · ` : '';
+  nameEl.textContent = `${grpPrefix}${d.name}${d.isDefault ? '（主力）' : ''}`;
   powerEl.textContent = `战力 ${formatNumber(d.totalStatus)}`;
 
   if (d.characters.length === 0) {
@@ -887,7 +1094,17 @@ function renderDeckPreview(overview) {
     const chips = d.characters.map((c) => {
       const sp = document.createElement('span');
       sp.className = 'deck-member-chip';
-      sp.textContent = `${c.position}.[${c.attr}]${c.name} Lv.${c.level}(武${c.equipCount})`;
+      const img = document.createElement('img');
+      img.className = 'deck-member-avatar';
+      img.alt = c.name || '';
+      img.hidden = true;
+      const txt = document.createElement('span');
+      txt.className = 'deck-member-text';
+      txt.textContent = `${c.position}.[${c.attr}]${c.name} Lv.${c.level}(武${c.equipCount})`;
+      sp.append(img, txt);
+      if (c.iconUrl) {
+        loadRingAvatar(img, null, c.iconUrl);
+      }
       return sp;
     });
     charsEl.replaceChildren(...chips);
@@ -991,9 +1208,10 @@ function renderDeckPanel(state) {
       deckBuilderSelectedId = 0;
     } else {
       for (const d of decks) {
-        const label = `${d.name}${d.isDefault ? '（主力）' : ''} · 战力 ${formatNumber(d.totalStatus)}`;
+        const grp = d.group ? `Group ${d.group} · ` : '';
+        const label = `${grp}${d.name}${d.isDefault ? '（主力）' : ''} · 战力 ${formatNumber(d.totalStatus)}`;
         sel.add(new Option(label, String(d.deckId)));
-        copySel.add(new Option(`${d.name}（${d.characters.length}魂/${d.summons.length}神）`, String(d.deckId)));
+        copySel.add(new Option(`${grp}${d.name}（${d.characters.length}魂/${d.summons.length}神）`, String(d.deckId)));
       }
       const exists = decks.some((d) => d.deckId === deckBuilderSelectedId);
       if (!exists) {
@@ -1012,6 +1230,15 @@ function renderDeckPanel(state) {
         const bHint = ev.boostUnitCount > 0 ? `（加成 ${ev.boostUnitCount} 单位）` : '';
         evSel.add(new Option(`${ev.name}${bHint}`, String(ev.eventId)));
       }
+      if (pendingBoostDeckEventId && events.some((e) => Number(e.eventId) === Number(pendingBoostDeckEventId))) {
+        evSel.value = String(pendingBoostDeckEventId);
+        pendingBoostDeckEventId = 0;
+      }
+    }
+  } else if (pendingBoostDeckEventId && $('deck-event-select')) {
+    if (events.some((e) => Number(e.eventId) === Number(pendingBoostDeckEventId))) {
+      $('deck-event-select').value = String(pendingBoostDeckEventId);
+      pendingBoostDeckEventId = 0;
     }
   }
 
@@ -1509,6 +1736,7 @@ function renderState(state) {
   setValIfIdle('opt-pushTarget', opts.pushTarget || 'main_normal');
   setValIfIdle('opt-pushDeckStrategy', opts.pushDeckStrategy || 'counter');
   setValIfIdle('opt-pushMaxStages', opts.pushMaxStages ?? 15);
+  setValIfIdle('opt-pushFriendAttr', opts.pushFriendAttr ?? 0);
   setValIfIdle('opt-pushMaxApPotions', opts.pushMaxApPotions ?? 5);
   $('opt-pushUseApPotion').checked = opts.pushUseApPotion !== false;
   $('wrap-pushEventId').hidden = (opts.pushTarget || 'main_normal') !== 'event';
@@ -1525,6 +1753,7 @@ function renderState(state) {
   setValIfIdle('opt-raidHostAttr', opts.raidHostAttr ?? 0);
   setValIfIdle('opt-raidSwitchTurn', opts.raidSwitchTurn ?? 0);
   setValIfIdle('opt-raidDeckStrategy', opts.raidDeckStrategy || 'last');
+  setValIfIdle('opt-raidFriendAttr', opts.raidFriendAttr ?? 0);
   setValIfIdle('opt-raidMaxBpPotions', opts.raidMaxBpPotions ?? 5);
   setValIfIdle('opt-raidMaxApPotions', opts.raidMaxApPotions ?? 3);
   $('opt-raidUseBpPotion').checked = opts.raidUseBpPotion !== false;
@@ -2176,13 +2405,22 @@ $('btn-deck-save-preset').addEventListener('click', () => {
   });
 });
 
-// Push / Budokai sub-tab switcher & Score Attack events
+// Push / Mining sub-tab switcher
 function switchPushSubTab(sub) {
+  const isMining = sub === 'mining';
+  if ($('subtab-quest')) $('subtab-quest').setAttribute('aria-selected', String(!isMining));
+  if ($('subtab-mining')) $('subtab-mining').setAttribute('aria-selected', String(isMining));
+  if ($('subpanel-quest')) $('subpanel-quest').hidden = isMining;
+  if ($('subpanel-mining')) $('subpanel-mining').hidden = !isMining;
+}
+
+// Events Hub / Budokai sub-tab switcher
+function switchEventsSubTab(sub) {
   const isBudokai = sub === 'budokai';
-  $('subtab-quest').setAttribute('aria-selected', String(!isBudokai));
-  $('subtab-budokai').setAttribute('aria-selected', String(isBudokai));
-  $('subpanel-quest').hidden = isBudokai;
-  $('subpanel-budokai').hidden = !isBudokai;
+  if ($('subtab-events-hub')) $('subtab-events-hub').setAttribute('aria-selected', String(!isBudokai));
+  if ($('subtab-budokai')) $('subtab-budokai').setAttribute('aria-selected', String(isBudokai));
+  if ($('subpanel-events-hub')) $('subpanel-events-hub').hidden = isBudokai;
+  if ($('subpanel-budokai')) $('subpanel-budokai').hidden = !isBudokai;
   if (
     isBudokai &&
     latestState &&
@@ -2199,8 +2437,131 @@ function switchPushSubTab(sub) {
   }
 }
 
-$('subtab-quest').addEventListener('click', () => switchPushSubTab('quest'));
-$('subtab-budokai').addEventListener('click', () => switchPushSubTab('budokai'));
+if ($('subtab-quest')) $('subtab-quest').addEventListener('click', () => switchPushSubTab('quest'));
+if ($('subtab-mining')) $('subtab-mining').addEventListener('click', () => switchPushSubTab('mining'));
+if ($('subtab-events-hub')) $('subtab-events-hub').addEventListener('click', () => switchEventsSubTab('hub'));
+if ($('subtab-budokai')) $('subtab-budokai').addEventListener('click', () => switchEventsSubTab('budokai'));
+
+if ($('btn-ev-goto-budokai')) {
+  $('btn-ev-goto-budokai').addEventListener('click', () => {
+    const slot = Number(latestState?.config?.activeSlot) || 1;
+    const evId = Number(evSelectedBySlot[slot]) || 0;
+    if (evId > 0) {
+      saSelectedEventId = evId;
+      saSelectedStageId = 0;
+    }
+    switchEventsSubTab('budokai');
+    if (latestState) renderScoreAttackPanel(latestState);
+  });
+}
+
+for (const [inputId, fieldKey, isBool, minV, maxV] of [
+  ['ev-daily-max', 'dailyMax', false, 1, 99],
+  ['ev-ap-reserve', 'apReserve', false, 0, 9999],
+  ['ev-allow-tickets', 'allowTickets', true, 0, 1],
+  ['ev-box-max', 'boxMax', false, 1, 9999],
+  ['ev-box-reset', 'boxReset', true, 0, 1],
+]) {
+  const el = $(inputId);
+  if (el) {
+    el.addEventListener('input', () => {
+      const slot = Number(latestState?.config?.activeSlot) || 1;
+      const st = getSlotEventPlanState(slot, latestState?.config?.options);
+      if (isBool) {
+        st[fieldKey] = Boolean(el.checked);
+      } else {
+        const v = Math.max(minV, Math.min(maxV, Math.floor(Number(el.value) || 0)));
+        st[fieldKey] = v;
+      }
+      if (latestState) renderStoryMiningPanel(latestState);
+    });
+  }
+}
+
+if ($('btn-ev-push')) {
+  $('btn-ev-push').addEventListener('click', async () => {
+    const slot = latestState?.config?.activeSlot;
+    if (!slot) return;
+    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+    await window.helperApi.runQuestPush(slot, 'events', eventId > 0 ? { eventId } : undefined);
+  });
+}
+if ($('btn-ev-daily')) {
+  $('btn-ev-daily').addEventListener('click', async () => {
+    const slot = latestState?.config?.activeSlot;
+    if (!slot) return;
+    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+    const planSt = typeof getSlotEventPlanState === 'function' ? getSlotEventPlanState(slot, latestState?.config?.options) : null;
+    const taskOpts = {
+      ...(eventId > 0 ? { eventId } : {}),
+      ...(planSt
+        ? {
+            maxRuns: planSt.dailyMax,
+            apReserve: planSt.apReserve,
+            allowSkipTickets: Boolean(planSt.allowTickets),
+          }
+        : {}),
+    };
+    await window.helperApi.runSingleTask('eventDailyQuests', slot, taskOpts);
+  });
+}
+if ($('btn-ev-box')) {
+  $('btn-ev-box').addEventListener('click', async () => {
+    const slot = latestState?.config?.activeSlot;
+    if (!slot) return;
+    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+    const planSt = typeof getSlotEventPlanState === 'function' ? getSlotEventPlanState(slot, latestState?.config?.options) : null;
+    const taskOpts = {
+      ...(eventId > 0 ? { eventId } : {}),
+      maxDraws: planSt ? planSt.boxMax : 100,
+      allowBoxReset: planSt ? Boolean(planSt.boxReset) : false,
+    };
+    await window.helperApi.runSingleTask('eventBoxGacha', slot, taskOpts);
+  });
+}
+if ($('btn-ev-raid')) {
+  $('btn-ev-raid').addEventListener('click', async () => {
+    const slot = latestState?.config?.activeSlot;
+    if (!slot) return;
+    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+    await window.helperApi.runRaidFarm(slot, 'events', eventId > 0 ? { eventId } : undefined);
+  });
+}
+if ($('btn-ev-boost-deck')) {
+  $('btn-ev-boost-deck').addEventListener('click', () => {
+    const slot = latestState?.config?.activeSlot || 1;
+    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+    if (typeof pendingBoostDeckEventId !== 'undefined' && eventId > 0) {
+      pendingBoostDeckEventId = eventId;
+      if ($('deck-event-select') && [...($('deck-event-select').options || [])].some((o) => Number(o.value) === eventId)) {
+        $('deck-event-select').value = String(eventId);
+      }
+    }
+    switchTab('deck', true);
+  });
+}
+if ($('btn-ev-tp')) {
+  $('btn-ev-tp').addEventListener('click', () => {
+    const slot = latestState?.config?.activeSlot;
+    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+    const eventId = (slot && Number(mapObj[slot])) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+    window.helperApi.teleport('EVENT', slot, {
+      eventId,
+      eventHubOnly: activeEvs.length > 0,
+    });
+  });
+}
 $('btn-scan-sa').addEventListener('click', () => window.helperApi.scanScoreAttack());
 
 $('sa-event-select').addEventListener('change', () => {
@@ -2363,6 +2724,7 @@ const OPTION_PATCH_READERS = {
   'opt-pushDeckStrategy': () => ({ pushDeckStrategy: $('opt-pushDeckStrategy').value }),
   'opt-pushDeckId': () => ({ pushDeckId: Number($('opt-pushDeckId').value) || 0 }),
   'opt-pushMaxStages': () => ({ pushMaxStages: Math.max(1, Math.min(100, Number($('opt-pushMaxStages').value) || 15)) }),
+  'opt-pushFriendAttr': () => ({ pushFriendAttr: Math.max(0, Math.min(6, Number($('opt-pushFriendAttr').value) || 0)) }),
   'opt-pushUseApPotion': () => ({ pushUseApPotion: $('opt-pushUseApPotion').checked }),
   'opt-pushMaxApPotions': () => ({ pushMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-pushMaxApPotions').value) ?? 5))) }),
 
@@ -2376,6 +2738,7 @@ const OPTION_PATCH_READERS = {
   'opt-raidSwitchTurn': () => ({ raidSwitchTurn: Number($('opt-raidSwitchTurn').value) || 0 }),
   'opt-raidDeckStrategy': () => ({ raidDeckStrategy: $('opt-raidDeckStrategy').value }),
   'opt-raidDeckId': () => ({ raidDeckId: Number($('opt-raidDeckId').value) || 0 }),
+  'opt-raidFriendAttr': () => ({ raidFriendAttr: Math.max(0, Math.min(6, Number($('opt-raidFriendAttr').value) || 0)) }),
   'opt-raidUseBpPotion': () => ({ raidUseBpPotion: $('opt-raidUseBpPotion').checked }),
   'opt-raidMaxBpPotions': () => ({ raidMaxBpPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-raidMaxBpPotions').value) ?? 5))) }),
   'opt-raidUseApPotion': () => ({ raidUseApPotion: $('opt-raidUseApPotion').checked }),
@@ -2427,6 +2790,7 @@ const OPTION_INPUT_IDS = [
   'opt-pushDeckStrategy',
   'opt-pushDeckId',
   'opt-pushMaxStages',
+  'opt-pushFriendAttr',
   'opt-pushUseApPotion',
   'opt-pushMaxApPotions',
   'opt-raidCategory',
@@ -2439,6 +2803,7 @@ const OPTION_INPUT_IDS = [
   'opt-raidSwitchTurn',
   'opt-raidDeckStrategy',
   'opt-raidDeckId',
+  'opt-raidFriendAttr',
   'opt-raidUseBpPotion',
   'opt-raidMaxBpPotions',
   'opt-raidUseApPotion',

@@ -885,7 +885,7 @@
       guildCheer: cap(guildOk, '当前版本缺少公会模块'),
       dailyTraining: cap(questOk, '当前版本缺少日常关卡模块'),
       growthQuest: cap(growthOk, '台服当前版本暂未实装仗魂锻霸'),
-      eventDailyQuests: cap(questOk && hasMod('EventMasterUtils'), '当前版本缺少活动关卡模块'),
+      eventDailyQuests: cap(hasSvc('SERVICE_EVENT_QUEST') && hasMod('EventQuestUtils') && hasMod('DateTimeUtils'), '当前版本缺少活动关卡模块'),
       harvest: cap(harvestOk, '台服当前版本暂未实装欧特房间'),
       expedition: cap(expeditionOk, '台服当前版本暂未实装远征系统'),
       missions: cap(missionOk, '当前版本缺少任务模块'),
@@ -1159,18 +1159,114 @@
 
     try {
       const EventMasterUtils = req('EventMasterUtils');
+      const EventGachaMasterUtils = req('EventGachaMasterUtils');
+      const EventQuestUtils = req('EventQuestUtils');
       if (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function' && dao.EventMainMasters) {
         const evs = EventMasterUtils.getMainMasterAvailable() || [];
-        badges.activeEvents = evs.slice(0, 8).map((e) => ({
-          eventId: e.getEventId(),
-          worldId: e.getWorldId(),
-          eventType: e.getEventType(),
-          name: e.getName(),
-          isRaidEvent:
-            e.getEventType() === GameConst.EVENT_TYPE.RAID ||
-            e.getEventType() === GameConst.EVENT_TYPE.RAID_BOX ||
-            e.getEventType() === GameConst.EVENT_TYPE.NO_EXPEDITION_EVENT_RAID,
-        }));
+        const userEvQuests = (EventQuestUtils && typeof EventQuestUtils.getUserQuests === 'function' && EventQuestUtils.getUserQuests()) || [];
+        const clearedEvSet = new Set();
+        for (const uq of userEvQuests) {
+          const sid = safeCall(uq, 'getStageId', 0);
+          if (sid && Number(safeCall(uq, 'getClearCount', 0)) > 0) clearedEvSet.add(sid);
+        }
+        const eqModel = core.Singleton && core.Singleton[core.SingletonConst.EVENT_QUEST_DATA] && core.Singleton[core.SingletonConst.EVENT_QUEST_DATA].eventQuestModel;
+        const knownEvStages = Array.isArray(eqModel && eqModel.stages)
+          ? eqModel.stages
+          : Array.isArray(dao.EventQuestStageMasters)
+            ? dao.EventQuestStageMasters
+            : [];
+
+        const mappedEvents = evs.slice(0, 8).map((e, idx) => {
+          const eid = e.getEventId();
+          const wid = safeCall(e, 'getWorldId', 0);
+          const et = e.getEventType();
+          const isRaidEvent =
+            et === GameConst.EVENT_TYPE.RAID ||
+            et === GameConst.EVENT_TYPE.RAID_BOX ||
+            et === GameConst.EVENT_TYPE.NO_EXPEDITION_EVENT_RAID;
+          const isScoreAttack = isScoreAttackEventType(GameConst, et);
+          let gachaMaster = null;
+          try {
+            gachaMaster =
+              (EventGachaMasterUtils && EventGachaMasterUtils.getMainMaster && EventGachaMasterUtils.getMainMaster(eid)) ||
+              (EventGachaMasterUtils && EventGachaMasterUtils.getEventGachaMainMaster && EventGachaMasterUtils.getEventGachaMainMaster(eid)) ||
+              null;
+          } catch {}
+          const isBoxEvent = Boolean(gachaMaster || et === GameConst.EVENT_TYPE.RAID_BOX);
+          let boxCoins = null;
+          let boxCostPerOnce = 0;
+          try {
+            if (gachaMaster && ItemUtils) {
+              const cType = Number(safeCall(gachaMaster, 'getCostItemType', 0));
+              const cId = Number(safeCall(gachaMaster, 'getCostItemId', 0));
+              const cOnce = Number(safeCall(gachaMaster, 'getCostCountPerOnce', 0));
+              if (
+                cType > 0 &&
+                cOnce > 0 &&
+                cType !== GameConst.ITEM_TYPE.BALANCE_GEM &&
+                cType !== GameConst.ITEM_TYPE.FREE_GEM &&
+                cType !== GameConst.ITEM_TYPE.PAID_GEM
+              ) {
+                boxCostPerOnce = cOnce;
+                const rawCoins = ItemUtils.getItemCountByTypeAndId(cType, cId);
+                if (Number.isFinite(Number(rawCoins)) && Number(rawCoins) >= 0) {
+                  boxCoins = Math.floor(Number(rawCoins));
+                }
+              }
+            }
+          } catch {}
+
+          let dailyRemain = null;
+          let dailyStageCount = 0;
+          try {
+            if (!isScoreAttack && wid && knownEvStages.length > 0 && EventQuestUtils && typeof EventQuestUtils.getStageRemainCount === 'function') {
+              let remSum = 0;
+              let stCnt = 0;
+              for (const st of knownEvStages) {
+                if (safeCall(st, 'getWorldId', 0) !== wid) continue;
+                if (!(Number(safeCall(st, 'getMaxBattleCount', 0)) > 0)) continue;
+                const sid = safeCall(st, 'getStageId', 0);
+                if (!sid || !clearedEvSet.has(sid)) continue;
+                stCnt++;
+                const rem = Number(EventQuestUtils.getStageRemainCount(sid));
+                if (Number.isFinite(rem) && rem > 0) remSum += Math.floor(rem);
+              }
+              if (stCnt > 0) {
+                dailyStageCount = stCnt;
+                dailyRemain = remSum;
+              }
+            }
+          } catch {}
+
+          return {
+            eventId: eid,
+            worldId: wid,
+            eventType: et,
+            name: e.getName(),
+            toDate: String(safeCall(e, 'getToDate', '') || safeCall(e, 'getEndDate', '') || ''),
+            isRaidEvent,
+            isBoxEvent,
+            isScoreAttack,
+            boxCoins,
+            boxCostPerOnce,
+            dailyRemain,
+            dailyStageCount,
+            _order: idx,
+          };
+        });
+
+        mappedEvents.sort((a, b) => {
+          const aHasDaily = Number((a.dailyRemain || 0) > 0);
+          const bHasDaily = Number((b.dailyRemain || 0) > 0);
+          if (aHasDaily !== bHasDaily) return bHasDaily - aHasDaily;
+          const aClearedOut = Number(a.dailyStageCount > 0 && a.dailyRemain === 0);
+          const bClearedOut = Number(b.dailyStageCount > 0 && b.dailyRemain === 0);
+          if (aClearedOut !== bClearedOut) return aClearedOut - bClearedOut;
+          if (a.toDate && b.toDate && a.toDate !== b.toDate) return a.toDate.localeCompare(b.toDate);
+          return a._order - b._order;
+        });
+        for (const item of mappedEvents) delete item._order;
+        badges.activeEvents = mappedEvents;
       }
     } catch {}
 
@@ -1180,10 +1276,16 @@
         const activeDeckId = basic.getDailyBulkSkipDeckId() || basic.getMainDeckId();
         for (const d of dao.UserDecks) {
           if (typeof d.getDeckId === 'function' && Math.floor(d.getDeckId() / 1000) === GameConst.DECK_TYPE.QUEST) {
+            const did = d.getDeckId();
+            const grp =
+              typeof d.getGroup === 'function' && Number(d.getGroup()) > 0
+                ? Number(d.getGroup())
+                : Math.floor(((did % 1000) - 1) / 10) + 1;
             decks.push({
-              id: d.getDeckId(),
-              name: typeof d.getDeckName === 'function' ? d.getDeckName() : `编队 ${d.getDeckId()}`,
-              isDefault: d.getDeckId() === activeDeckId,
+              id: did,
+              group: grp,
+              name: typeof d.getDeckName === 'function' ? d.getDeckName() : `编队 ${did}`,
+              isDefault: did === activeDeckId,
             });
           }
         }
@@ -1241,7 +1343,7 @@
         dailySkipDeckId: basic.getDailyBulkSkipDeckId() || basic.getMainDeckId(),
       },
       badges,
-      decks: decks.slice(0, 30),
+      decks: decks.slice(0, 50),
     };
   }
 
@@ -1341,7 +1443,7 @@
     await waitNotTransitioning();
   }
 
-  async function navigateTo(target) {
+  async function navigateTo(target, navOpts = {}) {
     await ensureInGame();
     await waitNotTransitioning();
     const core = getCore();
@@ -1403,11 +1505,24 @@
         await safeSceneTransition(R.EPISODE, W.EPISODE.STORY_LIST, true);
         break;
       case 'EVENT': {
-        const latest = EventMasterUtils && typeof EventMasterUtils.getLatestMainMaster === 'function'
-          ? EventMasterUtils.getLatestMainMaster()
-          : null;
+        const reqEventId = Number(navOpts && navOpts.eventId) || 0;
+        const avail = EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function'
+          ? EventMasterUtils.getMainMasterAvailable() || []
+          : [];
+        const matched = reqEventId > 0 ? avail.find((e) => e && e.getEventId && e.getEventId() === reqEventId) : null;
+        if (navOpts && navOpts.eventHubOnly && reqEventId > 0 && !matched) {
+          throw new Error('所选活动未开放或已结束，已取消跳转');
+        }
+        const latest =
+          matched ||
+          avail[0] ||
+          (EventMasterUtils && typeof EventMasterUtils.getLatestMainMaster === 'function'
+            ? EventMasterUtils.getLatestMainMaster()
+            : null);
         if (latest) {
           await safeSceneTransition(R.EVENT, W.TOP, true, { eventId: latest.getEventId() });
+        } else if (navOpts && navOpts.eventHubOnly) {
+          throw new Error('当前没有正在开放的活动大厅');
         } else {
           await safeSceneTransition(R.QUEST_TOP, W.TOP, true);
         }
@@ -2296,6 +2411,37 @@
    * SHARED BATTLE HELPERS
    * ============================================================================
    */
+  function detectDeckMainAttr(core, deckId) {
+    try {
+      const DeckUtils = req('DeckUtils');
+      const dm = deckId && DeckUtils && typeof DeckUtils.getDeck === 'function' ? DeckUtils.getDeck(deckId) : null;
+      if (!dm) return 0;
+      const counts = new Map();
+      const chars = (typeof dm.getCharacters === 'function' ? dm.getCharacters() : []).filter(Boolean);
+      for (const c of chars) {
+        const attr = c.mainMaster && typeof c.mainMaster.getAttribute === 'function' ? Number(c.mainMaster.getAttribute() || 0) : 0;
+        if (attr >= 1 && attr <= 6) counts.set(attr, (counts.get(attr) || 0) + 1);
+      }
+      let bestAttr = 0;
+      let bestCnt = 0;
+      for (const [attr, cnt] of counts.entries()) {
+        if (cnt > bestCnt) {
+          bestCnt = cnt;
+          bestAttr = attr;
+        }
+      }
+      if (bestAttr > 0) return bestAttr;
+      const summons = (typeof dm.getSummons === 'function' ? dm.getSummons() : []).filter(Boolean);
+      if (summons.length > 0) {
+        const sAttr = summons[0].mainMaster && typeof summons[0].mainMaster.getAttribute === 'function'
+          ? Number(summons[0].mainMaster.getAttribute() || 0)
+          : 0;
+        if (sAttr >= 1 && sAttr <= 6) return sAttr;
+      }
+    } catch {}
+    return 0;
+  }
+
   function pickDeckForBattle(core, stageModel, deckStrategy = 'counter', fixedDeckId = 0, isRaidHost = false) {
     const { GameConst, basic, dao } = core;
     const DeckUtils = req('DeckUtils');
@@ -2311,13 +2457,6 @@
       return d && d.getCharacters && d.getCharacters().length > 0 ? id : basic.getMainDeckId();
     };
 
-    if (deckStrategy === 'fixed' && Number(fixedDeckId) > 0) {
-      return { deckId: ensureValid(Number(fixedDeckId)), note: '指定编队' };
-    }
-    if (deckStrategy === 'last') {
-      return { deckId: ensureValid(fallbackId), note: '上次/主力编队' };
-    }
-
     let enemyAttr = stageModel && typeof stageModel.getMaxEnemyAttribute === 'function'
       ? Number(stageModel.getMaxEnemyAttribute() || 0)
       : 0;
@@ -2329,8 +2468,18 @@
     }
     const counterAttr = (GameConst.WEAKNESS_ATTRIBUTE && GameConst.WEAKNESS_ATTRIBUTE[enemyAttr]) || 0;
 
+    if (deckStrategy === 'fixed' && Number(fixedDeckId) > 0) {
+      const chosenId = ensureValid(Number(fixedDeckId));
+      return { deckId: chosenId, deckAttr: detectDeckMainAttr(core, chosenId), counterAttr, note: '指定编队' };
+    }
+    if (deckStrategy === 'last') {
+      const chosenId = ensureValid(fallbackId);
+      return { deckId: chosenId, deckAttr: detectDeckMainAttr(core, chosenId), counterAttr, note: '上次/主力编队' };
+    }
+
     if (!counterAttr || !DeckUtils || !dao.UserDecks) {
-      return { deckId: ensureValid(fallbackId), note: '主力编队' };
+      const chosenId = ensureValid(fallbackId);
+      return { deckId: chosenId, deckAttr: detectDeckMainAttr(core, chosenId), counterAttr, note: '主力编队' };
     }
 
     let bestId = 0;
@@ -2387,26 +2536,52 @@
     if (list.length === 0) {
       return { friendUserCd: '', friendSummonCd: '', friendName: '无助战' };
     }
+    const targetAttr = Number(preferAttr) >= 1 && Number(preferAttr) <= 6 ? Number(preferAttr) : 0;
     const sorted = FriendUtils && typeof FriendUtils.sortFriendModels === 'function'
-      ? FriendUtils.sortFriendModels(list, preferAttr || 0)
+      ? FriendUtils.sortFriendModels(list, targetAttr)
       : list;
 
-    for (const fm of sorted) {
+    const isFriendModel = (fm) =>
+      Boolean(
+        fm &&
+          (fm.isFriend === true ||
+            (typeof fm.getIsFriend === 'function' && fm.getIsFriend()) ||
+            (typeof fm.isFollow === 'function' && fm.isFollow()))
+      );
+
+    const makeResult = (fm, sum) => ({
+      friendUserCd: fm.getUserCd(),
+      friendSummonCd: sum.getSummonCd(),
+      friendName: typeof fm.getUserName === 'function' ? fm.getUserName() : '好友助战',
+    });
+
+    if (targetAttr > 0) {
+      // Pass 1: actual friends who have a summon matching targetAttr
+      for (const fm of sorted) {
+        if (!fm || typeof fm.getUserCd !== 'function' || !isFriendModel(fm)) continue;
+        const sum = typeof fm.getSummon === 'function' ? fm.getSummon(targetAttr) : null;
+        if (sum && typeof sum.getSummonCd === 'function') return makeResult(fm, sum);
+      }
+      // Pass 2: any candidate who has a summon matching targetAttr
+      for (const fm of sorted) {
+        if (!fm || typeof fm.getUserCd !== 'function') continue;
+        const sum = typeof fm.getSummon === 'function' ? fm.getSummon(targetAttr) : null;
+        if (sum && typeof sum.getSummonCd === 'function') return makeResult(fm, sum);
+      }
+    }
+
+    // Pass 3: fallback to first available summon (prioritizing friends first)
+    const orderedFallback = [...sorted.filter(isFriendModel), ...sorted.filter((fm) => !isFriendModel(fm))];
+    for (const fm of orderedFallback) {
       if (!fm || typeof fm.getUserCd !== 'function') continue;
-      let sum = typeof fm.getSummon === 'function' ? fm.getSummon(preferAttr || 0) : null;
+      let sum = typeof fm.getSummon === 'function' ? fm.getSummon(targetAttr) : null;
       if (!sum && typeof fm.getSummon === 'function') {
         for (const a of [1, 2, 3, 4, 5, 6, 0]) {
           sum = fm.getSummon(a);
           if (sum) break;
         }
       }
-      if (sum && typeof sum.getSummonCd === 'function') {
-        return {
-          friendUserCd: fm.getUserCd(),
-          friendSummonCd: sum.getSummonCd(),
-          friendName: typeof fm.getUserName === 'function' ? fm.getUserName() : '好友助战',
-        };
-      }
+      if (sum && typeof sum.getSummonCd === 'function') return makeResult(fm, sum);
     }
     return { friendUserCd: '', friendSummonCd: '', friendName: '无助战' };
   }
@@ -2881,6 +3056,9 @@
     });
 
     if (availableEvents.length === 0) {
+      if (options.eventHubOnly) {
+        return { action: 'blocked', summary: '当前没有正在开放的常规/RAID活动关卡，已停止' };
+      }
       return { action: 'complete', summary: '当前没有正在开放的常规/RAID活动关卡' };
     }
 
@@ -2888,6 +3066,9 @@
     const targetEvents = preferredEventId
       ? availableEvents.filter((e) => e.getEventId() === preferredEventId)
       : availableEvents;
+    if (preferredEventId > 0 && targetEvents.length === 0) {
+      return { action: 'blocked', summary: '所选活动未开放或已结束，已停止活动推图' };
+    }
 
     for (const ev of targetEvents) {
       const worldId = ev.getWorldId();
@@ -3042,7 +3223,8 @@
         (questModel && Array.isArray(questModel.friends) && questModel.friends.length > 0 && questModel.friends) ||
         (stageModel && Array.isArray(stageModel.friends) && stageModel.friends) ||
         [];
-      const friendChoice = pickBestFriendSummon(friendPool, deckChoice.counterAttr || 0);
+      const friendAttr = Number(options.pushFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+      const friendChoice = pickBestFriendSummon(friendPool, friendAttr);
       const guestId = GuestMasterUtils && typeof GuestMasterUtils.resolveGuestIdByStageModel === 'function'
         ? GuestMasterUtils.resolveGuestIdByStageModel(stageModel) || 0
         : 0;
@@ -3131,7 +3313,12 @@
 
     const requestedCat = options.raidCategory || 'auto'; // 'auto' | 'event' | 'regular'
     const raidMode = options.raidMode || 'rescue'; // 'rescue' | 'host' | 'both'
-    const activeRaidEvents = getActiveRaidEvents(core);
+    const targetRaidEventId = Number(options.raidEventId) || 0;
+    const rawRaidEvents = getActiveRaidEvents(core);
+    const activeRaidEvents =
+      requestedCat === 'event' && targetRaidEventId > 0
+        ? rawRaidEvents.filter((e) => e && typeof e.getEventId === 'function' && e.getEventId() === targetRaidEventId)
+        : rawRaidEvents;
 
     let isEventRaid = false;
     let fallbackTip = '';
@@ -3141,6 +3328,14 @@
       if (activeRaidEvents.length > 0) {
         isEventRaid = true;
       } else {
+        if (options.eventHubOnly) {
+          return {
+            action: 'blocked',
+            summary: targetRaidEventId > 0
+              ? '所选活动 RAID 未开放或已结束，已停止。'
+              : '活动 RAID 未开放，已停止。可前往 RAID 页选择常驻。',
+          };
+        }
         // Auto-fallback to Regular RAID instead of dead-stopping when no Event RAID is open!
         isEventRaid = false;
         fallbackTip = '当前无开放的活动 RAID，已自动切换至常驻属性 RAID';
@@ -3500,7 +3695,8 @@
         }
 
         const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false);
-        const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], deckChoice.counterAttr || 0);
+        const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+        const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], friendAttr);
         if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) {
           return withSpent({ action: 'blocked', summary: '未获取到可用助战神器，无法进入 RAID' });
         }
@@ -3718,7 +3914,8 @@
       }
 
       const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true);
-      const friendChoice = pickBestFriendSummon(stageDetail.friends || [], deckChoice.counterAttr || 0);
+      const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+      const friendChoice = pickBestFriendSummon(stageDetail.friends || [], friendAttr);
       if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) continue;
       if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
 
@@ -4396,22 +4593,71 @@
     return deckService;
   }
 
-  function summarizeDeckModel(dm, activeDeckId) {
+  function createAssetIconResolver(core) {
+    const ResourceConstants = req('ResourceConstants');
+    let hostUrl = '';
+    let webLoader = null;
+    try {
+      const loader = core && core.Singleton && core.Singleton[core.SingletonConst.ASSET_LOADER];
+      hostUrl =
+        (loader && typeof loader.getHostUrl === 'function' && loader.getHostUrl()) ||
+        (loader && loader._hostUrl) ||
+        '';
+      if (hostUrl && !hostUrl.endsWith('/')) hostUrl += '/';
+      webLoader = (loader && loader._loader) || loader || null;
+    } catch {}
+    const iconConst = (ResourceConstants && ResourceConstants.ICON) || {};
+    const charPrefix = iconConst.CHARACTER || 'image/character/icon/';
+    const resolveUrl = (...relCandidates) => {
+      if (!hostUrl) return '';
+      for (const rel of relCandidates) {
+        if (!rel) continue;
+        const cleanRel = String(rel).replace(/^\/+/, '');
+        try {
+          if (
+            webLoader &&
+            typeof webLoader._convertToMD5Path === 'function' &&
+            typeof webLoader._makeRemoteUrl === 'function'
+          ) {
+            const fullKey = hostUrl + cleanRel;
+            const hasHit =
+              webLoader._manifest && typeof webLoader._manifest.getManifestData === 'function'
+                ? Boolean(webLoader._manifest.getManifestData(fullKey) || webLoader._manifest.getManifestData(cleanRel))
+                : true;
+            if (!hasHit && relCandidates.length > 1) continue;
+            const md5Path = webLoader._convertToMD5Path(fullKey);
+            const finalUrl = webLoader._makeRemoteUrl(md5Path);
+            if (finalUrl && /^https?:\/\//i.test(finalUrl)) return finalUrl;
+          }
+        } catch {}
+      }
+      const first = relCandidates.find(Boolean);
+      return first ? `${hostUrl}${String(first).replace(/^\/+/, '')}` : '';
+    };
+    return {
+      charIcon: (charId) => (charId ? resolveUrl(`${charPrefix}${charId}.png`) : ''),
+    };
+  }
+
+  function summarizeDeckModel(dm, activeDeckId, iconResolver = null) {
     if (!dm) return null;
+    const resolver = iconResolver || createAssetIconResolver(getCore());
     const deckId = dm.getDeckId();
     const chars = (dm.getCharacters ? dm.getCharacters() : []).map((c) => {
       const mm = c.mainMaster;
       const ud = c.userData;
       const attrCode = mm && mm.getAttribute ? Number(mm.getAttribute() || 0) : 0;
       const equips = dm.getEquipments ? dm.getEquipments(ud.getCharacterCd()) || [] : [];
+      const characterId = ud && ud.getCharacterId ? ud.getCharacterId() : 0;
       return {
         position: c.getPosition ? Number(c.getPosition()) : 0,
-        characterId: ud && ud.getCharacterId ? ud.getCharacterId() : 0,
+        characterId,
         name: (mm && mm.getName && mm.getName()) || '魂友',
         attr: ATTR_NAMES[attrCode] || '无',
         attrCode,
         level: ud && ud.getLevel ? Number(ud.getLevel() || 1) : 1,
         equipCount: equips.length,
+        iconUrl: resolver ? resolver.charIcon(characterId) : '',
       };
     });
     const summons = (dm.getSummons ? dm.getSummons() : []).map((s) => {
@@ -4431,9 +4677,13 @@
     try {
       totalStatus = dm.getTotalStatus ? Number(dm.getTotalStatus() || 0) : 0;
     } catch {}
+    const grp =
+      typeof dm.getGroup === 'function' && Number(dm.getGroup()) > 0
+        ? Number(dm.getGroup())
+        : Math.floor(((deckId % 1000) - 1) / 10) + 1;
     return {
       deckId,
-      group: dm.getGroup ? Number(dm.getGroup() || 1) : 1,
+      group: grp,
       name: (dm.getDeckName && dm.getDeckName()) || `编队 ${deckId}`,
       isDefault: deckId === activeDeckId,
       totalStatus,
@@ -6039,10 +6289,19 @@
       return { status: 'skipped', summary: '活动箱子服务未就绪' };
     }
 
+    if (stopRequested) return { status: 'skipped', summary: '已停止活动箱子抽取' };
     const availEvents = (EventMasterUtils.getMainMasterAvailable && EventMasterUtils.getMainMasterAvailable()) || [];
+    const targetEventId = Number(options.eventId) || 0;
+    const allowBoxReset = options.allowBoxReset !== false;
+    const maxDrawsCap =
+      Number.isFinite(Number(options.maxDraws)) && Number(options.maxDraws) > 0
+        ? Math.floor(Number(options.maxDraws))
+        : Infinity;
+
     const boxEvents = availEvents.filter((ev) => {
       try {
         const eid = ev.getEventId();
+        if (targetEventId > 0 && eid !== targetEventId) return false;
         return Boolean(
           (EventGachaMasterUtils.getMainMaster && EventGachaMasterUtils.getMainMaster(eid)) ||
           (EventGachaMasterUtils.getEventGachaMainMaster && EventGachaMasterUtils.getEventGachaMainMaster(eid)) ||
@@ -6054,14 +6313,19 @@
     });
 
     if (boxEvents.length === 0) {
-      return { status: 'skipped', summary: '当前没有开放中的活动箱子池' };
+      return {
+        status: 'skipped',
+        summary: targetEventId > 0 ? '所选活动未开放或没有活动箱子池' : '当前没有开放中的活动箱子池',
+      };
     }
 
     let grandTotalDraws = 0;
     let grandTotalResets = 0;
+    let blockedByNoReset = false;
     const summaryParts = [];
 
     for (const ev of boxEvents) {
+      if (stopRequested || grandTotalDraws >= maxDrawsCap) break;
       const eventId = ev.getEventId();
       const eventName = (ev.getName && ev.getName()) || `活动 #${eventId}`;
       const gachaMaster =
@@ -6085,22 +6349,38 @@
       }
 
       let data = await withTimeout(callCb(eventGachaService.getData, eventGachaService, eventId), 15000, '读取活动箱子数据');
+      if (stopRequested) break;
       if (!data || !data.eventBoxGachaSession) continue;
 
       let evDraws = 0;
       let evResets = 0;
 
       for (let loop = 0; loop < 120; loop++) {
-        if (stopRequested) break;
+        if (stopRequested || grandTotalDraws >= maxDrawsCap) break;
         const sessionObj = data.eventBoxGachaSession || {};
-        const lineups = Array.isArray(data.currentBoxLineups) ? data.currentBoxLineups : [];
+        const lineups = data.currentBoxLineups;
+        if (!Array.isArray(lineups) || !lineups.length ||
+            lineups.some(item => {
+              const left = item?.remainCount ?? item?.stock;
+              return !(Number.isSafeInteger(left) && left >= 0) &&
+                !(typeof left === 'string' && /^\d+$/.test(left) && Number.isSafeInteger(Number(left)));
+            })) {
+          const warning = eventName + '箱内库存未同步，已停止，请刷新后再试';
+          if (!grandTotalDraws && !grandTotalResets) return { status: 'skipped', summary: warning };
+          refreshGlobalHeader();
+          return {
+            status: 'done',
+            summary: '已抽 ' + grandTotalDraws + ' 次，重置 ' + grandTotalResets + ' 箱。' + warning,
+            details: [...summaryParts, eventName + '：抽 ' + evDraws + ' 次 / 重置 ' + evResets + ' 箱'].join('；')
+          };
+        }
         const currentBoxNo = Number(sessionObj.currentBoxNo || sessionObj.boxNo || 1);
         const boxRemain = lineups.reduce((sum, l) => sum + Number(l.remainCount ?? l.stock ?? 0), 0);
         const resetTargets = lineups.filter((l) => Boolean(l.isResetTarget || l.isMain || l.isPickup));
         const targetsCleared = resetTargets.length > 0 && resetTargets.every((l) => Number(l.remainCount ?? l.stock ?? 0) <= 0);
         const canReset = Boolean(sessionObj.isCanReset || boxRemain <= 0 || targetsCleared);
 
-        if (canReset && currentBoxNo > 0) {
+        if (allowBoxReset && canReset && currentBoxNo > 0) {
           try {
             const resetRes = await withTimeout(
               callCb(eventGachaService.resetBox, eventGachaService, eventId, currentBoxNo),
@@ -6118,23 +6398,30 @@
           } catch {
             // If box cannot be reset (e.g. final non-loop box or target not selected), fall through to draw remaining if any
           }
+        } else if (!allowBoxReset && boxRemain <= 0) {
+          blockedByNoReset = true;
+          break;
         }
 
         if (stopRequested) break;
         const ownedCoins = Number(ItemUtils.getItemCountByTypeAndId(costItemType, costItemId) || 0);
         const affordable = Math.floor(ownedCoins / costPerOnce);
-        if (affordable <= 0 || boxRemain <= 0) break;
+        const remainingCap = maxDrawsCap - grandTotalDraws;
+        if (affordable <= 0 || boxRemain <= 0 || remainingCap <= 0) break;
 
-        const playCount = Math.min(affordable, boxRemain, 100);
+        const playCount = Math.min(affordable, boxRemain, 100, remainingCap);
         const costCount = playCount * costPerOnce;
         const playRes = await withTimeout(
           callCb(eventGachaService.play, eventGachaService, eventId, playCount, costCount, false),
           20000,
           `抽取活动箱子 ×${playCount}`
         );
+        if (playRes === false) break;
         if (stopRequested) {
-          evDraws += playCount;
-          grandTotalDraws += playCount;
+          if (playRes) {
+            evDraws += playCount;
+            grandTotalDraws += playCount;
+          }
           break;
         }
         if (!playRes || !playRes.eventBoxGachaSession) break;
@@ -6151,7 +6438,12 @@
 
     refreshGlobalHeader();
     if (grandTotalDraws === 0 && grandTotalResets === 0) {
-      return { status: 'skipped', summary: '活动箱子币不足，暂无可抽取次数' };
+      return {
+        status: 'skipped',
+        summary: blockedByNoReset
+          ? '当前箱已抽空（未勾选自动重置箱池，已停止）'
+          : '活动箱子币不足，暂无可抽取次数',
+      };
     }
     return {
       status: 'done',
@@ -6726,127 +7018,194 @@
    * Task: Event Daily Limited Quests Safe Skip (`runEventDailyQuests`)
    */
   async function runEventDailyQuests(options = {}) {
+    if (stopRequested) return { status: 'skipped', summary: '已停止活动扫荡' };
     await ensureInGame();
+    if (stopRequested) return { status: 'skipped', summary: '已停止活动扫荡' };
     closeSafePopups(true);
     const core = getCore();
-    const { Singleton, SingletonConst, UserUtils } = core;
-    const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
-    const EventQuestUtils = req('EventQuestUtils');
-    const EventQuestMasterUtils = req('EventQuestMasterUtils');
-    const DateTimeUtils = req('DateTimeUtils');
-    const DeckUtils = req('DeckUtils');
-
-    if (!eqService || !EventQuestUtils || !EventQuestMasterUtils || !DateTimeUtils) {
-      return { status: 'skipped', summary: '活动关卡服务模块未就绪' };
+    const { Singleton, SingletonConst, UserUtils, GameConst, ItemUtils } = core;
+    const service = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
+    const quests = req('EventQuestUtils');
+    const masters = req('EventQuestMasterUtils');
+    const eventMasters = req('EventMasterUtils');
+    const dates = req('DateTimeUtils');
+    const decks = req('DeckUtils');
+    const skip = summary => ({ status: 'skipped', summary });
+    if (!service || !quests || !dates ||
+        !['getQuestData', 'getUserData', 'getStageData', 'skipBattle'].every(k => typeof service[k] === 'function') ||
+        typeof quests.getUserQuests !== 'function' || typeof quests.getStageRemainCount !== 'function' ||
+        typeof dates.getCurrentDate !== 'function') {
+      return skip('活动关卡或次数接口未就绪，请稍后刷新');
     }
 
-    const eventQuestModel = await withTimeout(callCb(eqService.getQuestData, eqService), 15000, '同步活动关卡数据');
+    // Keep an unknown value distinct from zero. Never use a stage cost as the player balance.
+    const count = x => {
+      if (typeof x === 'string' && /^\d+$/.test(x.trim())) x = Number(x);
+      return Number.isSafeInteger(x) && x >= 0 ? x : null;
+    };
+    const readAP = () => {
+      const player = UserUtils.getUserBasicData();
+      return count(safeCall(player, typeof player?.getCurrentStamina === 'function'
+        ? 'getCurrentStamina' : 'getStamina', null));
+    };
+    const hasSkipTicketConst = Boolean(GameConst?.ITEM_TYPE?.SKIP != null && GameConst?.ITEM_ID?.QUEST_SKIP != null);
+    const readTickets = () => {
+      if (!hasSkipTicketConst) return Infinity;
+      if (!ItemUtils) return null;
+      if (typeof ItemUtils.getUserItemByTypeAndId === 'function') {
+        const item = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP);
+        return item ? count(safeCall(item, 'getCount', null)) : 0;
+      }
+      if (typeof ItemUtils.getItemCountByTypeAndId === 'function') {
+        return count(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP));
+      }
+      return null;
+    };
+
+    const targetEventId = options.eventId !== undefined && options.eventId !== null && options.eventId !== '' && options.eventId !== 0
+      ? count(options.eventId)
+      : 0;
+    if (targetEventId === null) return skip('所选活动标识无效');
+    let targetWorldId = null;
+    if (targetEventId > 0 && typeof eventMasters?.getMainMasterAvailable === 'function') {
+      const avail = eventMasters.getMainMasterAvailable() || [];
+      const matchedEv = avail.find(ev => count(safeCall(ev, 'getEventId', null)) === targetEventId);
+      if (!matchedEv) return skip('所选活动未开放或已结束，已停止');
+      targetWorldId = count(safeCall(matchedEv, 'getWorldId', null));
+    }
+
+    const maxRunsCap = options.maxRuns !== undefined && options.maxRuns !== null && options.maxRuns !== '' && Number(options.maxRuns) !== 0
+      ? count(options.maxRuns)
+      : null;
+    if (options.maxRuns !== undefined && options.maxRuns !== null && options.maxRuns !== '' && Number(options.maxRuns) !== 0 && !maxRunsCap) {
+      return skip('本次扫荡次数上限无效');
+    }
+
+    const eventQuestModel = await withTimeout(callCb(service.getQuestData, service), 15000, '同步活动关卡数据');
+    if (stopRequested) return skip('已停止活动扫荡');
+    if (!eventQuestModel) return skip('未读到活动关卡，请刷新');
     Singleton[SingletonConst.EVENT_QUEST_DATA] = { eventQuestModel };
-    await withTimeout(callCb(eqService.getUserData, eqService), 15000, '同步活动关卡次数记录');
+    await withTimeout(callCb(service.getUserData, service), 15000, '同步活动关卡次数记录');
+    if (stopRequested) return skip('已停止活动扫荡');
+
+    if (targetEventId > 0 && typeof eventMasters?.getMainMasterAvailable === 'function') {
+      const availNow = eventMasters.getMainMasterAvailable() || [];
+      if (!availNow.some(ev => count(safeCall(ev, 'getEventId', null)) === targetEventId)) {
+        return skip('所选活动已关闭，已停止');
+      }
+    }
 
     const basic = UserUtils.getUserBasicData();
-    let deckId = Number(options.deckId) || basic.getDailyBulkSkipDeckId() || basic.getMainDeckId();
-    if (DeckUtils && !DeckUtils.getDeck(deckId)) {
-      deckId = basic.getMainDeckId();
+    let deckId = count(options.deckId) || count(safeCall(basic, 'getDailyBulkSkipDeckId', null)) ||
+      count(safeCall(basic, 'getMainDeckId', null));
+    if (decks?.getDeck && !decks.getDeck(deckId)) deckId = count(safeCall(basic, 'getMainDeckId', null));
+    if (!deckId || (decks?.getDeck && !decks.getDeck(deckId))) return skip('没有可用的扫荡编队');
+    const reserve = count(options.apReserve ?? 0);
+    if (reserve === null) return skip('AP 预留设置无效');
+    let budget = readAP();
+    if (budget === null) return skip('暂时读不到当前 AP，请回到主页刷新后重试');
+    let ticketBudget = readTickets();
+    const cleared = new Map();
+    for (const record of quests.getUserQuests() || []) {
+      const id = count(safeCall(record, 'getStageId', null));
+      if (id && count(safeCall(record, 'getClearCount', null)) > 0) cleared.set(id, record);
     }
-
-    const onlyZeroAp = Boolean(options.onlyZeroAp);
-    const allowSkipTickets = Boolean(options.allowSkipTickets);
-    const apReserve = Math.max(0, Number(options.apReserve) || 0);
-    const nowDate = DateTimeUtils.getCurrentDate();
-
-    const userEventQuests = EventQuestUtils.getUserQuests() || [];
-    const clearedMap = new Map();
-    for (const uq of userEventQuests) {
-      if (uq && typeof uq.getStageId === 'function' && uq.getClearCount && uq.getClearCount() > 0) {
-        clearedMap.set(uq.getStageId(), uq);
-      }
-    }
-
-    const allStages = Array.isArray(eventQuestModel && eventQuestModel.stages)
-      ? eventQuestModel.stages
-      : Array.from(clearedMap.keys())
-          .map((sid) => EventQuestMasterUtils.getStageMaster && EventQuestMasterUtils.getStageMaster(sid))
-          .filter(Boolean);
-
-    let totalSkips = 0;
-    const doneLabels = [];
-    let currentAp = basic.getStamina();
-
-    for (const st of allStages) {
-      if (!st || typeof st.getStageId !== 'function') continue;
-      const stageId = st.getStageId();
-      const maxBattle = typeof st.getMaxBattleCount === 'function' ? Number(st.getMaxBattleCount() || 0) : 0;
-      if (maxBattle <= 0) continue; // Only daily limited-count event stages
-      if (!clearedMap.has(stageId)) continue; // Only already-cleared stages
-
-      try {
-        if (st.getFromDate && st.getToDate && !DateTimeUtils.isDateInRange(nowDate, st.getFromDate(), st.getToDate())) {
+    const stages = Array.isArray(eventQuestModel.stages) ? eventQuestModel.stages
+      : [...cleared.keys()].map(id => masters?.getStageMaster?.(id)).filter(Boolean);
+    const seen = new Set();
+    const done = [];
+    const reasons = new Set();
+    let total = 0;
+    let spent = 0;
+    let ticketsSpent = 0;
+    for (const st of stages) {
+      if (stopRequested) break;
+      if (maxRunsCap && total >= maxRunsCap) break;
+      const id = count(safeCall(st, 'getStageId', null));
+      if (!id || seen.has(id) || !cleared.has(id)) continue;
+      if (targetEventId > 0) {
+        const stEventId = count(safeCall(st, 'getEventId', null));
+        const stWorldId = count(safeCall(st, 'getWorldId', null));
+        if (targetWorldId !== null && stWorldId !== null) {
+          if (stWorldId !== targetWorldId) continue;
+        } else if (stEventId !== null) {
+          if (stEventId !== targetEventId) continue;
+        } else if (stWorldId !== null) {
+          if (stWorldId !== targetEventId) continue;
+        } else {
+          reasons.add('无法确认关卡所属活动');
           continue;
         }
-        if (
-          st.getReleaseStartDate &&
-          st.getReleaseEndDate &&
-          st.getReleaseStartDate() &&
-          st.getReleaseEndDate() &&
-          !DateTimeUtils.isDateInRange(nowDate, st.getReleaseStartDate(), st.getReleaseEndDate())
-        ) {
-          continue;
-        }
-      } catch {}
-
-      const remain = Number(EventQuestUtils.getStageRemainCount(stageId) || 0);
-      if (remain <= 0) continue;
-
-      let runCount = remain;
-      const maxSkip = typeof st.getMaxSkipCount === 'function' ? Number(st.getMaxSkipCount() || 0) : 0;
-      if (maxSkip > 0) {
-        const skipRemain = Number(EventQuestUtils.getSkipRemainCount(stageId) || 0);
-        if (skipRemain <= 0) continue;
-        runCount = Math.min(runCount, skipRemain);
       }
-
-      const apCost = typeof st.getStamina === 'function' ? Number(st.getStamina() || 0) : 0;
-      if (onlyZeroAp && apCost > 0) continue;
-      if (apCost > 0) {
-        const usableAp = Math.max(0, currentAp - apReserve);
-        const maxByAp = Math.floor(usableAp / apCost);
-        if (maxByAp <= 0) continue;
-        runCount = Math.min(runCount, maxByAp);
-      }
-
-      let stageDetail = null;
+      seen.add(id);
+      if (!(count(safeCall(st, 'getMaxBattleCount', null)) > 0)) continue;
+      let runs, cost;
       try {
-        stageDetail = await withTimeout(callCb(eqService.getStageData, eqService, stageId), 12000, `读取活动关 #${stageId}`);
-      } catch {
-        continue;
+        if (quests.isOpeningByStageId && !quests.isOpeningByStageId(id)) continue;
+        const now = dates.getCurrentDate();
+        if (st.getFromDate && st.getToDate && !dates.isDateInRange(now, st.getFromDate(), st.getToDate())) continue;
+        if (st.getReleaseStartDate && st.getReleaseEndDate && st.getReleaseStartDate() && st.getReleaseEndDate()
+            && !dates.isDateInRange(now, st.getReleaseStartDate(), st.getReleaseEndDate())) continue;
+        runs = count(quests.getStageRemainCount(id));
+        if (runs === null) { reasons.add('无法确认挑战次数'); continue; }
+        if (!runs) continue;
+        const maxSkip = st.getMaxSkipCount ? count(st.getMaxSkipCount()) : 0;
+        if (maxSkip === null) { reasons.add('无法确认扫荡上限'); continue; }
+        if (maxSkip > 0) {
+          const left = count(quests.getSkipRemainCount?.(id));
+          if (left === null) { reasons.add('无法确认剩余扫荡次数'); continue; }
+          runs = Math.min(runs, left);
+        }
+        if (!runs) continue;
+        cost = count(safeCall(st, 'getStamina', null));
+        if (cost === null) { reasons.add('单次 AP 未知'); continue; }
+        if (options.onlyZeroAp && cost) { reasons.add('仅扫零 AP'); continue; }
+      } catch { reasons.add('活动条件读取失败'); continue; }
+      if (stopRequested) break;
+      const detail = await withTimeout(callCb(service.getStageData, service, id), 12000, '读取活动关 #' + id);
+      if (stopRequested) break;
+      const tickets = count(safeCall(detail, 'getSkipTicketCount', null));
+      if (tickets === null) { reasons.add('无法确认扫荡券消耗'); continue; }
+      if (tickets > 0 && options.allowSkipTickets !== true) { reasons.add('未允许使用扫荡券'); continue; }
+      if ((detail.isUnlockSkip && !detail.isUnlockSkip()) || (detail.isCanSkip && !detail.isCanSkip()) ||
+          (detail.isPassSkipCondition && !detail.isPassSkipCondition(cleared.get(id)))) {
+        reasons.add('关卡未满足扫荡条件'); continue;
       }
-      const ticketCost =
-        stageDetail && typeof stageDetail.getSkipTicketCount === 'function'
-          ? Number(stageDetail.getSkipTicketCount() || 0)
-          : 0;
-      if (ticketCost > 0 && !allowSkipTickets) continue;
-
-      await withTimeout(
-        callCb(eqService.skipBattle, eqService, stageId, deckId, runCount),
-        15000,
-        `扫荡活动限次关「${st.getName ? st.getName() : stageId}」`
-      );
-      totalSkips += runCount;
-      currentAp = Math.max(0, currentAp - apCost * runCount);
-      doneLabels.push(`${st.getName ? st.getName() : `关卡#${stageId}`}×${runCount}`);
+      if (tickets > 0) {
+        const liveTickets = readTickets();
+        if (liveTickets === null || ticketBudget === null) { reasons.add('无法确认扫荡券库存'); continue; }
+        ticketBudget = Math.min(ticketBudget, liveTickets);
+        runs = Math.min(runs, Math.floor(ticketBudget / tickets));
+        if (!runs) { reasons.add('扫荡券不足'); continue; }
+      }
+      const current = readAP();
+      if (current === null) { reasons.add('当前 AP 未知'); break; }
+      budget = Math.min(budget, current);
+      if (cost) runs = Math.min(runs, Math.floor(Math.max(0, budget - reserve) / cost));
+      if (!runs) { reasons.add('预留后 AP 不足'); continue; }
+      if (maxRunsCap) runs = Math.min(runs, Math.max(0, maxRunsCap - total));
+      if (!runs) break;
+      if (stopRequested) break;
+      const result = await withTimeout(callCb(service.skipBattle, service, id, deckId, runs), 15000, '扫荡活动关 #' + id);
+      if (result === false) { reasons.add('扫荡未确认，已停止'); break; }
+      total += runs;
+      budget -= runs * cost;
+      spent += runs * cost;
+      if (tickets > 0) {
+        ticketBudget -= runs * tickets;
+        ticketsSpent += runs * tickets;
+      }
+      done.push((safeCall(st, 'getName', '') || '#' + id) + '×' + runs);
+      if (stopRequested) break;
       await sleep(280);
     }
-
-    if (totalSkips === 0) {
-      return { status: 'skipped', summary: '今日无可扫荡的活动每日限次关（或已达上限/AP预留）' };
-    }
-
+    if (stopRequested) reasons.add('已停止');
+    const why = [...reasons].join('、');
+    if (!total) return skip(why || '没有已通关且尚有次数的活动限次关');
     refreshGlobalHeader();
-    return {
-      status: 'done',
-      summary: `已扫荡活动每日限次关共 ${totalSkips} 次（${doneLabels.join('、')}）`,
-    };
+    const ticketText = ticketsSpent > 0 ? '，用券 ' + ticketsSpent + ' 张' : '';
+    return { status: 'done', summary: '已扫荡 ' + total + ' 次，预计消耗 ' + spent + ' AP' + ticketText +
+      (why ? '（' + why + '）' : ''), details: done.join('、') };
   }
 
   // ==================== 14. ENCYCLOPEDIA & ACCOUNT ARCHIVE (READ-ONLY, PRIVACY-SAFE) ====================

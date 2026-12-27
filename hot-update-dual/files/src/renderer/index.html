@@ -484,7 +484,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v3.0.1（内置版）</span>
+          <span id="update-current-ver">当前：v1.0.3（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -605,9 +605,9 @@
           <button class="tab-btn" role="tab" data-tab="raid" aria-selected="false">
             <span>RAID</span>
           </button>
-          <button class="tab-btn" role="tab" data-tab="mining" aria-selected="false">
-            <span>挖矿</span>
-            <em class="tab-pill" id="tab-pill-mining" hidden>0</em>
+          <button class="tab-btn" role="tab" data-tab="events" aria-selected="false">
+            <span>活动</span>
+            <em class="tab-pill" id="tab-pill-events" hidden>0</em>
           </button>
           <button class="tab-btn" role="tab" data-tab="ring" aria-selected="false">
             <span>洗练</span>
@@ -813,9 +813,9 @@
 
         <!-- ==================== TAB 2: QUEST AUTO-PUSH & BUDOKAI ==================== -->
         <div class="module-panel" id="panel-push" hidden>
-          <div class="sub-segment" role="tablist" aria-label="推图与武斗会切换">
+          <div class="sub-segment" role="tablist" aria-label="推图与剧情挖矿切换">
             <button type="button" class="sub-seg-btn" id="subtab-quest" data-sub="quest" aria-selected="true">主线 / 活动推图</button>
-            <button type="button" class="sub-seg-btn" id="subtab-budokai" data-sub="budokai" aria-selected="false">武斗会 / 积分战</button>
+            <button type="button" class="sub-seg-btn" id="subtab-mining" data-sub="mining" aria-selected="false">剧情挖矿 <em class="tab-pill" id="tab-pill-mining" hidden>0</em></button>
           </div>
 
           <div id="subpanel-quest">
@@ -869,6 +869,19 @@
               </select>
             </label>
 
+            <label class="wide">
+              <span>助战属性偏好</span>
+              <select id="opt-pushFriendAttr">
+                <option value="0">自动匹配出战队伍属性（优先好友）</option>
+                <option value="1">指定火属性助战</option>
+                <option value="2">指定水属性助战</option>
+                <option value="3">指定风属性助战</option>
+                <option value="4">指定土属性助战</option>
+                <option value="5">指定光属性助战</option>
+                <option value="6">指定暗属性助战</option>
+              </select>
+            </label>
+
             <label class="check-line">
               <input type="checkbox" id="opt-pushUseApPotion" checked>
               <span>自动补充 AP 药</span>
@@ -885,85 +898,56 @@
           </div>
           </div>
 
-          <!-- Sub-panel: Score Attack / Budokai -->
-          <div id="subpanel-budokai" hidden>
+          <!-- Sub-panel: Story Gem Mining (moved into Push tab) -->
+          <div id="subpanel-mining" hidden>
             <div class="mining-head-row">
               <div class="mining-kpi">
                 <div class="kpi-cell">
-                  <span class="kpi-label">今日剩余次数</span>
-                  <strong class="kpi-val accent-crystal" id="sa-remain-cnt">-- 次</strong>
+                  <span class="kpi-label">已解锁未读</span>
+                  <strong class="kpi-val accent-crystal" id="mining-count">-- 篇</strong>
                 </div>
                 <div class="kpi-cell">
-                  <span class="kpi-label">当前关最高分</span>
-                  <strong class="kpi-val accent-gem" id="sa-best-score">--</strong>
+                  <span class="kpi-label">预计可获神绊石</span>
+                  <strong class="kpi-val accent-gem" id="mining-gems">-- 石</strong>
                 </div>
               </div>
-              <button class="ghost-btn" id="btn-scan-sa" title="刷新当前开放的个人/公会武斗会与次数">刷新</button>
+              <button class="ghost-btn" id="btn-scan-stories">扫描</button>
             </div>
 
             <div class="master-actions">
-              <button class="primary-btn big-run" id="btn-run-sa" data-running="false">
-                <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="currentColor">
-                  <path d="M4.5 3.3c0-.6.65-.96 1.15-.65l7.2 4.7a.77.77 0 0 1 0 1.3l-7.2 4.7c-.5.31-1.15-.05-1.15-.65V3.3z"/>
+              <button class="primary-btn big-run" id="btn-run-mining" data-running="false">
+                <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round">
+                  <path d="M8 2L13.5 7.5L8 14L2.5 7.5L8 2z"/>
+                  <path d="M2.5 7.5h11"/>
                 </svg>
                 <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
                   <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
                 </svg>
-                <span class="btn-text">自动 FULL AUTO 出击</span>
+                <span class="btn-text">一键挖掘未读剧情</span>
               </button>
-              <button class="secondary-run-btn" id="btn-sa-skip" title="已打出最高分的关卡直接一键扫荡今日剩余次数">一键扫荡</button>
             </div>
 
             <div class="field-grid compact">
-              <label class="wide">
-                <span>武斗会活动</span>
-                <select id="sa-event-select">
-                  <option value="0">点击上方「刷新」检测开放中的武斗会</option>
-                </select>
-              </label>
-
-              <label class="wide">
-                <span>目标期次关卡</span>
-                <select id="sa-stage-select">
-                  <option value="0">暂无开放关卡</option>
-                </select>
-              </label>
-
-              <label>
-                <span>出击编队策略</span>
-                <select id="sa-deck-strategy">
-                  <option value="counter">智能属性克制挑队</option>
-                  <option value="last">沿用主力编队</option>
-                  <option value="fixed">指定固定编队</option>
-                </select>
-              </label>
-
-              <label>
-                <span>自动挑战场数</span>
-                <input id="sa-max-battles" type="number" min="1" max="30" value="3">
-              </label>
-
-              <label class="wide" id="wrap-sa-deck-id" hidden>
-                <span>指定出击编队</span>
-                <select id="sa-deck-id" class="deck-select">
-                  <option value="0">主力编队</option>
-                </select>
-              </label>
-            </div>
-
-            <div class="ring-install-section" id="sa-orders-box" hidden>
-              <div class="ring-section-head">
-                <span class="field-caption">个人武斗会加分词条（Order）</span>
-                <div class="deck-quick-bar" style="flex:0;">
-                  <button type="button" class="ghost-btn ring-install-btn" id="btn-sa-order-all">全选</button>
-                  <button type="button" class="ghost-btn ring-install-btn" id="btn-sa-order-clear">清空</button>
+              <div class="wide">
+                <span class="field-caption">挖掘分类（多选）</span>
+                <div class="pill-toggle-group" id="mining-cat-group">
+                  <button type="button" class="pill-toggle" data-cat="character">魂友 <i id="cat-cnt-character">0</i></button>
+                  <button type="button" class="pill-toggle" data-cat="summon">神器 <i id="cat-cnt-summon">0</i></button>
+                  <button type="button" class="pill-toggle" data-cat="main">主线 <i id="cat-cnt-main">0</i></button>
+                  <button type="button" class="pill-toggle" data-cat="side">支线 <i id="cat-cnt-side">0</i></button>
+                  <button type="button" class="pill-toggle" data-cat="event">活动 <i id="cat-cnt-event">0</i></button>
                 </div>
               </div>
-              <ul class="ring-ability-list" id="sa-order-list"></ul>
+
+              <label class="wide">
+                <span>单次挖掘上限（篇）</span>
+                <input id="opt-miningLimit" type="number" min="1" max="200" value="25">
+              </label>
             </div>
 
-            <div class="hint-box">
-              覆盖个人武斗会 / 公会武斗会 / 积分战；严守红线，绝不碎石购买挑战次数或战败复活。
+            <div class="preview-box" id="mining-preview-box" hidden>
+              <span class="field-caption">待挖队列预览</span>
+              <ul class="preview-list" id="mining-preview-list"></ul>
             </div>
           </div>
         </div>
@@ -1077,6 +1061,19 @@
               </select>
             </label>
 
+            <label class="wide">
+              <span>助战属性偏好</span>
+              <select id="opt-raidFriendAttr">
+                <option value="0">自动匹配出战队伍属性（优先好友）</option>
+                <option value="1">指定火属性助战</option>
+                <option value="2">指定水属性助战</option>
+                <option value="3">指定风属性助战</option>
+                <option value="4">指定土属性助战</option>
+                <option value="5">指定光属性助战</option>
+                <option value="6">指定暗属性助战</option>
+              </select>
+            </label>
+
             <label class="check-line">
               <input type="checkbox" id="opt-raidUseBpPotion" checked>
               <span>自动喝 RP 救援药</span>
@@ -1102,56 +1099,162 @@
           </div>
         </div>
 
-        <!-- ==================== TAB 4: STORY GEM MINING ==================== -->
-        <div class="module-panel" id="panel-mining" hidden>
-          <div class="mining-head-row">
-            <div class="mining-kpi">
-              <div class="kpi-cell">
-                <span class="kpi-label">已解锁未读</span>
-                <strong class="kpi-val accent-crystal" id="mining-count">-- 篇</strong>
-              </div>
-              <div class="kpi-cell">
-                <span class="kpi-label">预计可获神绊石</span>
-                <strong class="kpi-val accent-gem" id="mining-gems">-- 石</strong>
-              </div>
-            </div>
-            <button class="ghost-btn" id="btn-scan-stories">扫描</button>
+        <!-- ==================== TAB 4: EVENTS HUB (ALL EVENTS + BUDOKAI) ==================== -->
+        <div class="module-panel" id="panel-events" hidden>
+          <div class="sub-segment" role="tablist" aria-label="活动中心切换">
+            <button type="button" class="sub-seg-btn" id="subtab-events-hub" data-sub="hub" aria-selected="true">综合活动</button>
+            <button type="button" class="sub-seg-btn" id="subtab-budokai" data-sub="budokai" aria-selected="false">武斗会 / 积分战</button>
           </div>
 
-          <div class="master-actions">
-            <button class="primary-btn big-run" id="btn-run-mining" data-running="false">
-              <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round">
-                <path d="M8 2L13.5 7.5L8 14L2.5 7.5L8 2z"/>
-                <path d="M2.5 7.5h11"/>
-              </svg>
-              <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-                <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
-              </svg>
-              <span class="btn-text">一键挖掘未读剧情</span>
-            </button>
-          </div>
-
-          <div class="field-grid compact">
-            <div class="wide">
-              <span class="field-caption">挖掘分类（多选）</span>
-              <div class="pill-toggle-group" id="mining-cat-group">
-                <button type="button" class="pill-toggle" data-cat="character">魂友 <i id="cat-cnt-character">0</i></button>
-                <button type="button" class="pill-toggle" data-cat="summon">神器 <i id="cat-cnt-summon">0</i></button>
-                <button type="button" class="pill-toggle" data-cat="main">主线 <i id="cat-cnt-main">0</i></button>
-                <button type="button" class="pill-toggle" data-cat="side">支线 <i id="cat-cnt-side">0</i></button>
-                <button type="button" class="pill-toggle" data-cat="event">活动 <i id="cat-cnt-event">0</i></button>
-              </div>
+          <div id="subpanel-events-hub">
+            <div class="ev-context-strip" id="events-resource-bar">
+              <span class="ev-ctx-account" id="ev-ctx-account">当前账号 · 待连接</span>
+              <span class="ev-ctx-metrics" id="ev-ctx-metrics">AP -- · RP -- · 扫荡券 --</span>
             </div>
 
-            <label class="wide">
-              <span>单次挖掘上限（篇）</span>
-              <input id="opt-miningLimit" type="number" min="1" max="200" value="25">
-            </label>
+            <div class="preview-box" id="events-active-box">
+              <div class="ev-box-head">
+                <span class="field-caption">当前进行中活动（点击选定单个目标）</span>
+                <span class="ring-slot-hint" id="ev-sort-hint">按剩余次数与截止排序</span>
+              </div>
+              <ul class="preview-list ev-pick-list" id="events-active-list">
+                <li><span class="ring-empty-tip">进游戏后自动检测当前开放活动</span></li>
+              </ul>
+            </div>
+
+            <div class="ev-plan-card" id="events-plan-card">
+              <div class="ev-plan-head">
+                <strong class="ev-plan-title" id="ev-selected-title">未选定活动</strong>
+                <span class="ev-scope-tag" id="ev-selected-scope">仅本次生效 · 不改平时设置</span>
+              </div>
+
+              <div id="ev-budokai-jump-box" class="ev-budokai-jump" hidden>
+                <span>所选活动为武斗会 / 积分战，需在专属面板查看剩余挑战、最高分与加分词条。</span>
+                <button type="button" class="primary-btn compact-primary" id="btn-ev-goto-budokai">前往武斗会面板</button>
+              </div>
+
+              <div class="field-grid compact ev-param-grid" id="ev-param-grid">
+                <label title="本次点击「活动每日限次关」最多累计扫荡次数">
+                  <span>限次关最多扫（次）</span>
+                  <input id="ev-daily-max" type="number" min="1" max="99" value="15">
+                </label>
+                <label title="仅对本次活动限次扫荡生效，留足指定 AP 不消耗">
+                  <span>本次 AP 预留</span>
+                  <input id="ev-ap-reserve" type="number" min="0" max="9999" value="0">
+                </label>
+                <label class="check-line wide" title="开启后允许消耗已有扫荡券扫荡需券限次关（自动核验扫荡券库存）">
+                  <input type="checkbox" id="ev-allow-tickets">
+                  <span id="ev-ticket-label">允许使用扫荡券（自动核验库存）</span>
+                </label>
+                <label title="本次点击「活动箱子抽取」最多抽取次数">
+                  <span>本次抽箱上限（抽）</span>
+                  <input id="ev-box-max" type="number" min="1" max="9999" value="100">
+                </label>
+                <label class="check-line" title="默认关闭以防误重置未搬空的活动箱；勾选后抽空大奖可自动重置下一箱">
+                  <input type="checkbox" id="ev-box-reset">
+                  <span>允许自动重置箱子</span>
+                </label>
+              </div>
+
+              <div class="ev-estimate-bar" id="events-plan-summary">
+                选择上方活动后，所有按钮仅针对该活动执行，不跨活动混跑、不自动回退常驻。
+              </div>
+
+              <div class="field-grid compact" style="margin-top:8px;">
+                <button type="button" class="primary-btn" id="btn-ev-daily" style="padding:8px 10px;">⚡ 活动每日限次关</button>
+                <button type="button" class="secondary-run-btn" id="btn-ev-push" style="padding:8px 10px;">▶ 活动关卡推图</button>
+                <button type="button" class="secondary-run-btn" id="btn-ev-raid" style="padding:8px 10px;">⚔️ 活动 RAID 挂机</button>
+                <button type="button" class="secondary-run-btn" id="btn-ev-box" style="padding:8px 10px;">🎁 活动箱子抽取</button>
+                <button type="button" class="ghost-btn" id="btn-ev-boost-deck" style="padding:7px 10px;">⭐ 预选加成配队</button>
+                <button type="button" class="ghost-btn" id="btn-ev-tp" style="padding:7px 10px;">🧭 前往该活动大厅</button>
+              </div>
+            </div>
+
+            <div class="hint-box" style="margin-top:8px;">
+              按「账号 + 区服 + 所选活动 ID」独立执行：执行前自动复核活动开放状态与资源余量，不喝药、不花神绊石，随时可点上方「停止」。
+            </div>
           </div>
 
-          <div class="preview-box" id="mining-preview-box" hidden>
-            <span class="field-caption">待挖队列预览</span>
-            <ul class="preview-list" id="mining-preview-list"></ul>
+          <!-- Sub-panel: Score Attack / Budokai -->
+          <div id="subpanel-budokai" hidden>
+            <div class="mining-head-row">
+              <div class="mining-kpi">
+                <div class="kpi-cell">
+                  <span class="kpi-label">今日剩余次数</span>
+                  <strong class="kpi-val accent-crystal" id="sa-remain-cnt">-- 次</strong>
+                </div>
+                <div class="kpi-cell">
+                  <span class="kpi-label">当前关最高分</span>
+                  <strong class="kpi-val accent-gem" id="sa-best-score">--</strong>
+                </div>
+              </div>
+              <button class="ghost-btn" id="btn-scan-sa" title="刷新当前开放的个人/公会武斗会与次数">刷新</button>
+            </div>
+
+            <div class="master-actions">
+              <button class="primary-btn big-run" id="btn-run-sa" data-running="false">
+                <svg class="btn-ico ico-idle" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M4.5 3.3c0-.6.65-.96 1.15-.65l7.2 4.7a.77.77 0 0 1 0 1.3l-7.2 4.7c-.5.31-1.15-.05-1.15-.65V3.3z"/>
+                </svg>
+                <svg class="btn-ico ico-spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <path d="M8 2.2a5.8 5.8 0 1 1-4.6 2.3"/>
+                </svg>
+                <span class="btn-text">自动 FULL AUTO 出击</span>
+              </button>
+              <button class="secondary-run-btn" id="btn-sa-skip" title="已打出最高分的关卡直接一键扫荡今日剩余次数">一键扫荡</button>
+            </div>
+
+            <div class="field-grid compact">
+              <label class="wide">
+                <span>武斗会活动</span>
+                <select id="sa-event-select">
+                  <option value="0">点击上方「刷新」检测开放中的武斗会</option>
+                </select>
+              </label>
+
+              <label class="wide">
+                <span>目标期次关卡</span>
+                <select id="sa-stage-select">
+                  <option value="0">暂无开放关卡</option>
+                </select>
+              </label>
+
+              <label>
+                <span>出击编队策略</span>
+                <select id="sa-deck-strategy">
+                  <option value="counter">智能属性克制挑队</option>
+                  <option value="last">沿用主力编队</option>
+                  <option value="fixed">指定固定编队</option>
+                </select>
+              </label>
+
+              <label>
+                <span>自动挑战场数</span>
+                <input id="sa-max-battles" type="number" min="1" max="30" value="3">
+              </label>
+
+              <label class="wide" id="wrap-sa-deck-id" hidden>
+                <span>指定出击编队</span>
+                <select id="sa-deck-id" class="deck-select">
+                  <option value="0">主力编队</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="ring-install-section" id="sa-orders-box" hidden>
+              <div class="ring-section-head">
+                <span class="field-caption">个人武斗会加分词条（Order）</span>
+                <div class="deck-quick-bar" style="flex:0;">
+                  <button type="button" class="ghost-btn ring-install-btn" id="btn-sa-order-all">全选</button>
+                  <button type="button" class="ghost-btn ring-install-btn" id="btn-sa-order-clear">清空</button>
+                </div>
+              </div>
+              <ul class="ring-ability-list" id="sa-order-list"></ul>
+            </div>
+
+            <div class="hint-box">
+              覆盖个人武斗会 / 公会武斗会 / 积分战；严守红线，绝不碎石购买挑战次数或战败复活。
+            </div>
           </div>
         </div>
 
