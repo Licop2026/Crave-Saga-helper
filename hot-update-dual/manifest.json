@@ -1,0 +1,78 @@
+{
+  "region": "dual",
+  "version": "1.0.1",
+  "minAppVersion": "1.0.0",
+  "hardened": false,
+  "publishedAt": "2026-12-27T03:20:09.129Z",
+  "notes": [
+    "账号安全全面加固：全局神绊石余额熔断、Ed25519热更新数字签名校验、日志与通知隐私脱敏",
+    "定时托管安全暂停支持跨重启持久化与按账号槽位独立核实恢复",
+    "修复战斗结算与RAID求援/弹窗误判、台服日常与百科神绊技能显示问题"
+  ],
+  "files": {
+    "package.json": {
+      "sha256": "30a4026e6ca68e4a40b1fd86ac0bd4ef2182be23ebf002d92687f36f35547114",
+      "size": 282
+    },
+    "src/asset-cache.js": {
+      "sha256": "036a32c92f234b085a538dcb10d052049f14148bc3574c938aa237e9ac7909b7",
+      "size": 17894
+    },
+    "src/bootstrap.js": {
+      "sha256": "e55c80865be99807dc2deccb3b8e4ed0f55ca12b4438d02445893e8c84b9842d",
+      "size": 15160
+    },
+    "src/engine-bridge.js": {
+      "sha256": "ec07dde347162f13908ee3f7c01fb4ff4005e902547ce90cf60633a12dd73cf0",
+      "size": 377723
+    },
+    "src/i18n-dict.js": {
+      "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
+      "size": 22020
+    },
+    "src/main.js": {
+      "sha256": "17afa0426cafed21af47da0173526c324379dcf629a15875022a47378186d3cd",
+      "size": 192195
+    },
+    "src/preload.js": {
+      "sha256": "60150563f1efcf724cb787487df2cf2ac014cd5c8c8ee6723b0121c72a40d446",
+      "size": 6001
+    },
+    "src/region-config.js": {
+      "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
+      "size": 6438
+    },
+    "src/renderer/app.js": {
+      "sha256": "56c87823c2c90fccaa172785b88a102447bb972189542b44c082521555a7f282",
+      "size": 99502
+    },
+    "src/renderer/index.html": {
+      "sha256": "d1badb001aff07c1b91f825549d9c970e06fcff5ad51c77cfc73acba0787b3d0",
+      "size": 94196
+    },
+    "src/renderer/styles.css": {
+      "sha256": "32cf19825e49c859d6275864399c1ad801f8ec8ef8c968a35fbe6598d13ebf9a",
+      "size": 47124
+    },
+    "src/renderer/wiki.css": {
+      "sha256": "a9247f9fd3e1ced27afef4e4bb7362195c1427b6d7ffed359298fd38ab75857b",
+      "size": 17243
+    },
+    "src/renderer/wiki.html": {
+      "sha256": "9802c867d67e3a48ba6cb477f62077ae76970286f54cc3febdd056c1e00d109d",
+      "size": 6942
+    },
+    "src/renderer/wiki.js": {
+      "sha256": "49614b977f774651a1b546c824ed9f707297ee906fce703fd6957260ce544113",
+      "size": 56084
+    },
+    "src/updater.js": {
+      "sha256": "8006ba2b30b9718b2d614bb52dd2864b1daca16450841648c0919e1907b71ba5",
+      "size": 18058
+    },
+    "src/wiki-preload.js": {
+      "sha256": "5ad200e1cfadaa73f7ed4c51f1d8c77c76006c3f9a5cd60024d854883856637d",
+      "size": 1097
+    }
+  }
+}
