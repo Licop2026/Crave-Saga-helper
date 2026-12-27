@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T11:48:13.010Z",
+  "publishedAt": "2026-12-27T11:52:07.483Z",
   "notes": [
-    "优化热更新下载容错：文件校验不匹配时自动跨源切换并刷新最新更新清单重试，避免连续发版或 CDN 缓存同步期报错",
-    "优化活动箱子一键抽取功能，支持自动沿用游戏内已保存的大奖选择"
+    "修复自动推图开战时助战属性参数未传入导致的 options is not defined 报错",
+    "优化热更新下载容错：校验不匹配时自动跨源切换并刷新最新清单重试",
+    "优化活动箱子一键抽取：自动沿用游戏内已保存的大奖选择并自动换箱续抽"
   ],
   "files": {
     "package.json": {
-      "sha256": "d662bbcfcbf5cad9abd55f8ff51f9956e9fe9d2345e1b4044eb1c94eaaaa62b1",
+      "sha256": "8cf8e9c7dabe25898e9c3f7260f12384cdfc7a1fcbd52e6bb3b61c2ec7df6e8f",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -22,8 +23,8 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "a2769d32c18c100a8ac81167d4c55219c4879c71e06ab06186335410400eab98",
-      "size": 414175
+      "sha256": "b25f348c376c0aa91bbe87bb9fea64f27c65d9f6a0cf164d01bf24583bf2a2a1",
+      "size": 414295
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -46,7 +47,7 @@
       "size": 145208
     },
     "src/renderer/index.html": {
-      "sha256": "e5db425f850050ce71c202ba3eea08edf97cbc487444c5316c9f1e2a3a561078",
+      "sha256": "679d89c56a36f4a47039a1f13235090d81fa1712aa99a0d25d69cfdfb475cb69",
       "size": 108442
     },
     "src/renderer/styles.css": {

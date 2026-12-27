@@ -3124,6 +3124,7 @@
             isEvent: false,
             deckStrategy,
             fixedDeckId,
+            pushFriendAttr: options.pushFriendAttr,
             useApPotion,
             maxApPotions,
             GuestMasterUtils,
@@ -3246,6 +3247,7 @@
             isEvent: true,
             deckStrategy,
             fixedDeckId,
+            pushFriendAttr: options.pushFriendAttr,
             useApPotion,
             maxApPotions,
             GuestMasterUtils,
@@ -3273,6 +3275,7 @@
     isEvent,
     deckStrategy,
     fixedDeckId,
+    pushFriendAttr = 0,
     useApPotion,
     maxApPotions,
     GuestMasterUtils,
@@ -3339,7 +3342,7 @@
         (questModel && Array.isArray(questModel.friends) && questModel.friends.length > 0 && questModel.friends) ||
         (stageModel && Array.isArray(stageModel.friends) && stageModel.friends) ||
         [];
-      const friendAttr = Number(options.pushFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+      const friendAttr = Number(pushFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
       const friendChoice = pickBestFriendSummon(friendPool, friendAttr);
       const guestId = GuestMasterUtils && typeof GuestMasterUtils.resolveGuestIdByStageModel === 'function'
         ? GuestMasterUtils.resolveGuestIdByStageModel(stageModel) || 0
