@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.0.5</span>
+          <span id="ver-label">v1.0.6</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -534,7 +534,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.0.5（内置版）</span>
+          <span id="update-current-ver">当前：v1.0.6（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -779,7 +779,7 @@
               <button class="row-action single-run" data-run="battlePass">领奖</button>
             </li>
 
-            <li class="task-row" data-task="eventBoxGacha" title="仅消耗活动箱子币连续批量抽箱，大奖抽完自动重置下一箱（0 耗石）">
+            <li class="task-row" data-task="eventBoxGacha" title="仅消耗活动币。换箱时沿用游戏内已保存的同池大奖，无法匹配时暂停。">
               <input type="checkbox" id="chk-eventBoxGacha">
               <label for="chk-eventBoxGacha" class="task-name">活动箱子一键抽完</label>
               <span class="task-badge" id="badge-eventBoxGacha">可选</span>
@@ -1220,7 +1220,7 @@
                   <span>本次抽箱上限（抽）</span>
                   <input id="ev-box-max" type="number" min="1" max="9999" value="100">
                 </label>
-                <label class="check-line" title="默认关闭以防误重置未搬空的活动箱；勾选后抽空大奖可自动重置下一箱">
+                <label class="check-line" title="抽完大奖后允许换箱。请先在游戏内保存大奖选择，同一奖池可自动续抽。">
                   <input type="checkbox" id="ev-box-reset">
                   <span>允许自动重置箱子</span>
                 </label>

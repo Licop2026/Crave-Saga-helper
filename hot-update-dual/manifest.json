@@ -1,17 +1,16 @@
 {
   "region": "dual",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T11:24:29.902Z",
+  "publishedAt": "2026-12-27T11:38:23.893Z",
   "notes": [
-    "修复活动箱子抽取触发「资料不一致，移动到标题画面」问题：改用游戏原生 EventBoxGachaViewModel 批次与费用计算",
-    "正确区分单箱连抽与跨箱连抽，未选本箱大奖时暂停抽取",
-    "抽后校验剩余库存、重置后校验箱号更新，接口或数据异常时立即安全停手"
+    "优化活动箱子一键抽取功能，支持自动沿用游戏内已保存的大奖选择，自动换箱并持续抽取，减少反复手动选择大奖的操作",
+    "若奖池发生变化、保存的奖励不存在或选择结果异常将自动暂停，防止选错奖励"
   ],
   "files": {
     "package.json": {
-      "sha256": "8a80f5f6b9593349955bff8943d155d1b24426c0f88cccada3fc42e916fce412",
+      "sha256": "3cf652271a170045931fe77d9a488570b5422dd2b71cd188c024694b8d35a8cf",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -23,8 +22,8 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "184941eca6a21b875b33104ff2905f7bcbb57a4bbc44011847cd52258d3577ce",
-      "size": 411637
+      "sha256": "a2769d32c18c100a8ac81167d4c55219c4879c71e06ab06186335410400eab98",
+      "size": 414175
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -47,8 +46,8 @@
       "size": 145208
     },
     "src/renderer/index.html": {
-      "sha256": "a530e0ce7f99bcda671e33375bdc2e1a12e738d2057d0c224e1a8aed398a623b",
-      "size": 108435
+      "sha256": "77970c32a2796c2344403ef75041eb09678e86f447d4156dafbb87fe3de5e477",
+      "size": 108442
     },
     "src/renderer/styles.css": {
       "sha256": "555c9db9c4013034eb238ff4c204f0048c642031e9d9b203e0ebac181806c9b2",

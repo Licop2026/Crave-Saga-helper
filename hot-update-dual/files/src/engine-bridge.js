@@ -6503,6 +6503,23 @@
     };
   }
 
+  // Follow the client's saved choice only within its configured repeat lineup.
+  // An index by itself is not a reward identity across different pools.
+  function savedBoxTarget(utils, master, model, session, id, box, saveFlag) {
+    if (session.isSaveTarget !== (saveFlag ?? 1) && session.isSaveTarget !== true) return null;
+    const index = session.targetIndex;
+    if (!Number.isSafeInteger(index) || index <= 0) return null;
+    const lineup = master.getResetLineupId?.();
+    if (!Number.isSafeInteger(lineup) || lineup <= 0 ||
+        utils.getEventGachaBoxMainMaster?.(id, box)?.getLineupId() !== lineup) return null;
+    const order = model.getNonSelectResetTargetOrder?.();
+    if (!Number.isSafeInteger(order) || order < 0) return null;
+    const choices = utils.getEventGachaBoxSelectResetTargetMasters?.(id, box, order);
+    if (!Array.isArray(choices) ||
+        choices.filter(choice => choice.getIndex() === index).length !== 1) return null;
+    return { order, index };
+  }
+
   async function runEventBoxGacha(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
@@ -6555,6 +6572,7 @@
       const key = type + ':' + item;
       const request = (fn, ...args) => withTimeout(callCb(fn, eventGachaService, id, ...args), 20000, '活动箱子');
       let data = await request(eventGachaService.getData);
+      let selectedBox = 0;
       for (let step = 0; ; step++) {
         if (step >= 120) return halt('已达本轮操作上限，请核对剩余库存');
         if (stopRequested || draws >= maxDraws) break;
@@ -6576,7 +6594,32 @@
         let model, reset, multi, count, cost, owned;
         try {
           model = new BoxModel(data);
-          if (!model.isFixedResetTarget()) return halt('请先在游戏内选择本箱大奖，再继续抽取');
+          if (!model.isFixedResetTarget()) {
+            if (selectedBox === box) return halt('本箱大奖选择未确认，已停止，请在游戏内核对');
+            const choice = savedBoxTarget(EventGachaMasterUtils, master, model, session, id, box,
+              GameConst.BOX_GACHA_RESET_TARGET?.SAVE);
+            if (!choice || typeof eventGachaService.selectResetTarget !== 'function') {
+              return halt('本箱无法沿用已保存的大奖。请在游戏内选择大奖并开启保存选项，再继续抽取');
+            }
+            const coins = ItemUtils.getItemCountByTypeAndId(type, item);
+            if (!Number.isSafeInteger(coins) || Math.min(coins, balances.get(key) ?? coins) < unit) break;
+            if (stopRequested) break;
+            selectedBox = box;
+            let chosen;
+            try {
+              chosen = await request(eventGachaService.selectResetTarget, box, choice.order, choice.index);
+            } catch {
+              return halt('大奖选择请求未确认，已停止，请在游戏内核对');
+            }
+            if (stopRequested) break;
+            const confirmed = chosen?.eventBoxGachaSession;
+            if (!confirmed || Number(confirmed.eventId) !== id || Number(confirmed.currentBoxNo) !== box ||
+                (confirmed.targetIndex != null && confirmed.targetIndex !== choice.index)) {
+              return halt('大奖选择结果与当前箱池不符，已停止，请在游戏内核对');
+            }
+            data = chosen;
+            continue; // Revalidate the returned inventory and fixed target before drawing.
+          }
           reset = allowReset && model.isResettable() === true;
           if (!reset && !left) {
             if (!allowReset) return halt('当前箱已抽空，未开启自动重置');
