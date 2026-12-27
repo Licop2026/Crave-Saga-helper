@@ -2772,10 +2772,13 @@ function renderWeaponQuestPanel(state) {
       list.append(tip);
     }
     if (typeof IntersectionObserver !== 'undefined') {
-      weaponImages = new IntersectionObserver(items => {
-        for (const entry of items) if (entry.isIntersecting && entry.target.isConnected) {
-          weaponImages.unobserve(entry.target);
-          loadRingAvatar(entry.target, null, entry.target.dataset.src);
+      // The image is hidden until loaded. Observe its visible, fixed-size frame instead.
+      weaponImages = new IntersectionObserver((items, observer) => {
+        for (const {target, isIntersecting} of items) {
+          if (!isIntersecting || !target.isConnected) continue;
+          observer.unobserve(target);
+          const img = target.querySelector('img');
+          if (img) loadRingAvatar(img, null, img.dataset.src);
         }
       }, {root:list,rootMargin:'80px'});
     }
@@ -2808,11 +2811,15 @@ function renderWeaponQuestPanel(state) {
       badge.className = 'wq-avatar';
       badge.textContent = (a.displayName || a.name || a.attr || '角').slice(0,1);
       avatar.hidden = true;
+      avatar.addEventListener('error', () => {
+        avatar.hidden = true;
+        ringAvatarCache.delete(a.icon);
+      });
       badge.append(avatar);
       row.append(check,badge,info);
       list.append(row);
       if (a.icon) {
-        if (weaponImages) weaponImages.observe(avatar);
+        if (weaponImages) weaponImages.observe(badge);
         else loadRingAvatar(avatar,null,a.icon);
       }
     }

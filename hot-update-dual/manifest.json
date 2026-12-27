@@ -1,17 +1,15 @@
 {
   "region": "dual",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T15:06:54.924Z",
+  "publishedAt": "2026-12-27T15:20:01.815Z",
   "notes": [
-    "新增专武碎片自动扫荡功能：进入页面自动读取角色、点击卡片/头像多选、支持属性筛选/智能筛选未兑换且不足100片、99片库存上限与AP/药水/扫荡券保护",
-    "百科新增「专武碎片」页签并全面升级角色详情页：默认放大至958px双栏布局，修复长技能文本压缩立绘问题，支持滚动技能时立绘常驻与点击放大",
-    "同步修复日服独有角色翻译补全、完整立绘加载、首次挑战误跳过、扫荡确认判定及切号清空选人防串号"
+    "修复专武碎片角色列表头像懒加载未触发问题：改为监听头像框可见区域，首通/扫荡模式与滚动列表头像正常显示"
   ],
   "files": {
     "package.json": {
-      "sha256": "127bd453a46441885184cb0ac0b117eb35f4791ac88b7e4bb652ab4cae000c9b",
+      "sha256": "54a8f5793040c87c34dd4704e7379c95248de66c580b34cfe123fb44c9ee764e",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -43,11 +41,11 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "2d6b739ec17cc66827f8edc25a8795d23a0194f98780e6b283e75bf811fed895",
-      "size": 157214
+      "sha256": "af1d0cc540d17336ebad28e8eb52e6f8535d3e1e8145bed8027c6b58429968d6",
+      "size": 157503
     },
     "src/renderer/index.html": {
-      "sha256": "eff01882dde47f54494d4492df3fbe6f7afc57c373a1eb1aa7e3f86899b8a726",
+      "sha256": "cc73f6081b0c17ef234d9259a8baecdfdf11f7396062c7fae2ca80ecc493a3a8",
       "size": 112244
     },
     "src/renderer/styles.css": {
