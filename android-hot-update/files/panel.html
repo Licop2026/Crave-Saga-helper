@@ -151,10 +151,13 @@
     .field-label { font-size: 13px; color: var(--text); }
     .field-sub { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
 
-    select {
+    select, input[type="number"] {
       background: var(--bg-elev); color: var(--text);
       border: 1px solid var(--border); border-radius: 8px;
       padding: 6px 9px; font-size: 13px; min-width: 118px;
+    }
+    input[type="number"].num-input {
+      min-width: 78px; width: 84px; text-align: center; font-weight: 700;
     }
 
     .pill-group { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -232,7 +235,7 @@
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊日服助手 v3.0.3</span>
+        <span class="brand" id="brand-title">神绊日服助手 v3.0.5</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -241,7 +244,7 @@
     <div class="status-strip">
       <div class="stat"><span class="stat-k">当前场景</span><span class="stat-v" id="st-scene">-</span></div>
       <div class="stat"><span class="stat-k">体力 AP</span><span class="stat-v cyan" id="st-ap">-</span></div>
-      <div class="stat"><span class="stat-k">救援 BP</span><span class="stat-v cyan" id="st-bp">-</span></div>
+      <div class="stat"><span class="stat-k">救援 RP</span><span class="stat-v cyan" id="st-bp">-</span></div>
       <div class="stat"><span class="stat-k">神绊石</span><span class="stat-v gold" id="st-gem">-</span></div>
     </div>
 
@@ -272,9 +275,13 @@
         <div class="card">
           <div class="card-title">日常补充设置</div>
           <label class="switch-row">
-            <span>日常训练自动吃 AP 药<span class="field-sub">最多 5 瓶，绝不花神绊石</span></span>
+            <span>日常训练自动吃 AP 药<span class="field-sub">绝不花神绊石</span></span>
             <input type="checkbox" id="opt-dailyUseApPotion" />
           </label>
+          <div class="field-row">
+            <span class="field-label">本次日常 AP 药累计上限（瓶）<span class="field-sub">整轮日常最多消耗此瓶数，可自定义</span></span>
+            <input type="number" class="num-input" id="opt-maxApPotions" min="1" max="999" value="5" />
+          </div>
         </div>
 
         <div class="safe-note">
@@ -346,15 +353,35 @@
         </div>
 
         <div class="card">
-          <div class="card-title">药水与求援</div>
+          <div class="card-title">救援进房过滤（防进残血/满员车）</div>
+          <div class="field-row">
+            <span class="field-label">进房人数上限（低于 X 人）<span class="field-sub">填 0 表示不限；如填 5 仅进 0~4 人房</span></span>
+            <input type="number" class="num-input" id="opt-raidMaxMembers" min="0" max="30" value="0" />
+          </div>
+          <div class="field-row">
+            <span class="field-label">最低 Boss 血量（高于 X%）<span class="field-sub">填 0 表示不限；如填 50 仅进 ≥50% 血量房</span></span>
+            <input type="number" class="num-input" id="opt-raidMinHpPct" min="0" max="100" value="0" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">药水与求援（本次挂机全程累计上限，绝不碎石）</div>
           <label class="switch-row">
-            <span>自动吃 BP 药（上限 5 瓶）</span>
+            <span>自动吃 RP 药</span>
             <input type="checkbox" id="opt-raidUseBpPotion" />
           </label>
+          <div class="field-row">
+            <span class="field-label">本次挂机 RP 药累计上限（瓶）<span class="field-sub">从开始到停止累计最多喝此瓶数，可自定义</span></span>
+            <input type="number" class="num-input" id="opt-raidMaxBpPotions" min="1" max="999" value="10" />
+          </div>
           <label class="switch-row">
-            <span>自发自动吃 AP 药（上限 3 瓶）</span>
+            <span>自发自动吃 AP 药</span>
             <input type="checkbox" id="opt-raidUseApPotion" />
           </label>
+          <div class="field-row">
+            <span class="field-label">本次挂机 AP 药累计上限（瓶）<span class="field-sub">从开始到停止累计最多喝此瓶数，可自定义</span></span>
+            <input type="number" class="num-input" id="opt-raidMaxApPotions" min="1" max="999" value="5" />
+          </div>
           <label class="switch-row">
             <span>进场自动发救援请求</span>
             <input type="checkbox" id="opt-raidAutoRescue" />
@@ -384,9 +411,13 @@
             </select>
           </div>
           <label class="switch-row">
-            <span>体力不足自动吃 AP 药（上限 5 瓶）</span>
+            <span>体力不足自动吃 AP 药</span>
             <input type="checkbox" id="opt-pushUseApPotion" />
           </label>
+          <div class="field-row">
+            <span class="field-label">本次推图 AP 药累计上限（瓶）</span>
+            <input type="number" class="num-input" id="opt-pushMaxApPotions" min="1" max="999" value="10" />
+          </div>
           <button class="primary-btn" id="btn-run-push" style="margin-top:8px;margin-bottom:0;">开始自动推图</button>
         </div>
 
@@ -463,7 +494,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.3</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.5</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -534,17 +565,20 @@
         raidCategory: 'auto',
         raidMode: 'rescue',
         raidRescueSource: 'all',
+        raidMaxMembers: 0,
+        raidMinHpPct: 0,
         raidMaxBattles: 20,
         raidSwitchTurn: 0,
         raidDifficulties: [20, 30, 40, 41, 50, 60],
         raidUseBpPotion: true,
-        raidMaxBpPotions: 5,
+        raidMaxBpPotions: 10,
         raidUseApPotion: true,
-        raidMaxApPotions: 3,
+        raidMaxApPotions: 5,
         raidAutoRescue: true,
         pushTarget: 'main_normal',
         pushMaxStages: 15,
         pushUseApPotion: true,
+        pushMaxApPotions: 10,
         miningLimit: 25,
         deckStartId: 0,
       },
@@ -598,17 +632,23 @@
     function syncFormFromConfig() {
       renderDailyTasks();
       $('opt-dailyUseApPotion').checked = Boolean(config.options.dailyUseApPotion);
+      $('opt-maxApPotions').value = String(config.options.maxApPotions || 5);
       $('opt-raidCategory').value = config.options.raidCategory || 'auto';
       $('opt-raidMode').value = config.options.raidMode || 'rescue';
       $('opt-raidRescueSource').value = config.options.raidRescueSource || 'all';
+      $('opt-raidMaxMembers').value = String(config.options.raidMaxMembers || 0);
+      $('opt-raidMinHpPct').value = String(config.options.raidMinHpPct || 0);
       $('opt-raidMaxBattles').value = String(config.options.raidMaxBattles || 20);
       $('opt-raidSwitchTurn').value = String(config.options.raidSwitchTurn || 0);
       $('opt-raidUseBpPotion').checked = config.options.raidUseBpPotion !== false;
+      $('opt-raidMaxBpPotions').value = String(config.options.raidMaxBpPotions || 10);
       $('opt-raidUseApPotion').checked = config.options.raidUseApPotion !== false;
+      $('opt-raidMaxApPotions').value = String(config.options.raidMaxApPotions || 5);
       $('opt-raidAutoRescue').checked = config.options.raidAutoRescue !== false;
       $('opt-pushTarget').value = config.options.pushTarget || 'main_normal';
       $('opt-pushMaxStages').value = String(config.options.pushMaxStages || 15);
       $('opt-pushUseApPotion').checked = config.options.pushUseApPotion !== false;
+      $('opt-pushMaxApPotions').value = String(config.options.pushMaxApPotions || 10);
       $('opt-miningLimit').value = String(config.options.miningLimit || 25);
       $('opt-deckStartId').value = String(config.options.deckStartId || 0);
       $('opt-keepScreenOn').checked = config.keepScreenOn !== false;
@@ -787,18 +827,30 @@
     }
 
     // Config bindings
+    const clampInt = (v, min, max, fallback) => {
+      const n = parseInt(v, 10);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(min, Math.min(max, n));
+    };
+
     $('opt-dailyUseApPotion').addEventListener('change', (e) => { config.options.dailyUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-maxApPotions').addEventListener('change', (e) => { config.options.maxApPotions = clampInt(e.target.value, 1, 999, 5); e.target.value = String(config.options.maxApPotions); saveConfig(); });
     $('opt-raidCategory').addEventListener('change', (e) => { config.options.raidCategory = e.target.value; saveConfig(); });
     $('opt-raidMode').addEventListener('change', (e) => { config.options.raidMode = e.target.value; saveConfig(); });
     $('opt-raidRescueSource').addEventListener('change', (e) => { config.options.raidRescueSource = e.target.value; saveConfig(); });
+    $('opt-raidMaxMembers').addEventListener('change', (e) => { config.options.raidMaxMembers = clampInt(e.target.value, 0, 30, 0); e.target.value = String(config.options.raidMaxMembers); saveConfig(); });
+    $('opt-raidMinHpPct').addEventListener('change', (e) => { config.options.raidMinHpPct = clampInt(e.target.value, 0, 100, 0); e.target.value = String(config.options.raidMinHpPct); saveConfig(); });
     $('opt-raidMaxBattles').addEventListener('change', (e) => { config.options.raidMaxBattles = Number(e.target.value) || 20; saveConfig(); });
     $('opt-raidSwitchTurn').addEventListener('change', (e) => { config.options.raidSwitchTurn = Number(e.target.value) || 0; saveConfig(); });
     $('opt-raidUseBpPotion').addEventListener('change', (e) => { config.options.raidUseBpPotion = e.target.checked; saveConfig(); });
+    $('opt-raidMaxBpPotions').addEventListener('change', (e) => { config.options.raidMaxBpPotions = clampInt(e.target.value, 1, 999, 10); e.target.value = String(config.options.raidMaxBpPotions); saveConfig(); });
     $('opt-raidUseApPotion').addEventListener('change', (e) => { config.options.raidUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-raidMaxApPotions').addEventListener('change', (e) => { config.options.raidMaxApPotions = clampInt(e.target.value, 1, 999, 5); e.target.value = String(config.options.raidMaxApPotions); saveConfig(); });
     $('opt-raidAutoRescue').addEventListener('change', (e) => { config.options.raidAutoRescue = e.target.checked; saveConfig(); });
     $('opt-pushTarget').addEventListener('change', (e) => { config.options.pushTarget = e.target.value; saveConfig(); });
     $('opt-pushMaxStages').addEventListener('change', (e) => { config.options.pushMaxStages = Number(e.target.value) || 15; saveConfig(); });
     $('opt-pushUseApPotion').addEventListener('change', (e) => { config.options.pushUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-pushMaxApPotions').addEventListener('change', (e) => { config.options.pushMaxApPotions = clampInt(e.target.value, 1, 999, 10); e.target.value = String(config.options.pushMaxApPotions); saveConfig(); });
     $('opt-miningLimit').addEventListener('change', (e) => { config.options.miningLimit = Number(e.target.value) || 25; saveConfig(); });
 
     $('opt-cnPatchEnabled').addEventListener('change', (e) => {
@@ -859,7 +911,7 @@
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '3.0.3';
+          const v = init.runtime.version || '3.0.5';
           $('brand-title').textContent = `神绊日服助手 v${v}`;
           $('rt-version').textContent = `v${v}`;
           $('rt-mode').textContent = init.runtime.usingHotUpdate
