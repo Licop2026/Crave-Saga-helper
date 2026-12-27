@@ -2777,7 +2777,7 @@ function renderWeaponQuestPanel(state) {
     const entries = ov?.areas || [];
     $('weapon-areas-cnt').textContent = ov ? entries.length + ' 个' : '--';
     weaponRows = entries.filter(a => {
-      if (!a.unitId || !a.equipmentId || (attr && attr !== a.attrCode)) return false;
+      if (!a.unitId || !a.equipmentId || a.owned !== true || (attr && attr !== a.attrCode)) return false;
       if (!first && (!Number.isInteger(a.count) || a.count >= 100 || (!includeExchanged && a.exchanged !== false))) return false;
       return a.stages.some(s => s.cleared !== first && s.playable && s.remainCount !== null && s.remainCount !== 0);
     });

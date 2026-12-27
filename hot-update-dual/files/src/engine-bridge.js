@@ -10078,7 +10078,8 @@
   }
 
   function weaponSelected(row, options, first = false) {
-    if (!row || !options.targets.some(t => t.areaId === row.areaId && t.unitId === row.unitId && t.equipmentId === row.equipmentId)) return false;
+    if (!row || row.owned !== true) return false;
+    if (!options.targets.some(t => t.areaId === row.areaId && t.unitId === row.unitId && t.equipmentId === row.equipmentId)) return false;
     return first || (row.count !== null && row.count < 100 && (options.includeExchanged === true || row.exchanged === false));
   }
 
@@ -10141,6 +10142,8 @@
     for (const area of areas) {
       const areaId = Number(safeCall(area, 'getAreaId', 0));
       const areaName = String(safeCall(area, 'getName', `武器区域 #${areaId}`) || '');
+      const row = rows.get(areaId);
+      const areaOwned = row && row.unitId ? row.owned === true : true;
       const stages = weaponStages(core, areaId)
         .map((st) => {
           const sid = Number(safeCall(st, 'getStageId', 0));
@@ -10151,7 +10154,7 @@
             : 1;
           const apCost = Math.ceil(Number(safeCall(st, 'getStamina', 0)) * (rate !== undefined ? rate : 1));
           const stageRemain = weaponRemaining(core, questModel, st);
-          const playable = weaponPlayable(questModel, sid);
+          const playable = areaOwned && weaponPlayable(questModel, sid);
           const dropRid = Number(safeCall(st, 'getDropRewardId', 0) || safeCall(st, 'getRewardId', 0) || (st._data && (st._data.dropRewardId || st._data.rewardId)) || 0);
           const drops = dropRid ? dropsByRewardId.get(dropRid) || [] : [];
           return {
@@ -10247,6 +10250,7 @@
     for (const area of areas) {
       const aid = Number(safeCall(area, 'getAreaId', 0));
       const row = rows.get(aid);
+      if (row && row.unitId && row.owned !== true) continue;
       if (selected && !weaponSelected(row, options)) continue;
       if (targetAreaId > 0 && aid !== targetAreaId) continue;
       const areaName = String(safeCall(area, 'getName', `武器区域 #${aid}`) || '');
