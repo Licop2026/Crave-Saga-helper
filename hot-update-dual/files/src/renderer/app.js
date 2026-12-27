@@ -322,6 +322,12 @@ function renderBadge(taskKey, state) {
     badgeEl.dataset.tone = 'done';
     return;
   }
+  const pendingLabel = { partial: '部分完成', needs_selection: '待选大奖', unconfirmed: '待核实', stopped: '已停止' }[runStatus];
+  if (pendingLabel) {
+    badgeEl.textContent = pendingLabel;
+    badgeEl.dataset.tone = 'highlight';
+    return;
+  }
   if (runStatus === 'failed') {
     badgeEl.textContent = '失败';
     badgeEl.dataset.tone = 'error';
@@ -981,6 +987,11 @@ function renderRingAbilityList(overview, busy) {
   listEl.replaceChildren(...rows);
 }
 
+function resolveRingBook(books, savedKey) {
+  if (savedKey) return books.find(b => `${b.itemType}:${b.itemId}` === savedKey);
+  return books.find(b => b.count > 0) || books[0];
+}
+
 function renderRingPanel(state) {
   const opts = state.config.options || {};
   const busy = Boolean(state.runningState && state.runningState.running);
@@ -1033,13 +1044,8 @@ function renderRingPanel(state) {
         const key = `${b.itemType}:${b.itemId}`;
         bookSel.add(new Option(`[${b.groupLabel}] ${b.name}（余 ${b.count}）`, key));
       }
-      const preferred = opts.ringBookKey
-        ? opts.ringBookKey
-        : (() => {
-            const firstOwned = books.find((b) => b.count > 0) || books[0];
-            return firstOwned ? `${firstOwned.itemType}:${firstOwned.itemId}` : '';
-          })();
-      bookSel.value = preferred;
+      const preferred = resolveRingBook(books, opts.ringBookKey);
+      bookSel.value = preferred ? `${preferred.itemType}:${preferred.itemId}` : opts.ringBookKey;
     }
   }
 
@@ -2022,12 +2028,12 @@ $('btn-dmm-login').addEventListener('click', () => {
   $('btn-proxy').dataset.active = 'false';
 });
 $('btn-logout-relogin').addEventListener('click', async () => {
-  const activeSlot = getActiveSlotFromConfig(latestState && latestState.config);
-  const ed = getSlotEdition(activeSlot);
-  const edName = ed === 'tw' ? 'EROLABS' : 'DMM / FANZA';
+  const { slotId: activeSlot, region, edition } = captureActiveDeckTargetContext();
+  const edName = region === 'tw' ? 'EROLABS' : 'DMM / FANZA';
   const ok = window.confirm(`确定要退出「账号 ${activeSlot}」的当前 ${edName} 登录态并重新登录吗？（多开模式下不会影响其他账号）`);
   if (!ok) return;
-  await window.helperApi.logoutRelogin();
+  const result = await window.helperApi.logoutRelogin(activeSlot, edition);
+  if (!result?.ok) return window.alert(result?.error || '退出失败，请重新确认账号');
   $('proxy-drawer').hidden = true;
   $('btn-proxy').dataset.active = 'false';
 });
@@ -2255,22 +2261,33 @@ $('btn-scan-stories').addEventListener('click', () => window.helperApi.scanStori
 $('btn-run-ring-draw').addEventListener('click', async () => {
   if (actionModalBusy) return;
   const opts = (latestState && latestState.config && latestState.config.options) || {};
-  const books = (latestState && latestState.ringOverview && latestState.ringOverview.books) || [];
-  const selBook = books.find((b) => `${b.itemType}:${b.itemId}` === opts.ringBookKey) || books[0];
-  const bookKey = opts.ringBookKey || '';
+  const ctx = captureActiveDeckTargetContext();
+  const overview = latestState?.ringOverview;
+  const unitType = opts.ringUnitType || 'character';
+  const savedKey = opts.ringBookKey || '';
+  const book = resolveRingBook(overview?.books || [], savedKey);
+  if (!ctx.accountKey || !book || (overview.unitType && overview.unitType !== unitType)) {
+    return window.alert('无法确认当前账号或洗练书，请刷新后重新选择。');
+  }
+  const bookKey = `${book.itemType}:${book.itemId}`;
+  if ($('opt-ringBookKey').value !== bookKey || !Number.isSafeInteger(book.count) || book.count <= 0) {
+    return window.alert('洗练书选择已变化或库存不足，请刷新后重新选择。');
+  }
+  const confirmed = {
+    bookKey, savedKey, unitType, accountKey: ctx.accountKey, bookCount: book.count,
+    batchSize: opts.ringBatchSize ?? 50,
+    maxDraws: opts.ringMaxDraws ?? 100,
+    drawAll: Boolean(opts.ringDrawAll),
+  };
   const ok = await openActionPreviewModal(
     'ringDraw',
-    {
-      bookName: selBook ? selBook.name : '当前选中洗练书',
-      bookCount: selBook ? selBook.count : '--',
-      batchSize: opts.ringBatchSize ?? 50,
-      maxDraws: opts.ringMaxDraws ?? 100,
-      drawAll: Boolean(opts.ringDrawAll),
-    },
-    { checkBookKey: bookKey }
+    { bookName: book.name, bookCount: book.count, batchSize: confirmed.batchSize,
+      maxDraws: confirmed.maxDraws, drawAll: confirmed.drawAll },
+    { checkBookKey: savedKey }
   );
   if (!ok) return;
-  window.helperApi.runRingDraw();
+  const result = await window.helperApi.runRingDraw(ctx.slotId, confirmed);
+  if (!result?.ok) window.alert(result?.error || '洗练未执行，请刷新后重试');
 });
 $('btn-scan-ring').addEventListener('click', () => {
   const unitType = $('opt-ringUnitType') ? $('opt-ringUnitType').value : 'character';

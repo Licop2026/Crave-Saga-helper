@@ -1,17 +1,16 @@
 {
   "region": "dual",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T11:52:07.483Z",
+  "publishedAt": "2026-12-27T12:09:13.417Z",
   "notes": [
-    "修复自动推图开战时助战属性参数未传入导致的 options is not defined 报错",
-    "优化热更新下载容错：校验不匹配时自动跨源切换并刷新最新清单重试",
-    "优化活动箱子一键抽取：自动沿用游戏内已保存的大奖选择并自动换箱续抽"
+    "修复 7 项安全与稳定性问题：急停逐次检查防止继续改队/耗材、仅升级与批量洗练实时账号防串号校验、洗练预览与实际用书及库存统一核对",
+    "修复六属性建队目标校验防误覆盖、活动加成队按实际站位锁位、退出重登支持全部四个登录入口，以及抽箱中断准确区分部分完成/待选大奖/待核实状态"
   ],
   "files": {
     "package.json": {
-      "sha256": "8cf8e9c7dabe25898e9c3f7260f12384cdfc7a1fcbd52e6bb3b61c2ec7df6e8f",
+      "sha256": "9d02f99a509cd8e1f8894c7fb97664b7cad0ed08c16683b5f1c62a36b13a64c1",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -23,31 +22,31 @@
       "size": 15160
     },
     "src/engine-bridge.js": {
-      "sha256": "b25f348c376c0aa91bbe87bb9fea64f27c65d9f6a0cf164d01bf24583bf2a2a1",
-      "size": 414295
+      "sha256": "b9bd155a9828ffa6928269e88e326b6ce4d6cc72d9d856e9ecdfb39fe5999420",
+      "size": 417693
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "f6b657a4d0197e0bee2c8655d91eb40ee0655f7ffc5fbf10062b41aae9c11c2a",
-      "size": 218372
+      "sha256": "a0b0f639b156cce4da8f8e6fb63fd281c4e68c54490424be06b750cb3f696f3d",
+      "size": 221551
     },
     "src/preload.js": {
-      "sha256": "e64a14d9763bafa85b74740cc3d0996795b8ad2b66d532eb0330def209f2130a",
-      "size": 7125
+      "sha256": "31115cb70a2228ef210335823ebe4751d37b55fd745b50f7fb6ea3d2f7381dca",
+      "size": 7165
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "247ec551e37d148efb79157492ae3eb0ceb24e6dc7ef790974daac0b1e762fc8",
-      "size": 145208
+      "sha256": "b30fb70b0fdc600e201f362dc10ebac37239bfe552cef37baf02d95108f8ff73",
+      "size": 146338
     },
     "src/renderer/index.html": {
-      "sha256": "679d89c56a36f4a47039a1f13235090d81fa1712aa99a0d25d69cfdfb475cb69",
+      "sha256": "04778c01671bf32b8c33fbca9000f6ca82ec8a33510a468009f875999f633f80",
       "size": 108442
     },
     "src/renderer/styles.css": {

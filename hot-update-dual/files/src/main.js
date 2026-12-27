@@ -2109,12 +2109,13 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-async function execInEngine(slotId, expression) {
+async function execInEngine(slotId, expression, beforeDispatch) {
   const frame = findGameClientFrame(slotId);
   if (!frame) {
     throw new Error(`账号 ${slotId} 尚未检测到 ${getEditionLabel(slotId)} 游戏画面，请先在对应窗口登录并进入游戏。`);
   }
   await ensureEngineBridgeInjected(frame);
+  if (beforeDispatch) beforeDispatch();
   return frame.executeJavaScript(expression, true);
 }
 
@@ -2756,7 +2757,11 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
         });
         const result = await execInEngine(slotId, `window.__CS_HELPER__.runTask(${JSON.stringify(key)}, ${payload})`);
         consecutiveErrors = 0;
-        if (result && result.status === 'done') {
+        if (key === 'eventBoxGacha' && ['partial', 'needs_selection', 'unconfirmed', 'stopped'].includes(result?.status)) {
+          rs.taskStatuses[key] = result.status;
+          addLog('warn', `${title}：${result.summary}`, slotId);
+          if (result.details) addLog('info', `└ 明细：${result.details}`, slotId);
+        } else if (result && result.status === 'done') {
           rs.taskStatuses[key] = 'done';
           recordDailyStat({ dailyTasksDone: 1 });
           addLog('success', `${title}：${result.summary}`, slotId);
@@ -2806,13 +2811,19 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
       let doneCount = 0;
       let skipCount = 0;
       let failCount = 0;
+      let pendingCount = 0;
       for (const k of execKeys) {
         const st = rs.taskStatuses[k];
         if (st === 'done') doneCount++;
         else if (st === 'failed') failCount++;
+        else if (['partial', 'needs_selection', 'unconfirmed', 'stopped'].includes(st)) pendingCount++;
         else skipCount++;
       }
-      if (failCount > 0 && doneCount === 0 && skipCount === 0) {
+      if (pendingCount) {
+        const summary = `完成 ${doneCount} 项，跳过 ${skipCount} 项，失败 ${failCount} 项，待处理 ${pendingCount} 项，请查看执行记录`;
+        addLog('warn', summary, slotId);
+        sendDesktopNotice('日常仍有待处理项目', summary, slotId);
+      } else if (failCount > 0 && doneCount === 0 && skipCount === 0) {
         addLog('error', `一键日常执行结束：全部 ${failCount} 项任务均失败，请检查日志或重新连接游戏。`, slotId);
         sendDesktopNotice('日常执行失败', `全部 ${failCount} 项日常任务均失败，请查看日志。`, slotId);
       } else if (failCount > 0) {
@@ -3408,7 +3419,10 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 /**
  * 5) New Ring Forging Batch Draw Orchestrator (Per-Slot Independent!)
  */
-async function executeRingDrawFlow(slotId) {
+async function executeRingDrawFlow(slotId, confirmed) {
+  if (!confirmed?.bookKey || !confirmed.accountKey || !Number.isSafeInteger(confirmed.bookCount) || confirmed.bookCount <= 0) {
+    throw new Error('请先确认洗练书和目标账号');
+  }
   const rs = slots[slotId].runningState;
   const opts = getSlotProfile(slotId).options || {};
   const unitType = opts.ringUnitType === 'summon' ? 'summon' : 'character';
@@ -3444,22 +3458,11 @@ async function executeRingDrawFlow(slotId) {
     pushState();
 
     const books = (overview && overview.books) || [];
-    let targetBook = null;
-    if (opts.ringBookKey) {
-      targetBook = books.find((b) => `${b.itemType}:${b.itemId}` === opts.ringBookKey) || null;
-      if (!targetBook) {
-        addLog('warn', `指定的${unitLabel}洗练书（${opts.ringBookKey}）在当前列表中不存在，已安全停止，请刷新后重新选择`, slotId);
-        return;
-      }
-    } else {
-      targetBook = books.find((b) => b.count > 0) || null;
-    }
-
-    if (!targetBook || targetBook.count <= 0) {
-      addLog('skip', `没有可用的${unitLabel}洗练书（所选书本库存为 0）`, slotId);
+    const targetBook = books.find(b => `${b.itemType}:${b.itemId}` === confirmed.bookKey);
+    if (!targetBook || targetBook.count !== confirmed.bookCount) {
+      addLog('warn', '所选洗练书已失效或库存已变化，请刷新后重新确认', slotId);
       return;
     }
-
     const targetCap = drawAll ? targetBook.count : Math.min(maxDraws, targetBook.count);
     const overshootInfo = computeBatchOvershoot(batchSize, targetCap);
     const modeTag = opts.ringStopMatchMode === 'all' ? '全部关键词匹配' : '任一关键词匹配';
@@ -3491,7 +3494,13 @@ async function executeRingDrawFlow(slotId) {
           itemType: targetBook.itemType,
           itemId: targetBook.itemId,
           drawCount: curBatch,
-        })})`
+          expectedAccountKey: confirmed.accountKey,
+          expectedBookCount: confirmed.bookCount - totalDrawn,
+        })})`,
+        () => {
+          if (rs.stopping || overviewToken.epoch !== (slots[slotId].cacheEpoch || 0) ||
+              overviewToken.edition !== getSlotEdition(slotId)) throw new Error('洗练已停止或账号已变化');
+        }
       );
 
       if (!res || res.done) {
@@ -4483,8 +4492,11 @@ ipcMain.handle('helper:go-dmm-login', (_event, slotId) => {
   return true;
 });
 
-ipcMain.handle('helper:logout-relogin', async (_event, slotId) => {
+ipcMain.handle('helper:logout-relogin', async (_event, slotId, edition) => {
   const target = normalizeSlotId(slotId);
+  if (edition && (target !== normalizeSlotId() || edition !== getSlotEdition(target) || !getVisibleSlots().includes(target))) {
+    return { ok: false, error: '账号或区服已变更，请重新确认退出' };
+  }
   const ctx = slots[target];
   if (ctx.runningState.running) {
     ctx.runningState.stopping = true;
@@ -4782,9 +4794,21 @@ ipcMain.handle('helper:scan-ring', async (_event, unitType, slotId) => {
   }
 });
 
-ipcMain.handle('helper:run-ring-draw', async (_event, slotId) => {
+ipcMain.handle('helper:run-ring-draw', async (_event, slotId, confirmed) => {
   const target = normalizeSlotId(slotId);
-  void executeRingDrawFlow(target);
+  const opts = getSlotProfile(target).options;
+  const fingerprint = slots[target].engine?.player?.accountFingerprint;
+  if (slotId !== target || !fingerprint || !confirmed?.bookKey || !Number.isSafeInteger(confirmed.bookCount) || confirmed.bookCount <= 0 ||
+      target !== normalizeSlotId() || slots[target].runningState.running ||
+      (opts.ringBookKey || '') !== confirmed.savedKey ||
+      (opts.ringBookKey && opts.ringBookKey !== confirmed.bookKey) ||
+      (opts.ringUnitType || 'character') !== confirmed.unitType ||
+      (opts.ringBatchSize ?? 50) !== confirmed.batchSize ||
+      (opts.ringMaxDraws ?? 100) !== confirmed.maxDraws || Boolean(opts.ringDrawAll) !== confirmed.drawAll ||
+      !confirmed.accountKey || confirmed.accountKey !== `${getSlotRegion(target)}:${fingerprint}`) {
+    return { ok: false, error: '洗练目标、库存或设置已变化，请刷新并重新确认' };
+  }
+  void executeRingDrawFlow(target, confirmed);
   return { ok: true };
 });
 
@@ -4893,6 +4917,7 @@ function persistDeckSnapshotsAtomically(newSnaps) {
 
 function checkDeckWindowContext(target, startIdentity) {
   const slot = slots[target];
+  if (slot?.runningState.stopping) return { ok: false, error: '已停止，不再修改编队或消耗材料' };
   if (!isDeckWindowOpen(target) || slot.view !== startIdentity.view) {
     return { ok: false, error: `账号 ${target} 窗口已关闭或未激活，已中止编队操作` };
   }
@@ -4925,6 +4950,7 @@ async function runGuardedDeckAction({
   expectedRegion = '',
   expectedAccountKey = '',
   deckIdsToBackup = [],
+  needsBackup = true,
   resolveDeckIdsToBackup = null,
   snapshotReason = '覆盖前快照',
   label = '编队操作',
@@ -4981,7 +5007,7 @@ async function runGuardedDeckAction({
       if (typeof resolveDeckIdsToBackup === 'function') {
         targetDeckIds = await resolveDeckIdsToBackup(target, startIdentity);
       }
-      if (targetDeckIds.length === 0) {
+      if (needsBackup && targetDeckIds.length === 0) {
         const msg = `未指定有效的备份目标编队，已中止${label}`;
         addLog('error', msg, target);
         return { ok: false, error: msg };
@@ -5021,7 +5047,7 @@ async function runGuardedDeckAction({
       }
 
       // Persist snapshots atomically; abort & roll back in-memory state if saveConfig() fails!
-      const persisted = persistDeckSnapshotsAtomically(newSnaps);
+      const persisted = !needsBackup || persistDeckSnapshotsAtomically(newSnaps);
       if (!persisted) {
         const msg = `${snapshotReason}持久化保存失败，已中止${label}并保留原快照列表`;
         addLog('error', msg, target);
@@ -5035,8 +5061,15 @@ async function runGuardedDeckAction({
         return finalCheck;
       }
 
-      const engineExpr = typeof buildEngineExpr === 'function' ? buildEngineExpr(target, startIdentity) : buildEngineExpr;
-      const res = await execInEngine(target, engineExpr);
+      const engineExpr = typeof buildEngineExpr === 'function' ? buildEngineExpr(target, startIdentity, newSnaps) : buildEngineExpr;
+      const res = await execInEngine(target, engineExpr, () => {
+        const check = checkDeckWindowContext(target, startIdentity);
+        if (!check.ok) throw new Error(check.error);
+      });
+      if (res?.status === 'stopped') {
+        addLog('warn', res.summary, target);
+        return { ok: false, stopped: true, error: res.summary, result: res };
+      }
       if (res && res.summary) {
         addLog('success', res.summary, target);
       }
@@ -5068,22 +5101,20 @@ ipcMain.handle('helper:deck-auto-organize', async (_event, payload, slotId) => {
 ipcMain.handle('helper:deck-upgrade-forge', async (_event, payload, slotId) => {
   const p = payload || {};
   const label = p.autoOrganizeFirst ? '配队并一键升级洗练' : '一键升级与洗练编队';
-  const res = p.autoOrganizeFirst
-    ? await runGuardedDeckAction({
-        slotId,
-        expectedRegion: p.expectedRegion || '',
-        expectedAccountKey: p.expectedAccountKey || '',
-        deckIdsToBackup: p.deckId ? [p.deckId] : [],
-        snapshotReason: '配队升级前',
-        label,
-        buildEngineExpr: `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(p)})`,
-      })
-    : await runDeckAction(
-        slotId,
-        label,
-        `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(p)})`
-      );
-  if (res && res.ok && res.result && res.result.stats) {
+  if (!p.expectedAccountKey || !p.expectedRegion) {
+    return { ok: false, error: '无法确认养成目标账号，请回到主页刷新后再试' };
+  }
+  const res = await runGuardedDeckAction({
+    slotId,
+    expectedRegion: p.expectedRegion,
+    expectedAccountKey: p.expectedAccountKey,
+    needsBackup: Boolean(p.autoOrganizeFirst),
+    deckIdsToBackup: p.autoOrganizeFirst && p.deckId ? [p.deckId] : [],
+    snapshotReason: '配队升级前',
+    label,
+    buildEngineExpr: `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(p)})`,
+  });
+  if (res?.result?.stats) {
     const st = res.result.stats;
     const upg = (st.charsUpgraded || 0) + (st.summonsUpgraded || 0) + (st.equipsUpgraded || 0);
     if (upg > 0) recordDailyStat({ unitsUpgraded: upg });
@@ -5116,14 +5147,20 @@ ipcMain.handle('helper:deck-six-attrs', async (_event, payload, slotId) => {
         target,
         `window.__CS_HELPER__.getSixAttrTargetDeckIds(${JSON.stringify({ startDeckId: p.startDeckId || 0 })})`
       );
-      if (!Array.isArray(ids) || ids.length < 6) {
+      if (!Array.isArray(ids) || ids.length !== 6 || new Set(ids).size !== 6 ||
+          ids[0] !== Number(p.startDeckId) || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
         throw new Error('未能确认 6 支目标属性编队，已中止生成');
       }
       return ids;
     },
     snapshotReason: '一键六属性队前',
     label: '一键生成六属性队',
-    buildEngineExpr: `window.__CS_HELPER__.autoOrganizeSixAttrDecks(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity, snapshots) => {
+      const expectedDecks = snapshots.map(({ deckId, characters, summons }) => ({ deckId, characters, summons }));
+      return `window.__CS_HELPER__.autoOrganizeSixAttrDecks(${JSON.stringify({
+        ...p, expectedDecks, expectedAccountKey: identity.accountKey,
+      })})`;
+    },
   });
 });
 
@@ -5209,7 +5246,9 @@ ipcMain.handle('helper:deck-restore-snapshot', async (_event, payload, slotId) =
       }
       return { ok: true };
     },
-    buildEngineExpr: `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({ deckId, preset: snap, strictSnapshot: true })})`,
+    buildEngineExpr: `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({
+      deckId, preset: snap, strictSnapshot: true, expectedAccountKey: snap.accountKey,
+    })})`,
   });
 });
 
@@ -5273,7 +5312,9 @@ ipcMain.handle('helper:deck-apply-preset', async (_event, payload, slotId) => {
     deckIdsToBackup: p.deckId ? [p.deckId] : [],
     snapshotReason: '套用预设前',
     label: '套用编队预设',
-    buildEngineExpr: `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({ deckId: p.deckId, preset })})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({
+      deckId: p.deckId, preset, expectedAccountKey: identity.accountKey,
+    })})`,
   });
 });
 

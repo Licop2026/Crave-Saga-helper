@@ -4439,6 +4439,15 @@
     };
   }
 
+  function checkWriteContext(options) {
+    if (stopRequested) throw new Error('已按请求停止，不再提交新的操作');
+    if (!options.expectedAccountKey) return;
+    const { ready, accountFingerprint } = getAccountIdentity();
+    if (!ready || !accountFingerprint || !options.expectedAccountKey.endsWith(':' + accountFingerprint)) {
+      throw new Error('当前角色身份无法确认或已变化，操作已中止');
+    }
+  }
+
   async function drawRingBatch(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) {
@@ -4470,6 +4479,9 @@
     }
 
     const owned = Number(ItemUtils.getItemCountByTypeAndId(itemType, itemId) || 0);
+    if (options.expectedBookCount != null && owned !== options.expectedBookCount) {
+      throw new Error('洗练书库存已变化，请刷新后重新确认');
+    }
     if (owned <= 0) {
       return { done: true, reason: 'no_books', drawn: 0, remainingBooks: 0, items: [] };
     }
@@ -4477,6 +4489,7 @@
     const reqCount = Math.max(1, Math.min(999, Number(options.drawCount) || 10));
     const actualCount = Math.min(owned, reqCount);
 
+    checkWriteContext(options);
     const res = await withTimeout(
       callCb(ringService.lotteryMulti, ringService, itemType, itemId, numUnitType, actualCount),
       25000,
@@ -4623,6 +4636,7 @@
       (lk) => lk.getRingEffectId() === ringEffectId && !Number(lk.getSlotNum() || 0)
     );
     if (unequipped) {
+      checkWriteContext(options);
       await withTimeout(
         callCb(ringService.toggle, ringService, unequipped.getId(), slotNum),
         15000,
@@ -4675,6 +4689,7 @@
       throw new Error(`背包中没有可用的词条道具「${effectName}」`);
     }
 
+    checkWriteContext(options);
     const linkRes = await withTimeout(
       callCb(ringService.link, ringService, abilityItemType, abilityItemId, numUnitType, unitCd, unitId),
       15000,
@@ -4686,6 +4701,7 @@
       throw new Error(`习得词条「${effectName}」失败，请稍后重试`);
     }
 
+    checkWriteContext(options);
     await withTimeout(
       callCb(ringService.toggle, ringService, newLinkingId, slotNum),
       15000,
@@ -5029,6 +5045,7 @@
     const details = [];
     if (options.autoOrganizeFirst) {
       const orgRes = await autoOrganizeDeck({
+        expectedAccountKey: options.expectedAccountKey,
         deckId,
         attributes: options.attributes || [],
         policies: options.policies || [],
@@ -5074,6 +5091,8 @@
     const charService = Singleton && Singleton[SingletonConst.SERVICE_CHARACTER];
     if (doChars && charService && typeof charService.fortifyByItem === 'function') {
       for (const c of chars) {
+        if (stopRequested) break;
+        checkWriteContext(options);
         try {
           const cd = c.userData.getCharacterCd();
           const live = CharacterUtils && CharacterUtils.getCharacter ? CharacterUtils.getCharacter(cd) : c;
@@ -5107,6 +5126,8 @@
     // 2) Upgrade Character Abilities (abilityUp only)
     if (doAbilities && charService && typeof charService.abilityUp === 'function') {
       for (const c of chars) {
+        if (stopRequested) break;
+        checkWriteContext(options);
         try {
           const cd = c.userData.getCharacterCd();
           const live = CharacterUtils && CharacterUtils.getCharacter ? CharacterUtils.getCharacter(cd) : c;
@@ -5135,6 +5156,8 @@
     const summonService = Singleton && Singleton[SingletonConst.SERVICE_SUMMON];
     if (doSummons && summonService && typeof summonService.fortifyByItem === 'function') {
       for (const s of summons) {
+        if (stopRequested) break;
+        checkWriteContext(options);
         try {
           const cd = s.userData.getSummonCd();
           const live = SummonUtils && SummonUtils.getSummon ? SummonUtils.getSummon(cd) : s;
@@ -5169,6 +5192,8 @@
     const equipService = Singleton && Singleton[SingletonConst.SERVICE_EQUIPMENT];
     if (doEquips && equipService && typeof equipService.fortifyByItem === 'function') {
       for (const eq of equips) {
+        if (stopRequested) break;
+        checkWriteContext(options);
         try {
           const cd = eq.userData.getEquipmentCd();
           const live = EquipmentUtils && EquipmentUtils.getEquipment ? EquipmentUtils.getEquipment(cd) : eq;
@@ -5202,14 +5227,14 @@
     }
 
     // 5) Auto-Install Best Backpack Ring Abilities into EMPTY UNLOCKED slots (NEVER unlocks slots or spends gems!)
-    if (doRings) {
+    if (doRings && !stopRequested) {
       try {
         const ringService = await ensureRingMasterData(core);
         const RingMasterUtils = req('RingMasterUtils');
         const RingUtils = req('RingUtils');
 
         const autoFillUnitRings = async (unitTypeKey, unitModel) => {
-          if (!unitModel || !unitModel.userData || !unitModel.mainMaster) return;
+          if (stopRequested || !unitModel || !unitModel.userData || !unitModel.mainMaster) return;
           const numUnitType = resolveRingUnitType(GameConst, unitTypeKey);
           const validAbilityItemType =
             unitTypeKey === 'summon'
@@ -5250,6 +5275,7 @@
           };
 
           for (const slotNum of emptySlots) {
+            if (stopRequested) return;
             // Re-read current inventory each slot using exact RingUtils ID mapping & getRingRank
             const userItems = (core.dao && Array.isArray(core.dao.UserItems) && core.dao.UserItems.length > 0)
               ? core.dao.UserItems
@@ -5305,6 +5331,7 @@
             const best = candidates[0];
             try {
               const ins = await installRingAbility({
+                expectedAccountKey: options.expectedAccountKey,
                 unitType: unitTypeKey,
                 unitId,
                 slotNum,
@@ -5316,13 +5343,18 @@
                 details.push(`洗练「${unitName}」槽${slotNum}→${best.eName}`);
               }
               await sleep(180);
-            } catch {}
+            } catch {
+              if (stopRequested) return;
+              checkWriteContext(options);
+            }
           }
         };
 
         for (const c of chars) await autoFillUnitRings('character', c);
         for (const s of summons) await autoFillUnitRings('summon', s);
-      } catch {}
+      } catch {
+        if (!stopRequested) checkWriteContext(options);
+      }
     }
 
     refreshGlobalHeader();
@@ -5339,11 +5371,11 @@
     if (stats.ringsInstalled > 0) parts.push(`安装洗练×${stats.ringsInstalled}`);
 
     return {
-      status: 'done',
+      status: stopRequested ? 'stopped' : 'done',
       deck: summaryObj,
       stats,
       details,
-      summary:
+      summary: stopRequested ? `养成已停止，${parts.join("、") || "未确认新增养成"}` :
         parts.length > 0
           ? `编队「${summaryObj ? summaryObj.name : deckId}」养成完成：${parts.join('、')}（最新总战力 ${summaryObj ? summaryObj.totalStatus.toLocaleString() : '--'}）`
           : `编队「${summaryObj ? summaryObj.name : deckId}」当前全员均已满级/无空洗练槽位或强化素材不足`,
@@ -5381,6 +5413,7 @@
       ? options.excludeSummonPositions.map(Number).filter((x) => x >= 1 && x <= 5)
       : [];
 
+    checkWriteContext(options);
     await withTimeout(
       callCb(
         deckService.organizeUnits,
@@ -5431,6 +5464,7 @@
     for (const c of chars) {
       const cd = c.userData && c.userData.getCharacterCd ? c.userData.getCharacterCd() : '';
       if (!cd) continue;
+      checkWriteContext(options);
       await withTimeout(
         callCb(deckService.organizeEquipments, deckService, deckId, cd),
         15000,
@@ -5455,18 +5489,23 @@
     }
     const deckService = getDeckServiceOrThrow(core);
     const DeckUtils = req('DeckUtils');
-    const { GameConst } = core;
-
-    const allDecks = (DeckUtils && DeckUtils.getDecks ? DeckUtils.getDecks() : []).filter(
-      (d) => d && d.getType && d.getType() === GameConst.DECK_TYPE.QUEST
-    );
-    const startDeckId = Number(options.startDeckId || 0);
-    let startIdx = startDeckId ? allDecks.findIndex((d) => d.getDeckId() === startDeckId) : 0;
-    if (startIdx < 0) startIdx = 0;
-
-    const targetDecks = allDecks.slice(startIdx, startIdx + 6);
-    if (targetDecks.length < 6) {
-      throw new Error(`从所选编队起剩余编队槽不足 6 个（当前仅余 ${targetDecks.length} 个），请选择靠前的起始编队`);
+    const ids = getSixAttrTargetDeckIds(options);
+    const backups = options.expectedDecks;
+    if (backups && (!Array.isArray(backups) || backups.length !== 6 ||
+        backups.some((snap, i) => snap.deckId !== ids[i]))) {
+      throw new Error('六属性目标队伍已变更，请刷新后重试');
+    }
+    const verifyTarget = async i => {
+      if (!backups) return;
+      const live = await exportDeckPreset({ deckId: ids[i] });
+      const saved = backups[i];
+      if (JSON.stringify([live.characters, live.summons]) !== JSON.stringify([saved.characters, saved.summons])) {
+        throw new Error(`编队 #${ids[i]} 已发生变化，停止继续覆盖，请刷新后重试`);
+      }
+    };
+    for (const i of ids.keys()) {
+      checkWriteContext(options);
+      await verifyTarget(i);
     }
 
     const autoRename = options.autoRename !== false;
@@ -5477,15 +5516,23 @@
     const results = [];
     for (let i = 0; i < 6; i++) {
       const attr = i + 1; // 1:火 2:水 3:风 4:土 5:光 6:暗
-      const dm = targetDecks[i];
-      const deckId = dm.getDeckId();
+      if (stopRequested) break;
+      if (i > 0) {
+        const currentIds = getSixAttrTargetDeckIds(options);
+        if (currentIds.some((id, j) => id !== ids[j])) throw new Error('编队顺序已变化，已停止生成');
+        await verifyTarget(i);
+      }
+      if (stopRequested) break;
+      const deckId = ids[i];
+      checkWriteContext(options);
       await withTimeout(
         callCb(deckService.organizeUnits, deckService, deckId, [1, 2, 3], [attr], policies, [], [], []),
         20000,
         `生成${ATTR_NAMES[attr]}属性${policyTag}队`
       );
-      if (autoRename) {
+      if (autoRename && !stopRequested) {
         const nextName = `${ATTR_NAMES[attr]}属性${policyTag || '自动'}队`;
+        checkWriteContext(options);
         await withTimeout(
           callCb(deckService.setName, deckService, deckId, nextName),
           12000,
@@ -5503,9 +5550,9 @@
     refreshGlobalHeader();
     const detail = results.map((r) => `${r.attr}:${r.totalStatus.toLocaleString()}`).join(' · ');
     return {
-      status: 'done',
+      status: stopRequested ? 'stopped' : 'done',
       results,
-      summary: `已一键生成 6 支纯色最优编队（${detail}）`,
+      summary: stopRequested ? `已停止生成六属性队，已完成 ${results.length}/6 队` : `已一键生成 6 支纯色最优编队（${detail}）`,
     };
   }
 
@@ -5519,14 +5566,20 @@
     const allDecks = (DeckUtils && DeckUtils.getDecks ? DeckUtils.getDecks() : []).filter(
       (d) => d && d.getType && d.getType() === GameConst.DECK_TYPE.QUEST
     );
-    const startDeckId = Number(options.startDeckId || 0);
-    let startIdx = startDeckId ? allDecks.findIndex((d) => d.getDeckId() === startDeckId) : 0;
-    if (startIdx < 0) startIdx = 0;
+    const startDeckId = Number(options.startDeckId);
+    const startIdx = allDecks.findIndex(d => Number(d.getDeckId()) === startDeckId);
+    if (!Number.isSafeInteger(startDeckId) || startDeckId <= 0 || startIdx < 0) {
+      throw new Error('所选起始编队不存在，请刷新后重新选择');
+    }
     const targetDecks = allDecks.slice(startIdx, startIdx + 6);
     if (targetDecks.length < 6) {
       throw new Error(`从所选编队起剩余编队槽不足 6 个（当前仅余 ${targetDecks.length} 个），请选择靠前的起始编队`);
     }
-    return targetDecks.map((d) => Number(d.getDeckId()));
+    const ids = targetDecks.map(d => Number(d.getDeckId()));
+    if (new Set(ids).size !== 6 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      throw new Error('六属性目标编队编号异常，已停止');
+    }
+    return ids;
   }
 
   async function buildEventBoostDeck(options = {}) {
@@ -5599,13 +5652,19 @@
     );
     const lockedByPos = new Map();
     const usedCharCds = new Set();
-    for (let i = 0; i < prevChars.length; i++) {
-      const pos = i + 1;
-      const c = prevChars[i];
-      if (lockedSet.has(pos) && c && c.userData && typeof c.userData.getCharacterCd === 'function') {
-        lockedByPos.set(pos, c);
-        usedCharCds.add(c.userData.getCharacterCd());
+    for (const c of prevChars) {
+      if (!c || !lockedSet.size) continue;
+      const pos = Number(c.getPosition?.());
+      if (!Number.isInteger(pos) || pos < 1 || pos > maxCharSlots) {
+        throw new Error('无法读取原编队站位，已停止以保护锁定角色');
       }
+      if (!lockedSet.has(pos)) continue;
+      const cd = c.userData?.getCharacterCd?.();
+      if (!cd || lockedByPos.has(pos) || usedCharCds.has(cd)) {
+        throw new Error('锁定站位数据异常，请刷新编队后再试');
+      }
+      lockedByPos.set(pos, c);
+      usedCharCds.add(cd);
     }
 
     const sortedCandidates = allChars
@@ -5613,14 +5672,15 @@
       .sort((a, b) => scoreUnit(b, boostCharIds.has(b.userData.getCharacterId())) - scoreUnit(a, boostCharIds.has(a.userData.getCharacterId())));
 
     const pickedChars = [];
+    const deckCharacters = [];
     let candIdx = 0;
     for (let pos = 1; pos <= maxCharSlots; pos++) {
-      if (lockedByPos.has(pos)) {
-        pickedChars.push(lockedByPos.get(pos));
-      } else if (candIdx < sortedCandidates.length) {
-        pickedChars.push(sortedCandidates[candIdx++]);
-      }
+      const c = lockedSet.has(pos) ? lockedByPos.get(pos) : sortedCandidates[candIdx++];
+      if (!c) continue; // Keep holes at locked empty positions.
+      pickedChars.push(c);
+      deckCharacters.push({ characterCd: c.userData.getCharacterCd(), position: pos });
     }
+    if (!deckCharacters.length) throw new Error('没有可用的上阵魂友，已停止组队');
 
     const pickedSummons = allSummons
       .slice()
@@ -5631,15 +5691,12 @@
     const matchedSummonCount = pickedSummons.filter((s) => boostSummonIds.has(s.userData.getSummonId())).length;
     const afterNames = pickedChars.map((c) => (c.mainMaster && c.mainMaster.getName ? c.mainMaster.getName() : '魂友'));
 
-    const deckCharacters = pickedChars.map((c, idx) => ({
-      characterCd: c.userData.getCharacterCd(),
-      position: idx + 1,
-    }));
     const deckSummons = pickedSummons.map((s, idx) => ({
       summonCd: s.userData.getSummonCd(),
       position: idx + 1,
     }));
 
+    checkWriteContext(options);
     await withTimeout(
       callCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, []),
       20000,
@@ -5648,6 +5705,7 @@
 
     // Auto-equip optimal weapons for each picked character
     for (const c of deckCharacters) {
+      checkWriteContext(options);
       await withTimeout(
         callCb(deckService.organizeEquipments, deckService, deckId, c.characterCd),
         15000,
@@ -5688,6 +5746,7 @@
     if (!src || !dst) throw new Error('编队不存在，请刷新后重试');
 
     const params = DeckUtils.getDeckCopyParameter(src);
+    checkWriteContext(options);
     await withTimeout(
       callCb(deckService.setUnits, deckService, targetDeckId, params.deckCharacters, params.deckSummons, params.deckEquipments),
       20000,
@@ -5707,6 +5766,7 @@
     const deckId = Number(options.deckId || 0);
     const name = String(options.name || '').trim().slice(0, 12);
     if (!deckId || !name) throw new Error('请输入有效的编队名称（最多 12 字）');
+    checkWriteContext(options);
     await withTimeout(callCb(deckService.setName, deckService, deckId, name), 12000, '修改编队名称');
     refreshGlobalHeader();
     return { status: 'done', summary: `编队已重命名为「${name}」` };
@@ -5719,6 +5779,7 @@
     const deckId = Number(options.deckId || 0);
     const releaseType = Number(options.releaseType || core.GameConst.DECK_RELEASE_TYPE.DECK);
     if (!deckId) throw new Error('请选择有效的目标编队');
+    checkWriteContext(options);
     await withTimeout(callCb(deckService.release, deckService, deckId, releaseType), 15000, '清空编队');
     refreshGlobalHeader();
     const modeLabel = releaseType === core.GameConst.DECK_RELEASE_TYPE.EQUIPPED ? '已清空队内所有武器' : '已清空整个编队';
@@ -5880,6 +5941,7 @@
       throw new Error('当前账号未持有该预设中的任何魂友或神器');
     }
 
+    checkWriteContext(options);
     await withTimeout(
       callCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, deckEquipments),
       20000,
@@ -6547,11 +6609,11 @@
     const balances = new Map();
     const parts = [];
     let draws = 0, resets = 0;
-    function finish(reason = '') {
-      if (!draws && !resets) return skip(reason || (seen.size ? '活动箱子币不足或没有可抽取的奖励' : '当前没有匹配的活动箱子池'));
+    function finish(reason = '', status = 'done') {
+      if (!draws && !resets && status === 'done') return skip(reason || (seen.size ? '活动箱子币不足或没有可抽取的奖励' : '当前没有匹配的活动箱子池'));
       refreshGlobalHeader();
       const progress = '活动箱子共抽 ' + draws + ' 次，重置 ' + resets + ' 箱';
-      return { status: 'done', summary: reason ? progress + '。' + reason : progress,
+      return { status, summary: reason ? progress + '。' + reason : progress,
         details: parts.map(p => p.name + '：抽 ' + p.draws + ' 次 / 重置 ' + p.resets + ' 箱').join('；') };
     }
 
@@ -6571,10 +6633,16 @@
       seen.add(id);
       const name = ev.getName?.() || '活动 #' + id;
       const part = { name, draws: 0, resets: 0 };
-      const halt = msg => finish(name + '：' + msg);
+      const halt = (msg, status = draws || resets ? 'partial' : 'skipped') => finish(name + '：' + msg, status);
+      const unconfirmed = msg => halt(msg, 'unconfirmed');
       const key = type + ':' + item;
       const request = (fn, ...args) => withTimeout(callCb(fn, eventGachaService, id, ...args), 20000, '活动箱子');
-      let data = await request(eventGachaService.getData);
+      let data;
+      try {
+        data = await request(eventGachaService.getData);
+      } catch {
+        return halt('读取箱池失败，请重新打开活动箱子页面后重试');
+      }
       let selectedBox = 0;
       for (let step = 0; ; step++) {
         if (step >= 120) return halt('已达本轮操作上限，请核对剩余库存');
@@ -6598,11 +6666,11 @@
         try {
           model = new BoxModel(data);
           if (!model.isFixedResetTarget()) {
-            if (selectedBox === box) return halt('本箱大奖选择未确认，已停止，请在游戏内核对');
+            if (selectedBox === box) return unconfirmed('本箱大奖选择未确认，已停止，请在游戏内核对');
             const choice = savedBoxTarget(EventGachaMasterUtils, master, model, session, id, box,
               GameConst.BOX_GACHA_RESET_TARGET?.SAVE);
             if (!choice || typeof eventGachaService.selectResetTarget !== 'function') {
-              return halt('本箱无法沿用已保存的大奖。请在游戏内选择大奖并开启保存选项，再继续抽取');
+              return halt('本箱无法沿用已保存的大奖。请在游戏内选择大奖并开启保存选项，再继续抽取', 'needs_selection');
             }
             const coins = ItemUtils.getItemCountByTypeAndId(type, item);
             if (!Number.isSafeInteger(coins) || Math.min(coins, balances.get(key) ?? coins) < unit) break;
@@ -6612,20 +6680,20 @@
             try {
               chosen = await request(eventGachaService.selectResetTarget, box, choice.order, choice.index);
             } catch {
-              return halt('大奖选择请求未确认，已停止，请在游戏内核对');
+              return unconfirmed('大奖选择请求未确认，已停止，请在游戏内核对');
             }
             if (stopRequested) break;
             const confirmed = chosen?.eventBoxGachaSession;
             if (!confirmed || Number(confirmed.eventId) !== id || Number(confirmed.currentBoxNo) !== box ||
                 (confirmed.targetIndex != null && confirmed.targetIndex !== choice.index)) {
-              return halt('大奖选择结果与当前箱池不符，已停止，请在游戏内核对');
+              return unconfirmed('大奖选择结果与当前箱池不符，已停止，请在游戏内核对');
             }
             data = chosen;
             continue; // Revalidate the returned inventory and fixed target before drawing.
           }
           reset = allowReset && model.isResettable() === true;
           if (!reset && !left) {
-            if (!allowReset) return halt('当前箱已抽空，未开启自动重置');
+            if (!allowReset) return finish('当前箱已抽空，未开启自动重置');
             break;
           }
           if (!reset) {
@@ -6659,26 +6727,26 @@
           next = reset ? await request(eventGachaService.resetBox, box)
             : await request(eventGachaService.play, count, cost, multi);
         } catch {
-          return halt('请求超时或失败，结果待确认，已停止，请先核对箱子库存');
+          return unconfirmed('请求超时或失败，结果待确认，已停止，请先核对箱子库存');
         }
         const nextSession = next?.eventBoxGachaSession;
         if (!nextSession || Number(nextSession.eventId) !== id || !positive(Number(nextSession.currentBoxNo))) {
-          return halt('操作结果未确认，已停止，请先核对箱子库存');
+          return unconfirmed('操作结果未确认，已停止，请先核对箱子库存');
         }
         if (!part.draws && !part.resets) parts.push(part);
         if (reset) {
-          if (Number(nextSession.currentBoxNo) <= box) return halt('重置后箱号未更新，已停止');
+          if (Number(nextSession.currentBoxNo) <= box) return unconfirmed('重置后箱号未更新，已停止');
           part.resets++;
           resets++;
         } else {
           const spentDraws = cost / unit;
           const nextBox = Number(nextSession.currentBoxNo);
           if (nextBox < box || (!multi && nextBox !== box && spentDraws !== left)) {
-            return halt('抽取后箱号不符，结果待确认，已停止');
+            return unconfirmed('抽取后箱号不符，结果待确认，已停止');
           }
           if (nextBox === box && Array.isArray(next.currentBoxLineups) && next.currentBoxLineups.length) {
             const remaining = next.currentBoxLineups.reduce((sum, row) => sum + row?.remainCount, 0);
-            if (remaining !== left - spentDraws) return halt('抽后库存与预期不符，结果待确认，已停止');
+            if (remaining !== left - spentDraws) return unconfirmed('抽后库存与预期不符，结果待确认，已停止');
           }
           balances.set(key, owned - cost);
           part.draws += spentDraws;
@@ -6690,7 +6758,7 @@
         await sleepJitter(240, options.humanizedDelay !== false, 650, 1500);
       }
     }
-    return finish(stopRequested ? '已停止活动箱子抽取' : '');
+    return stopRequested ? finish('已停止活动箱子抽取', 'stopped') : finish();
   }
 
   // ==================== 12. SCORE ATTACK / BUDOKAI (SOLO & GUILD) ====================
