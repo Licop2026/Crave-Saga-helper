@@ -1,16 +1,16 @@
 {
   "region": "dual",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-27T11:38:23.893Z",
+  "publishedAt": "2026-12-27T11:48:13.010Z",
   "notes": [
-    "优化活动箱子一键抽取功能，支持自动沿用游戏内已保存的大奖选择，自动换箱并持续抽取，减少反复手动选择大奖的操作",
-    "若奖池发生变化、保存的奖励不存在或选择结果异常将自动暂停，防止选错奖励"
+    "优化热更新下载容错：文件校验不匹配时自动跨源切换并刷新最新更新清单重试，避免连续发版或 CDN 缓存同步期报错",
+    "优化活动箱子一键抽取功能，支持自动沿用游戏内已保存的大奖选择"
   ],
   "files": {
     "package.json": {
-      "sha256": "3cf652271a170045931fe77d9a488570b5422dd2b71cd188c024694b8d35a8cf",
+      "sha256": "d662bbcfcbf5cad9abd55f8ff51f9956e9fe9d2345e1b4044eb1c94eaaaa62b1",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -46,7 +46,7 @@
       "size": 145208
     },
     "src/renderer/index.html": {
-      "sha256": "77970c32a2796c2344403ef75041eb09678e86f447d4156dafbb87fe3de5e477",
+      "sha256": "e5db425f850050ce71c202ba3eea08edf97cbc487444c5316c9f1e2a3a561078",
       "size": 108442
     },
     "src/renderer/styles.css": {
@@ -74,8 +74,8 @@
       "size": 9177
     },
     "src/updater.js": {
-      "sha256": "8006ba2b30b9718b2d614bb52dd2864b1daca16450841648c0919e1907b71ba5",
-      "size": 18058
+      "sha256": "52aed002160decd6e1ed0cd643141a09db2b8b352187416d6a8e419cfb3cd7ca",
+      "size": 22781
     },
     "src/wiki-preload.js": {
       "sha256": "5ad200e1cfadaa73f7ed4c51f1d8c77c76006c3f9a5cd60024d854883856637d",
