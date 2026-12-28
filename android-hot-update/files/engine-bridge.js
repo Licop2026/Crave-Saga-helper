@@ -1376,7 +1376,7 @@
   /**
    * Task 2: Guild Cheer All
    */
-  async function runGuildCheer() {
+  async function runGuildCheer(options = {}) {
     await ensureInGame();
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, UserUtils } = core;
@@ -1822,7 +1822,9 @@
   /**
    * Task 6: Permanent / Daily / Weekly / Guild / Event Missions Claim All
    */
+  // Claim one native mission group at a time. Never infer success from request length.
   async function runMissions(options = {}) {
+    const shouldStop = typeof options.shouldStop === 'function' ? options.shouldStop : () => false;
     await ensureInGame();
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, UserUtils } = core;
@@ -1835,106 +1837,212 @@
       throw new Error('任务服务模块未就绪');
     }
 
+    const MC = GameConst.MISSION_CATEGORY;
+    const gc = (GuildSceneConst && GuildSceneConst.MISSION_CATEGORY) || {};
+    const categories = [
+      [MC.DAILY, '每日', false],
+      [MC.WEEKLY, '每周', false],
+      [MC.NORMAL, '常设', false],
+      [MC.DECORATION, '勋章', false],
+      [MC.BEGINNER, '新手', false],
+      [MC.INTERMEDIATE, '中级', false],
+      [MC.ADVANCED, '上级', false],
+      [MC.EVENT, '活动', true],
+    ];
+
+    const held = new Set();
+    const sent = new Set();
+    const confirmed = new Set();
+    let inFlightIds = [];
+
+    const finish = (status, reason) => {
+      refreshGlobalHeader();
+      return {
+        status,
+        summary: [`已核实领取 ${confirmed.size} 项任务奖励`, reason, ...held].filter(Boolean).join('；'),
+        ...(inFlightIds.length ? { inFlightIds: inFlightIds.slice() } : {}),
+      };
+    };
+
+    const syncMissions = async () => {
+      const reply = await withTimeout(callCb(missionService.getUserData, missionService), 15000, '同步任务进度');
+      if (!reply || reply.ok === false || reply.success === false || !Array.isArray((getCore().dao || {}).UserMissions)) {
+        throw new Error('任务状态未同步');
+      }
+    };
+
+    if (shouldStop()) return finish('stopped', '已停止，不再发送领取请求');
+
     if (UserUtils.getUserBasicData().getIsJoinedGuild() && guildService) {
       try {
-        await withTimeout(callCb(guildService.enter, guildService), 12000, '同步公会任务状态');
-      } catch {}
-    }
-
-    await withTimeout(callCb(missionService.getUserData, missionService), 15000, '同步任务进度');
-
-    const MC = GameConst.MISSION_CATEGORY;
-    const categories = [
-      [MC.DAILY, '每日'],
-      [MC.WEEKLY, '每周'],
-      [MC.NORMAL, '常设'],
-      [MC.DECORATION, '勋章'],
-      [MC.BEGINNER, '新手'],
-      [MC.INTERMEDIATE, '中级'],
-      [MC.ADVANCED, '上级'],
-    ];
-    if (options.claimEventMissions !== false && MC.EVENT !== undefined) {
-      categories.push([MC.EVENT, '活动']);
-    }
-    if (UserUtils.getUserBasicData().getIsJoinedGuild() && GuildSceneConst && GuildSceneConst.MISSION_CATEGORY) {
-      for (const gCat of Object.values(GuildSceneConst.MISSION_CATEGORY)) {
-        categories.push([gCat, '公会']);
-      }
-    }
-
-    let simulatedAp = UserUtils.getUserBasicData().getCurrentStamina();
-    const seen = new Set();
-    const claimBatches = [];
-    let heldForAp = 0;
-
-    for (const [catId, catLabel] of categories) {
-      if (catId === undefined) continue;
-      let list = [];
-      try {
-        list = MissionUtils.getUserMissionsByCategory(catId) || [];
-      } catch {
-        continue;
-      }
-      const cds = [];
-      for (const m of list) {
-        if (!m || typeof m.isReceivable !== 'function' || !m.isReceivable() || m.isReceived()) continue;
-        const cd = m.getMissionCd();
-        if (seen.has(cd)) continue;
-
-        let apReward = 0;
-        try {
-          const rewards = m.rewardMasters || [];
-          apReward = rewards
-            .filter((r) => r.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD)
-            .reduce((acc, r) => acc + r.getCount(), 0);
-        } catch {}
-
-        if (!options.allowApOverflow && apReward > 0 && simulatedAp + apReward > GameConst.MAX_AP) {
-          heldForAp++;
-          continue;
+        const gReply = await withTimeout(callCb(guildService.enter, guildService), 12000, '同步公会任务状态');
+        if (gReply) {
+          if (gc.DAILY !== undefined) categories.push([gc.DAILY, '公会每日', false]);
+          if (gc.WEEKLY !== undefined) categories.push([gc.WEEKLY, '公会每周', false]);
+          if (gc.EVENT !== undefined) categories.push([gc.EVENT, '公会活动', true]);
+        } else {
+          held.add('公会未同步，已跳过');
         }
-        simulatedAp += apReward;
-        seen.add(cd);
-        cds.push(cd);
-      }
-      if (cds.length > 0) {
-        claimBatches.push({ label: catLabel, cds });
+      } catch {
+        held.add('公会未同步，已跳过');
       }
     }
 
-    if (claimBatches.length === 0) {
-      if (heldForAp > 0) {
-        return { status: 'skipped', summary: `已保留 ${heldForAp} 项会导致 AP 超过 999 上限的任务奖励` };
+    let projectedAp = 0;
+    let lastObservedAp = null;
+    const cdOf = (m) => String(m.getMissionCd() ?? '');
+    const isReady = (m) => Boolean(m && typeof m.isReceivable === 'function' && m.isReceivable() === true && !m.isReceived());
+    const hasBlockedMetaTotal = (rowsInGroup) => {
+      for (const total of rowsInGroup) {
+        if (!total || total.isReceived() || isReady(total)) continue;
+        const needed = Number((total.detailMaster && typeof total.detailMaster.getConditionCount === 'function' && total.detailMaster.getConditionCount()) || 0);
+        const peers = rowsInGroup.filter((m) => m !== total);
+        if (needed > 1 && peers.length >= needed && peers.filter((m) => m.isReceived() || isReady(m)).length >= needed) {
+          return true;
+        }
       }
-      return { status: 'skipped', summary: '当前没有可领取的任务奖励' };
-    }
+      return false;
+    };
 
-    let totalClaimed = 0;
-    const claimedLabels = [];
-    for (const batch of claimBatches) {
-      await withTimeout(
-        callCb(missionService.receive, missionService, batch.cds.join(',')),
-        15000,
-        `领取${batch.label}任务奖励`
-      );
-      totalClaimed += batch.cds.length;
-      claimedLabels.push(`${batch.label}×${batch.cds.length}`);
-      await sleep(260);
-    }
+    try {
+      await syncMissions();
 
-    await withTimeout(callCb(missionService.getUserData, missionService), 10000, '刷新任务状态');
-    refreshGlobalHeader();
+      for (const [catId, catLabel, isEvent] of categories) {
+        if (shouldStop()) return finish('stopped', '已停止，不再发送领取请求');
+        if (catId === undefined || catId === null) continue;
+        const getList = () => {
+          try {
+            return MissionUtils.getUserMissionsByCategory(catId) || [];
+          } catch {
+            return [];
+          }
+        };
+        const snapshot = getList();
+        const groups = new Set(snapshot.filter(isReady).map((m) => m.getMissionGroupId()));
+
+        if (isEvent) {
+          for (const total of snapshot) {
+            if (!total || total.isReceived() || isReady(total)) continue;
+            const grp = total.getMissionGroupId();
+            const needed = Number((total.detailMaster && typeof total.detailMaster.getConditionCount === 'function' && total.detailMaster.getConditionCount()) || 0);
+            const peers = snapshot.filter((m) => m.getMissionGroupId() === grp && m !== total);
+            if (needed > 1 && peers.length === needed && peers.every((m) => m.isReceived())) {
+              held.add(`${catLabel}组 ${grp} 子项已领，仍有未达标总任务，请在游戏内核对`);
+            }
+          }
+        }
+
+        for (const group of groups) {
+          if (shouldStop()) return finish('stopped', '已停止，不再发送领取请求');
+          if (!Number.isSafeInteger(group) || group <= 0) {
+            held.add('任务分组未知，已保留');
+            continue;
+          }
+          const rows = getList().filter((m) => m.getMissionGroupId() === group);
+          const pending = rows.filter(isReady);
+          if (!pending.length) continue;
+
+          const allInGroup = typeof MissionUtils.getUserMissionsByMissionGroupId === 'function'
+            ? MissionUtils.getUserMissionsByMissionGroupId(group)
+            : null;
+
+          if (isEvent) {
+            // Preserve any event group whose meta total (e.g. 0/3, 0/4) is not yet ready
+            if (
+              options.claimEventMissions !== true ||
+              !Array.isArray(allInGroup) ||
+              !allInGroup.length ||
+              !pending.every((m) => allInGroup.some((r) => cdOf(r) === cdOf(m))) ||
+              !allInGroup.every((m) => m.getMissionGroupId() === group && (m.isReceived() || isReady(m)))
+            ) {
+              held.add(`${catLabel}组 ${group} 已保留，请在游戏任务页核对总进度`);
+              continue;
+            }
+          } else {
+            const checkRows = Array.isArray(allInGroup) && allInGroup.length ? allInGroup : rows;
+            if (hasBlockedMetaTotal(checkRows)) {
+              held.add(`${catLabel}组 ${group} 存在未同步总进度任务，已保留，请在游戏任务页核对`);
+              continue;
+            }
+          }
+
+          const ap = Number(UserUtils.getUserBasicData().getCurrentStamina());
+          let nextAp = Number.isSafeInteger(ap)
+            ? (lastObservedAp !== null && ap === lastObservedAp ? Math.max(projectedAp, ap) : ap)
+            : projectedAp;
+
+          const ids = new Set();
+          for (const m of pending) {
+            const id = cdOf(m);
+            if (!/^[a-zA-Z0-9_:-]+$/.test(id) || id === '0' || sent.has(id) || ids.has(id)) {
+              return finish('unconfirmed', '任务编号异常或重复，已停止');
+            }
+            if (!options.allowApOverflow) {
+              const rewards = m.rewardMasters;
+              if (!Array.isArray(rewards)) throw new Error('奖励未同步');
+              const gain = rewards
+                .filter((r) => r.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD)
+                .reduce((n, r) => n + r.getCount(), 0);
+              if (!Number.isSafeInteger(gain) || gain < 0) throw new Error('奖励数量异常');
+              if (gain && (!Number.isSafeInteger(ap) || nextAp + gain > (GameConst.MAX_AP || 999))) {
+                held.add('保留可能超过 AP 上限的任务奖励');
+                continue;
+              }
+              nextAp += gain;
+            }
+            ids.add(id);
+          }
+
+          if (!ids.size || (isEvent && ids.size !== pending.length)) continue;
+          if (shouldStop()) return finish('stopped', '已停止，不再发送领取请求');
+
+          const batchIds = [...ids];
+          for (const id of batchIds) sent.add(id);
+          inFlightIds = batchIds.slice();
+
+          const reply = await withTimeout(
+            callCb(missionService.receive, missionService, batchIds.join(',')),
+            15000,
+            `领取${catLabel}任务奖励`
+          );
+          if (!reply || reply.ok === false || reply.success === false) {
+            return finish('unconfirmed', `${catLabel}领奖未确认（在途编号：${batchIds.join(',')}），已停止，请在游戏内核对`);
+          }
+
+          await syncMissions();
+          const updated = (getCore().dao && getCore().dao.UserMissions) || [];
+          for (const m of updated) {
+            if (m.getMissionGroupId() === group && ids.has(cdOf(m)) && m.isReceived()) {
+              confirmed.add(cdOf(m));
+            }
+          }
+          if (confirmed.size !== sent.size) {
+            return finish('unconfirmed', `${catLabel}领取记录不完整（待核对编号：${batchIds.join(',')}），已停止，未自动重试`);
+          }
+
+          inFlightIds = [];
+          lastObservedAp = Number.isSafeInteger(ap) ? ap : lastObservedAp;
+          projectedAp = nextAp;
+          if (shouldStop()) {
+            return finish('stopped', `已停止，不再发送领取请求（停止前最后一批 ${batchIds.join(',')} 已回读核实）`);
+          }
+          await sleep(260);
+        }
+      }
+    } catch (err) {
+      const inFlightNote = inFlightIds.length ? `（在途编号：${inFlightIds.join(',')}，请单独核对）` : '';
+      return finish('unconfirmed', `任务数据或领奖回执未确认${inFlightNote}：${err && err.message ? err.message : err}`);
+    }
 
     const curPlace = getCurrentPlace(getCore());
     if (curPlace.key === 'MISSION') {
       try { await navigateTo('MISSION'); } catch {}
     }
 
-    const apNote = heldForAp > 0 ? `（另保留防爆体力任务 ${heldForAp} 项）` : '';
-    return {
-      status: 'done',
-      summary: `已领取 ${totalClaimed} 项任务奖励（${claimedLabels.join('、')}）${apNote}`,
-    };
+    return finish(
+      held.size ? 'partial' : confirmed.size ? 'done' : 'skipped',
+      !held.size && !confirmed.size ? '当前没有可领取的任务奖励' : ''
+    );
   }
 
   /**

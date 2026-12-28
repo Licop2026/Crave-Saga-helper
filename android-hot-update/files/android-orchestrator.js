@@ -354,6 +354,9 @@
             running.taskStatuses[key] = 'done';
             addLog('success', `${title}：${result.summary}`);
             if (result.details) addLog('info', `└ 明细：${result.details}`);
+          } else if (result && (result.status === 'partial' || result.status === 'unconfirmed' || result.status === 'stopped')) {
+            running.taskStatuses[key] = result.status === 'unconfirmed' ? 'failed' : 'done';
+            addLog(result.status === 'unconfirmed' ? 'error' : 'warn', `${title}：${result.summary}`);
           } else {
             running.taskStatuses[key] = 'skipped';
             addLog('skip', `${title}：${(result && result.summary) || '无需执行'}`);
