@@ -170,18 +170,76 @@ let saSelectedStageId = 0;
 let saAutoScannedSlot = 0;
 const evSelectedBySlot = { 1: 0, 2: 0, 3: 0 };
 const evPlanBySlot = {};
-let pendingBoostDeckEventId = 0;
-
-function getSlotEventPlanState(slotId, fallbackOpts = {}) {
-  const sid = [1, 2, 3].includes(Number(slotId)) ? Number(slotId) : 1;
-  if (!evPlanBySlot[sid]) {
-    evPlanBySlot[sid] = {
-      dailyMax: 15,
+function getSlotEventPlanState(slotId, fallbackOpts = {}, state = latestState) {
+  const key = [slotId, state?.activeEdition, state?.engine?.player?.accountFingerprint, evSelectedBySlot[slotId]].join(':');
+  if (!evPlanBySlot[key]) {
+    const fixed = fallbackOpts.pushDeckStrategy === 'fixed' && fallbackOpts.pushDeckId;
+    evPlanBySlot[key] = {
+      action: 'daily', dailyMax: 15, pushMax: fallbackOpts.pushMaxStages || 15,
+      pushTeam: fixed ? String(fixed) : fallbackOpts.pushDeckStrategy === 'last' ? 'last' : 'counter',
+      sweepDeck: 0, emptyDeck: 0, building: false,
       apReserve: Math.max(0, Math.floor(Number(fallbackOpts.apReserve) || 0)),
-      allowTickets: Boolean(fallbackOpts.allowSkipTickets),
+      allowTickets: Boolean(fallbackOpts.allowSkipTickets), zero: Boolean(fallbackOpts.onlyZeroAp),
     };
   }
-  return evPlanBySlot[sid];
+  return evPlanBySlot[key];
+}
+
+function renderEventControls(state, event, plan) {
+  const available = Boolean(event && !event.isScoreAttack);
+  const tabs = $('ev-actions');
+  tabs.hidden = !available;
+  for (const button of tabs.children) {
+    const action = button.dataset.action;
+    button.hidden = (action === 'raid' && !event?.isRaidEvent) || (action === 'box' && !event?.isBoxEvent);
+    if (button.hidden && action === plan.action) plan.action = 'daily';
+  }
+  const active = available ? plan.action : '';
+  for (const button of tabs.children) {
+    button.setAttribute('aria-pressed', String(button.dataset.action === active));
+    $('btn-ev-' + button.dataset.action).hidden = button.dataset.action !== active;
+  }
+  $('ev-param-grid').hidden = !active || active === 'box' ||
+    (active === 'raid' && eventRaidPlan(state, event).mode === 'rescue');
+  $('ev-sweep-settings').hidden = $('ev-daily-limit').hidden = active !== 'daily';
+  $('ev-push-team').hidden = $('ev-push-limit').hidden = active !== 'push';
+  $('ev-box-settings').hidden = active !== 'box';
+  renderEventRaid(state, active === 'raid' ? event : null);
+  $('ev-zero-ap').checked = plan.zero;
+  const decks = state.engine?.decks || [];
+  const describe = d => ['G' + d.group, '#' + d.id, d.name].filter(Boolean).join(' · ');
+  const teams = decks.filter(d => d.hasCharacters).map(d => [describe(d), d.id]);
+  const empty = decks.filter(d => d.empty).map(d => [describe(d), d.id]);
+  function fill(id, rows, selected) {
+    const el = $(id);
+    const signature = JSON.stringify(rows);
+    if (el.dataset.rows !== signature) {
+      el.replaceChildren(...rows.map(([name, value]) => new Option(name, String(value))));
+      el.dataset.rows = signature;
+    }
+    el.value = String(selected);
+  }
+  if (!empty.some(([, id]) => id === plan.emptyDeck)) plan.emptyDeck = 0;
+  fill('ev-empty-deck', [[empty.length ? '请选择空槽' : '暂无可用空槽', 0], ...empty], plan.emptyDeck);
+  fill('ev-sweep-deck', [['游戏扫荡队 / 主力队', 0], ...teams], plan.sweepDeck);
+  fill('ev-push-deck', [['自动选克制队', 'counter'], ['沿用上次队伍', 'last'], ...teams], plan.pushTeam);
+  $('ev-boost-note').textContent = plan.building ? '正在核对并生成加成队…' :
+    plan.message || (empty.length ? '仅写入所选空槽。优先加成角色和神器，同类稀有度高的优先，不换武器。' :
+      '未检测到空槽。可直接选已有队伍，或在游戏中准备一个空槽。');
+}
+
+$('ev-actions')?.addEventListener('click', e => {
+  if (!latestState || !e.target.dataset.action) return;
+  getSlotEventPlanState(latestState.config.activeSlot).action = e.target.dataset.action;
+  renderStoryMiningPanel(latestState);
+});
+for (const [id, field] of [['ev-empty-deck','emptyDeck'], ['ev-sweep-deck','sweepDeck'], ['ev-push-deck','pushTeam']]) {
+  $(id)?.addEventListener('change', e => {
+    const plan = getSlotEventPlanState(latestState.config.activeSlot);
+    plan[field] = field === 'pushTeam' ? e.target.value : Number(e.target.value);
+    plan.message = '';
+    renderStoryMiningPanel(latestState);
+  });
 }
 
 // Only the selected activity uses these settings. The daily task keeps its own behavior.
@@ -191,6 +249,89 @@ function getBoxPlan(state, eventId) {
   if (!boxPlans.has(key)) boxPlans.set(key, { strategy: 'current', max: 100, reserve: 0 });
   return boxPlans.get(key);
 }
+const eventRaidPlans = new Map();
+function eventRaidPlan(state, event) {
+  const key = [state.config.activeSlot, state.activeEdition, state.engine?.player?.accountFingerprint, event.eventId].join(':');
+  const levels = (event.raidLevels || []).map(d => d.value);
+  if (!eventRaidPlans.has(key)) {
+    const o = state.config.options || {};
+    const selected = levels.filter(d => o.raidDifficulties?.includes(d));
+    eventRaidPlans.set(key, {
+      mode: o.raidMode || 'rescue', max: o.raidMaxBattles || 20,
+      source: o.raidRescueSource || 'all', help: o.raidAutoRescue !== false,
+      levels: selected.length ? selected : levels.slice(0, 1),
+    });
+  }
+  const plan = eventRaidPlans.get(key);
+  if (levels.length && !plan.levels.length && !plan.requireSelection) plan.levels = levels.slice(0, 1);
+  if (levels.length && plan.levels.some(d => !levels.includes(d))) {
+    plan.levels = plan.levels.filter(d => levels.includes(d));
+    plan.requireSelection = !plan.levels.length;
+  }
+  return plan;
+}
+
+function renderEventRaid(state, event) {
+  const panel = $('ev-raid-settings');
+  panel.hidden = !event?.isRaidEvent;
+  if (panel.hidden) return;
+  const plan = eventRaidPlan(state, event);
+  $('ev-raid-mode').value = plan.mode;
+  if (document.activeElement !== $('ev-raid-max')) $('ev-raid-max').value = plan.max;
+  $('ev-raid-source').value = plan.source;
+  $('ev-raid-help').checked = plan.help;
+  $('ev-raid-source-wrap').hidden = plan.mode === 'host';
+  $('ev-raid-help-wrap').hidden = plan.mode === 'rescue';
+  const group = $('ev-raid-levels');
+  const levels = event.raidLevels || [];
+  const signature = JSON.stringify(levels);
+  if (group.dataset.levels !== signature) {
+    group.dataset.levels = signature;
+    group.textContent = levels.length ? '' : '暂无开放难度，请刷新活动列表';
+    for (const { value, label } of levels) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'pill-toggle';
+      button.dataset.diff = value;
+      button.textContent = label || $('raid-diff-group').querySelector('[data-diff="' + value + '"]')?.textContent || '难度 ' + value;
+      group.appendChild(button);
+    }
+  }
+  for (const button of group.children) {
+    const on = plan.levels.includes(Number(button.dataset.diff));
+    button.dataset.on = String(on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
+function currentEventRaid() {
+  const id = selectedLaunchEvent(latestState.config.activeSlot);
+  return latestState.engine?.badges?.activeEvents?.find(e => e.isRaidEvent && Number(e.eventId) === id);
+}
+function changeEventRaid(e) {
+  const event = currentEventRaid();
+  if (!event || latestState.runningState.running) return;
+  const plan = eventRaidPlan(latestState, event);
+  const el = e.target;
+  if (el.id === 'ev-raid-mode') plan.mode = el.value;
+  if (el.id === 'ev-raid-source') plan.source = el.value;
+  if (el.id === 'ev-raid-help') plan.help = el.checked;
+  if (el.id === 'ev-raid-max') {
+    plan.max = Math.max(1, Math.min(200, Math.floor(Number(el.value) || 1)));
+    el.value = plan.max;
+  }
+  if (el.dataset.diff) {
+    const d = Number(el.dataset.diff);
+    const selected = event.raidLevels.map(row => row.value).filter(value => plan.levels.includes(value));
+    if (selected.includes(d) && selected.length === 1) return showToast('请至少保留一个活动难度', 'warn');
+    plan.requireSelection = false;
+    plan.levels = selected.includes(d) ? selected.filter(v => v !== d) : [...selected, d];
+  }
+  renderStoryMiningPanel(latestState);
+}
+$('ev-raid-settings')?.addEventListener('change', changeEventRaid);
+$('ev-raid-levels')?.addEventListener('click', changeEventRaid);
+
 const boxHints = {
   current: '按游戏设置批量抽取，抽空本箱后停止，不换箱。',
   first: '逐次单抽，本箱已出任一大奖就停，不换箱。请关闭游戏内跨箱连抽。',
@@ -318,6 +459,10 @@ function switchTab(tabKey, persist = true) {
   }
 }
 
+function missionClaimCount(b, options) {
+  return (b.receivableMissions || 0) - (options?.claimEventMissions ? 0 : b.eventMissions || 0);
+}
+
 function renderBadge(taskKey, state) {
   const badgeEl = $(`badge-${taskKey}`);
   const rowEl = document.querySelector(`.task-row[data-task="${taskKey}"]`);
@@ -331,14 +476,14 @@ function renderBadge(taskKey, state) {
     badgeEl.dataset.tone = 'highlight';
     return;
   }
-  if (runStatus === 'done') {
+  if (runStatus === 'done' && !['growthQuest','missions','expedition'].includes(taskKey)) {
     badgeEl.textContent = '已完成';
     badgeEl.dataset.tone = 'done';
     return;
   }
   const pendingLabel = { partial: '部分完成', needs_selection: '待选大奖', unconfirmed: '待核实', stopped: '已停止' }[runStatus];
   if (pendingLabel) {
-    badgeEl.textContent = taskKey === 'missions' && runStatus === 'partial' ? '有保留项' : pendingLabel;
+    badgeEl.textContent = taskKey === 'missions' && runStatus === 'partial' ? '部分未领' : pendingLabel;
     badgeEl.dataset.tone = 'highlight';
     return;
   }
@@ -405,15 +550,17 @@ function renderBadge(taskKey, state) {
         badgeEl.dataset.tone = '';
       }
       break;
-    case 'missions':
-      if (b.receivableMissions > 0) {
-        badgeEl.textContent = `可领 ${b.receivableMissions} 项`;
+    case 'missions': {
+      const count = missionClaimCount(b, state.config.options);
+      if (count > 0) {
+        badgeEl.textContent = `可领 ${count} 项`;
         badgeEl.dataset.tone = 'highlight';
       } else {
-        badgeEl.textContent = '暂无可领';
+        badgeEl.textContent = b.eventMissions > 0 ? `活动 ${b.eventMissions} 项` : '暂无可领';
         badgeEl.dataset.tone = '';
       }
       break;
+    }
     case 'presents':
       if (b.presentCount > 0) {
         badgeEl.textContent = `${b.presentCount} 件待领`;
@@ -445,18 +592,14 @@ function renderBadge(taskKey, state) {
         badgeEl.dataset.tone = '';
       }
       break;
-    case 'growthQuest':
-      if (b.growthQuestRemain > 0) {
-        badgeEl.textContent = `余 ${b.growthQuestRemain} 次`;
-        badgeEl.dataset.tone = '';
-      } else if (b.growthQuestRemain < 0) {
-        badgeEl.textContent = '可选';
-        badgeEl.dataset.tone = '';
-      } else {
-        badgeEl.textContent = '已完成';
-        badgeEl.dataset.tone = '';
-      }
+    case 'growthQuest': {
+      const left = b.growthQuestRemain;
+      const limit = b.growthQuestLimit;
+      badgeEl.textContent = Number.isSafeInteger(left) && left >= 0
+        ? (limit ? `余 ${left}/${limit} 次` : `余 ${left} 次`) : '待同步';
+      badgeEl.dataset.tone = left === 0 ? 'done' : '';
       break;
+    }
     case 'eventDailyQuests':
       badgeEl.textContent = '可选';
       badgeEl.dataset.tone = '';
@@ -777,7 +920,7 @@ function renderStoryMiningPanel(state) {
   }
 
   if (typeof getSlotEventPlanState === 'function') {
-    const planSt = getSlotEventPlanState(activeSlotForEv, opts);
+    const planSt = getSlotEventPlanState(activeSlotForEv, opts, state);
     const p = state.engine && state.engine.player;
     const regLabel = (state.activeEditionMeta && state.activeEditionMeta.badgeText) || (state.activeRegion === 'jp' ? '日服' : '台服');
     if ($('ev-ctx-account')) {
@@ -798,17 +941,17 @@ function renderStoryMiningPanel(state) {
     if ($('ev-budokai-jump-box')) {
       $('ev-budokai-jump-box').hidden = !(selectedEv && selectedEv.isScoreAttack);
     }
-    if ($('ev-param-grid')) {
-      $('ev-param-grid').hidden = Boolean(selectedEv && selectedEv.isScoreAttack);
-    }
+
     const syncInput = (id, val) => {
       const el = $(id);
       if (el && (typeof document === 'undefined' || document.activeElement !== el)) el.value = String(val);
     };
     syncInput('ev-daily-max', planSt.dailyMax);
     syncInput('ev-ap-reserve', planSt.apReserve);
+    syncInput('ev-push-max', planSt.pushMax);
+    renderEventControls(state, selectedEv, planSt);
     const box = getBoxPlan(state, selectedEvId);
-    $('ev-box-settings').hidden = !selectedEv?.isBoxEvent || selectedEv.isScoreAttack;
+
     syncInput('ev-box-max', box.max);
     syncInput('ev-box-reserve', box.reserve);
     $('ev-box-strategy').value = box.strategy;
@@ -841,8 +984,9 @@ function renderStoryMiningPanel(state) {
             : `最多 ${boxLimit} 抽，预留 ${box.reserve} 枚箱币`;
         $('events-plan-summary').textContent =
           `作用范围：账号 ${activeSlotForEv} · 仅限「${selectedEv.name}」｜` +
-          (usableAp !== null ? `预留后可用 AP ${usableAp} · ` : '') +
-          `${dailyNote} · ${boxNote}`;
+          (usableAp !== null && !$('ev-param-grid').hidden ? `预留后可用 AP ${usableAp} · ` : '') +
+          (planSt.action === 'daily' ? dailyNote : planSt.action === 'box' ? boxNote :
+            planSt.action === 'push' ? '最多推进 ' + planSt.pushMax + ' 关' : '最多参战 ' + eventRaidPlan(state, selectedEv).max + ' 场');
       }
     }
   }
@@ -856,7 +1000,7 @@ function renderStoryMiningPanel(state) {
     const isSaSelected = Boolean(selectedEv && selectedEv.isScoreAttack);
     const noTarget =
       bid === 'btn-ev-raid'
-        ? !(selectedEv ? selectedEv.isRaidEvent : activeEvs.some((ev) => ev.isRaidEvent))
+        ? !selectedEv?.isRaidEvent || !selectedEv.raidLevels?.some(d => eventRaidPlan(state, selectedEv).levels.includes(d.value))
         : bid === 'btn-ev-box'
           ? !activeEvs.length || isSaSelected || Boolean(selectedEv && selectedEv.isBoxEvent === false)
           : bid === 'btn-ev-daily' || bid === 'btn-ev-push'
@@ -869,13 +1013,19 @@ function renderStoryMiningPanel(state) {
         ? '所选活动为武斗会，请切至「武斗会 / 积分战」面板执行'
         : noTarget
           ? bid === 'btn-ev-raid'
-            ? '当前所选活动不是活动 RAID（绝不自动回退常驻）'
+            ? (selectedEv?.isRaidEvent ? '请选择当前开放的 RAID 难度' : '当前所选活动不是活动 RAID')
             : bid === 'btn-ev-box' && selectedEv && selectedEv.isBoxEvent === false
               ? '当前所选活动无活动箱子池'
               : '尚未检测到匹配的活动'
           : '';
   }
 
+  const currentPlan = getSlotEventPlanState(activeSlotForEv, opts, state);
+  $('btn-ev-boost-deck').disabled ||= !currentPlan.emptyDeck || currentPlan.building || !state.engine?.player?.accountFingerprint;
+  $('btn-ev-daily').disabled ||= currentPlan.building || !$('ev-sweep-deck').value;
+  $('btn-ev-push').disabled ||= !$('ev-push-deck').value;
+  if (currentPlan.action === 'push' && !$('ev-push-deck').value) $('events-plan-summary').textContent = '指定推图队已不可用，请重新选择。';
+  if (currentPlan.action === 'daily' && !$('ev-sweep-deck').value) $('ev-boost-note').textContent = '正在核对指定扫荡队，若编队已清空，请重新选择。';
   const preview = (scan && scan.preview) || [];
   const pBox = $('mining-preview-box');
   const pList = $('mining-preview-list');
@@ -1347,15 +1497,6 @@ function renderDeckPanel(state) {
         const bHint = ev.boostUnitCount > 0 ? `（加成 ${ev.boostUnitCount} 单位）` : '';
         evSel.add(new Option(`${ev.name}${bHint}`, String(ev.eventId)));
       }
-      if (pendingBoostDeckEventId && events.some((e) => Number(e.eventId) === Number(pendingBoostDeckEventId))) {
-        evSel.value = String(pendingBoostDeckEventId);
-        pendingBoostDeckEventId = 0;
-      }
-    }
-  } else if (pendingBoostDeckEventId && $('deck-event-select')) {
-    if (events.some((e) => Number(e.eventId) === Number(pendingBoostDeckEventId))) {
-      $('deck-event-select').value = String(pendingBoostDeckEventId);
-      pendingBoostDeckEventId = 0;
     }
   }
 
@@ -1921,7 +2062,7 @@ function renderState(state) {
     if (b.dailyAreasRemain > 0) pendingDaily++;
     if (b.harvestActionable) pendingDaily++;
     if (b.receivableExpedition) pendingDaily++;
-    if (b.receivableMissions > 0) pendingDaily++;
+    if (missionClaimCount(b, config.options) > 0) pendingDaily++;
     dailyPill.hidden = pendingDaily <= 0;
     dailyPill.textContent = String(pendingDaily);
   } else if (dailyPill) {
@@ -2006,7 +2147,7 @@ function renderState(state) {
     if (unsupported) {
       const badgeEl = $(`badge-${key}`);
       if (badgeEl) {
-        badgeEl.textContent = '台服未实装';
+        badgeEl.textContent = key === 'growthQuest' ? '待加载' : '台服未实装';
         badgeEl.dataset.tone = '';
       }
     }
@@ -2035,6 +2176,7 @@ function renderState(state) {
     const el = $(id);
     if (el && document.activeElement !== el) el.value = String(val);
   };
+  $('opt-growthAttr').value = String(opts[state.activeRegion === 'jp' ? 'growthAttrJp' : 'growthAttrTw'] ?? 0);
   setValIfIdle('opt-trainingScope', opts.trainingScope || 'all');
   setValIfIdle('opt-trainingLimit', opts.trainingLimit ?? 10);
   setValIfIdle('opt-apReserve', opts.apReserve ?? 0);
@@ -2617,8 +2759,20 @@ async function launchTask(kind, events = false) {
   const eventId = events ? selectedLaunchEvent(ctx.slotId) : 0;
   const raid = kind === 'raid';
   const label = (events ? '活动' : '') + (raid ? 'RAID 挂机' : '自动推图');
-  const permanent = plan.potions.filter(p => !p.limited);
-  const hint = plan.potions.map(p => p.resource + (p.limited ? ' 仅限时/活动' : ' 允许常驻')).join('、') || '不自动喝药';
+  const event = events && raid ? currentEventRaid() : null;
+  if (events && raid && !event) return showToast('请重新选择 RAID 活动', 'warn');
+  const eventRaid = event ? {
+    ...eventRaidPlan(latestState, event),
+    apReserve: getSlotEventPlanState(ctx.slotId).apReserve,
+  } : null;
+  const local = events && !raid ? getSlotEventPlanState(ctx.slotId) : null;
+  const eventPush = local ? {
+    strategy: Number(local.pushTeam) ? 'fixed' : local.pushTeam, deckId: Number(local.pushTeam) || 0,
+    maxStages: local.pushMax, apReserve: local.apReserve,
+  } : null;
+  const potions = events ? [] : plan.potions;
+  const permanent = potions.filter(p => !p.limited);
+  const hint = potions.map(p => p.resource + (p.limited ? ' 仅限时/活动' : ' 允许常驻')).join('、') || '不自动喝药';
   launchPending = true;
   let waiting;
   try {
@@ -2644,7 +2798,7 @@ async function launchTask(kind, events = false) {
     waiting = showToast(`正在启动${label}…`);
     const run = raid ? window.helperApi.runRaidFarm : window.helperApi.runQuestPush;
     const result = await run(ctx.slotId, events ? 'events' : undefined,
-      { eventId, plan: snapshot, confirmed: permanent.length > 0 }, ctx.accountKey || undefined);
+      { eventId, eventRaid, eventPush, plan: snapshot, confirmed: permanent.length > 0 }, ctx.accountKey || undefined);
     if (!result?.ok) throw new Error(result?.error || '未收到启动确认');
     showToast(`已启动${label}（${hint} · 运行中已锁定参数）`, 'success');
   } catch (err) {
@@ -3360,6 +3514,8 @@ if ($('btn-ev-goto-budokai')) {
 }
 
 for (const [inputId, fieldKey, isBool, minV, maxV] of [
+  ['ev-push-max', 'pushMax', false, 1, 100],
+  ['ev-zero-ap', 'zero', true, 0, 1],
   ['ev-daily-max', 'dailyMax', false, 1, 99],
   ['ev-ap-reserve', 'apReserve', false, 0, 9999],
   ['ev-allow-tickets', 'allowTickets', true, 0, 1],
@@ -3376,6 +3532,9 @@ for (const [inputId, fieldKey, isBool, minV, maxV] of [
         st[fieldKey] = v;
       }
       if (latestState) renderStoryMiningPanel(latestState);
+    });
+    if (!isBool) el.addEventListener('change', () => {
+      el.value = String(getSlotEventPlanState(latestState.config.activeSlot)[fieldKey]);
     });
   }
 }
@@ -3409,12 +3568,16 @@ if ($('btn-ev-daily')) {
       ...(planSt
         ? {
             maxRuns: planSt.dailyMax,
+            eventDeckId: planSt.sweepDeck,
+            onlyZeroAp: planSt.zero,
             apReserve: planSt.apReserve,
             allowSkipTickets: Boolean(planSt.allowTickets),
           }
         : {}),
     };
-    await window.helperApi.runSingleTask('eventDailyQuests', slot, taskOpts);
+    if (!eventId || planSt.building) return;
+    const res = await window.helperApi.runSingleTask('eventDailyQuests', slot, taskOpts, captureActiveDeckTargetContext().accountKey);
+    if (!res?.ok) showToast(res?.error || '扫荡未启动', 'warn');
   });
 }
 if ($('btn-ev-box')) {
@@ -3448,21 +3611,31 @@ if ($('btn-ev-box')) {
     await window.helperApi.runSingleTask('eventBoxGacha', slot, taskOpts, ctx.accountKey || undefined);
   });
 }
-if ($('btn-ev-boost-deck')) {
-  $('btn-ev-boost-deck').addEventListener('click', () => {
-    const slot = latestState?.config?.activeSlot || 1;
-    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
-    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
-    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
-    if (typeof pendingBoostDeckEventId !== 'undefined' && eventId > 0) {
-      pendingBoostDeckEventId = eventId;
-      if ($('deck-event-select') && [...($('deck-event-select').options || [])].some((o) => Number(o.value) === eventId)) {
-        $('deck-event-select').value = String(eventId);
-      }
+$('btn-ev-boost-deck')?.addEventListener('click', async () => {
+  const ctx = captureActiveDeckTargetContext();
+  const plan = getSlotEventPlanState(ctx.slotId);
+  const eventId = selectedLaunchEvent(ctx.slotId);
+  const deckId = plan.emptyDeck;
+  if (!ctx.accountKey || !eventId || plan.building || !latestState.engine.decks.some(d => d.id === deckId && d.empty)) return;
+  plan.building = true;
+  renderStoryMiningPanel(latestState);
+  try {
+    const res = await window.helperApi.deckEventBoost({
+      deckId, eventId, emptyOnly: true, expectedRegion: ctx.region, expectedAccountKey: ctx.accountKey,
+    }, ctx.slotId);
+    if (!res?.ok || res.result?.status !== 'done' || res.result.deckId !== deckId) {
+      throw new Error(res?.error || '未确认组队结果，请查看游戏内编队');
     }
-    switchTab('deck', true);
-  });
-}
+    plan.sweepDeck = deckId;
+    plan.emptyDeck = 0;
+    plan.message = res.result.summary + '。已选作扫荡队。';
+  } catch (err) {
+    plan.message = err.message || '组队未确认，请检查游戏内编队';
+  } finally {
+    plan.building = false;
+    renderStoryMiningPanel(latestState);
+  }
+});
 if ($('btn-ev-tp')) {
   $('btn-ev-tp').addEventListener('click', () => {
     const slot = latestState?.config?.activeSlot;
@@ -3568,6 +3741,15 @@ for (const key of TASK_KEYS) {
     });
   }
 }
+
+$('opt-growthAttr').addEventListener('change', (event) => {
+  if (!latestState || latestState.runningState.running) return;
+  const key = latestState.activeRegion === 'jp' ? 'growthAttrJp' : 'growthAttrTw';
+  window.helperApi.updateConfig({
+    slotId: latestState.config.activeSlot,
+    options: { [key]: Number(event.target.value) },
+  });
+});
 
 for (const btn of document.querySelectorAll('.single-run')) {
   btn.addEventListener('click', async () => {

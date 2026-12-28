@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.1.12</span>
+          <span id="ver-label">v1.1.20</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -791,8 +791,17 @@
             <li class="task-row" data-task="growthQuest" title="自动挑选已通关可跳过的最高难度「仗魂锻霸」关卡扫荡剩余次数（默认关闭，遵守 AP 预留，绝不花石）">
               <input type="checkbox" id="chk-growthQuest">
               <label for="chk-growthQuest" class="task-name">仗魂锻霸扫荡</label>
-              <span class="task-badge" id="badge-growthQuest">可选</span>
-              <button class="row-action single-run" data-run="growthQuest">扫荡</button>
+              <select id="opt-growthAttr" aria-label="仗魂锻霸属性" title="六属性共用挑战次数。指定属性不可扫时停止，不切换其他属性。">
+                <option value="0">自动</option>
+                <option value="1">火</option>
+                <option value="2">水</option>
+                <option value="3">风</option>
+                <option value="4">雷</option>
+                <option value="5">光</option>
+                <option value="6">暗</option>
+              </select>
+              <span class="task-badge" id="badge-growthQuest">待同步</span>
+              <button class="row-action single-run" data-task="growthQuest" data-run="growthQuest">扫荡</button>
             </li>
 
             <li class="task-row" data-task="eventDailyQuests" title="自动扫荡当前活动已通关的每日限次关卡（遵守 AP 预留，绝不花石买次数）">
@@ -816,9 +825,10 @@
               <button class="row-action single-run" data-run="expedition">执行</button>
             </li>
 
-            <li class="task-row" data-task="missions" title="分组领取并核实结果。活动任务默认保留，总进度未达标时请在游戏内核对。">
+            <li class="task-row" data-task="missions" title="领取已达标的日常、每周和常设任务。勾选含活动可同时领取活动及公会活动奖励。">
               <input type="checkbox" id="chk-missions" checked>
-              <label for="chk-missions" class="task-name">日常与常设任务领奖</label>
+              <label for="chk-missions" class="task-name">任务领奖</label>
+              <label class="mission-scope" title="同时领取已达标的活动和公会活动任务奖励"><input type="checkbox" id="opt-claimEventMissions">含活动</label>
               <span class="task-badge" id="badge-missions">待检测</span>
               <button class="row-action single-run" data-run="missions">执行</button>
             </li>
@@ -903,10 +913,6 @@
               <label class="check-line wide">
                 <input type="checkbox" id="opt-harvestAutoReceive" checked>
                 <span>欧特满级自动收获并在次日续种原道具</span>
-              </label>
-              <label class="check-line wide">
-                <input type="checkbox" id="opt-claimEventMissions">
-                <span>仅领取整组已达标的活动任务（含公会活动）</span>
               </label>
               <label class="check-line wide">
                 <input type="checkbox" id="opt-allowApOverflow">
@@ -1353,18 +1359,42 @@
                 <button type="button" class="primary-btn compact-primary" id="btn-ev-goto-budokai">前往武斗会面板</button>
               </div>
 
+              <div id="ev-actions" role="group" aria-label="活动操作">
+                <button type="button" data-action="daily">限次扫荡</button>
+                <button type="button" data-action="push">推图</button>
+                <button type="button" data-action="raid">RAID</button>
+                <button type="button" data-action="box">抽箱</button>
+              </div>
               <div class="field-grid compact ev-param-grid" id="ev-param-grid">
-                <label title="本次点击「活动每日限次关」最多累计扫荡次数">
-                  <span>限次关最多扫（次）</span>
+                <label id="ev-daily-limit">
+                  <span>最多扫荡（次）</span>
                   <input id="ev-daily-max" type="number" min="1" max="99" value="15">
                 </label>
-                <label title="仅对本次活动限次扫荡生效，留足指定 AP 不消耗">
-                  <span>本次 AP 预留</span>
+                <label id="ev-push-limit">
+                  <span>最多推图（关）</span>
+                  <input id="ev-push-max" type="number" min="1" max="100">
+                </label>
+                <label>
+                  <span>预留 AP</span>
                   <input id="ev-ap-reserve" type="number" min="0" max="9999" value="0">
                 </label>
-                <label class="check-line wide" title="开启后允许消耗已有扫荡券扫荡需券限次关（自动核验扫荡券库存）">
+                <label class="wide" id="ev-push-team">
+                  <span>推图配队</span>
+                  <select id="ev-push-deck"></select>
+                </label>
+              </div>
+              <div class="field-grid compact ev-param-grid" id="ev-sweep-settings">
+                <label class="wide"><span>扫荡配队</span><select id="ev-sweep-deck"></select></label>
+                <label><span>加成队空槽</span><select id="ev-empty-deck"></select></label>
+                <button type="button" class="secondary-run-btn" id="btn-ev-boost-deck">一键组加成队</button>
+                <div class="wide field-hint-note" id="ev-boost-note"></div>
+                <label class="check-line wide">
                   <input type="checkbox" id="ev-allow-tickets">
-                  <span id="ev-ticket-label">允许使用扫荡券（自动核验库存）</span>
+                  <span id="ev-ticket-label">允许使用扫荡券</span>
+                </label>
+                <label class="check-line wide">
+                  <input type="checkbox" id="ev-zero-ap">
+                  <span>仅扫荡 0 AP 关卡</span>
                 </label>
               </div>
 
@@ -1389,17 +1419,48 @@
                 <div class="wide" id="ev-box-hint"></div>
               </div>
 
+              <div class="field-grid compact ev-param-grid" id="ev-raid-settings" hidden>
+                <label>
+                  <span>活动 RAID 参战模式</span>
+                  <select id="ev-raid-mode">
+                    <option value="rescue">仅蹭车（耗 RP）</option>
+                    <option value="host">仅自发（耗 AP / 门票）</option>
+                    <option value="both">先自发再蹭车</option>
+                  </select>
+                </label>
+                <label>
+                  <span>最多参战（场）</span>
+                  <input id="ev-raid-max" type="number" min="1" max="200">
+                </label>
+                <div class="wide">
+                  <span class="field-caption">活动难度（可多选，自发优先高难度）</span>
+                  <div class="pill-toggle-group" id="ev-raid-levels"></div>
+                </div>
+                <label id="ev-raid-source-wrap">
+                  <span>蹭车来源</span>
+                  <select id="ev-raid-source">
+                    <option value="all">全部救援</option>
+                    <option value="friend">仅好友</option>
+                    <option value="guild">仅公会</option>
+                  </select>
+                </label>
+                <label class="check-line" id="ev-raid-help-wrap">
+                  <input type="checkbox" id="ev-raid-help">
+                  <span>自动请求救援</span>
+                </label>
+                <div class="wide field-hint-note">本页设置仅用于当前活动，不自动喝药。配队、人数、血量和停止条件沿用 RAID 页。</div>
+              </div>
+
               <div class="ev-estimate-bar" id="events-plan-summary">
                 选择上方活动后，所有按钮仅针对该活动执行，不跨活动混跑、不自动回退常驻。
               </div>
 
               <div class="field-grid compact" style="margin-top:8px;">
-                <button type="button" class="primary-btn" id="btn-ev-daily" style="padding:8px 10px;">⚡ 活动每日限次关</button>
-                <button type="button" class="secondary-run-btn" id="btn-ev-push" style="padding:8px 10px;">▶ 活动关卡推图</button>
-                <button type="button" class="secondary-run-btn" id="btn-ev-raid" style="padding:8px 10px;">⚔️ 活动 RAID 挂机</button>
-                <button type="button" class="secondary-run-btn" id="btn-ev-box" style="padding:8px 10px;">🎁 活动箱子抽取</button>
-                <button type="button" class="ghost-btn" id="btn-ev-boost-deck" style="padding:7px 10px;">⭐ 预选加成配队</button>
-                <button type="button" class="ghost-btn" id="btn-ev-tp" style="padding:7px 10px;">🧭 前往该活动大厅</button>
+                <button type="button" class="primary-btn" id="btn-ev-daily">开始限次扫荡</button>
+                <button type="button" class="primary-btn" id="btn-ev-push">开始活动推图</button>
+                <button type="button" class="primary-btn" id="btn-ev-raid">活动 RAID 挂机</button>
+                <button type="button" class="primary-btn" id="btn-ev-box">开始抽箱</button>
+                <button type="button" class="ghost-btn" id="btn-ev-tp">前往活动大厅</button>
               </div>
             </div>
 

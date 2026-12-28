@@ -1423,6 +1423,23 @@ input[type="checkbox"]:checked::after {
   transition: background-color 0.12s ease;
 }
 
+.mission-scope { display:flex; align-items:center; gap:4px; white-space:nowrap; font-size:11px; cursor:pointer; }
+.mission-scope input[type="checkbox"] { appearance:auto; width:14px; height:14px; accent-color:var(--accent); }
+.mission-scope input[type="checkbox"]::after { content:none; }
+.task-row[data-task="missions"],
+.task-row[data-task="growthQuest"] { gap: 6px; }
+#opt-growthAttr {
+  width: 62px;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 .task-row:last-child {
   border-bottom: none;
 }
@@ -1896,11 +1913,37 @@ html[data-theme="dark"] .pill-toggle[data-on="true"] {
   flex-shrink: 0;
 }
 
+#ev-actions {
+  display:flex;
+  margin:10px 0 12px;
+  padding:3px;
+  border:1px solid var(--border);
+  background:var(--surface-subtle);
+  border-radius:9px;
+}
+#ev-actions button {
+  flex:1;
+  padding:7px 2px;
+  font-size:12px;
+  font-weight:600;
+  border:1px solid transparent;
+  border-radius:6px;
+  color:var(--ink-secondary);
+  background:transparent;
+}
+#ev-actions button[aria-pressed="true"] {
+  background:var(--surface);
+  color:var(--ink);
+  border-color:var(--border);
+  box-shadow:0 1px 3px #0001;
+}
+#btn-ev-boost-deck { align-self:end; padding:7px 4px; text-align:center; }
+#ev-sweep-settings select, #ev-push-team select { width:100%; min-width:0; }
 .ev-param-grid {
   margin-bottom: 7px;
 }
 
-#ev-box-settings { border-top:1px solid var(--border); padding-top:10px; gap:8px 10px; }
+#ev-raid-settings, #ev-box-settings { border-top:1px solid var(--border); padding-top:10px; gap:8px 10px; }
 #ev-box-hint { font-size:11px; line-height:1.5; color:var(--ink-secondary); }
 .ev-estimate-bar {
   padding: 7px 9px;

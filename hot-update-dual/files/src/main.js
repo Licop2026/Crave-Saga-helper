@@ -137,6 +137,8 @@ const DEFAULT_OPTIONS = {
   // Daily options
   trainingScope: 'all', // 'all' | 'gold'
   trainingLimit: 10,
+  growthAttrJp: 0,
+  growthAttrTw: 0,
   onlyZeroAp: false,
   apReserve: 0,
   dailyUseApPotion: false,
@@ -1161,6 +1163,9 @@ let configStartupNotices = [];
 function sanitizeSlotOptions(rawOpts) {
   if (!rawOpts || typeof rawOpts !== 'object') return {};
   const clean = { ...rawOpts };
+  for (const key of ['growthAttrJp', 'growthAttrTw']) {
+    if (!Number.isInteger(clean[key]) || clean[key] < 0 || clean[key] > 6) delete clean[key];
+  }
   const intClamps = {
     raidMaxApPotions: [0, 999],
     raidMaxBpPotions: [0, 999],
@@ -3094,6 +3099,10 @@ function sanitizeTransientTaskOptions(raw) {
     out.apReserve = Math.min(9999, Math.floor(Number(raw.apReserve)));
   }
   if (typeof raw.allowSkipTickets === 'boolean') out.allowSkipTickets = raw.allowSkipTickets;
+  if (raw.eventDeckId !== undefined) {
+    if (!out.eventId || !Number.isSafeInteger(raw.eventDeckId) || raw.eventDeckId < 0) throw new Error('活动扫荡队无效');
+    out.eventDeckId = raw.eventDeckId;
+  }
   if (typeof raw.onlyZeroAp === 'boolean') out.onlyZeroAp = raw.onlyZeroAp;
   if (raw.maxRuns !== undefined && Number.isFinite(Number(raw.maxRuns)) && Number(raw.maxRuns) > 0) {
     out.maxRuns = Math.min(99, Math.floor(Number(raw.maxRuns)));
@@ -3221,13 +3230,16 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
       try {
         const effectiveMaxApPotions = taskRunBudget.effectiveCap('apPotions', slotOptions.maxApPotions ?? 5);
         const runAccountKey = startCtx.fingerprint ? `${getSlotRegion(slotId)}:${startCtx.fingerprint}` : (transientTaskOpts.expectedAccountKey || '');
-        const extraSafeOpts = ['eventBoxGacha', 'equipSale'].includes(key) && runAccountKey
+        const extraSafeOpts = ['eventBoxGacha', 'eventDailyQuests', 'growthQuest', 'equipSale', 'missions', 'expedition'].includes(key) && runAccountKey
           ? { expectedAccountKey: runAccountKey }
           : {};
         const payloadObj = {
           ...slotOptions,
           ...transientTaskOpts,
           ...extraSafeOpts,
+          ...(key === 'growthQuest' ? {
+            growthAttr: slotOptions[getSlotRegion(slotId) === 'jp' ? 'growthAttrJp' : 'growthAttrTw'] ?? 0,
+          } : {}),
           maxApPotions: effectiveMaxApPotions,
           runMaxSkipTickets: taskRunBudget.caps.skipTickets,
           runMaxGold: taskRunBudget.caps.gold,
@@ -3663,6 +3675,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
     ? {
         pushTarget: 'event',
         eventHubOnly: true,
+        pushUseApPotion: false,
+        pushDeckStrategy: extra.strategy,
+        pushDeckId: extra.deckId,
+        apReserve: extra.apReserve,
         ...(scopedEventId > 0 ? { pushEventId: scopedEventId } : {}),
         ...(scopedMaxStages ? { pushMaxStages: scopedMaxStages } : {}),
       }
@@ -3833,6 +3849,14 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     ? {
         raidCategory: 'event',
         eventHubOnly: true,
+        raidMode: extra.mode,
+        raidDifficulties: extra.levels,
+        raidRescueSource: extra.source,
+        raidAutoRescue: extra.help,
+        raidUseApPotion: false,
+        raidUseBpPotion: false,
+        raidFollowGameBossFilter: false,
+        apReserve: extra.apReserve,
         ...(scopedEventId > 0 ? { raidEventId: scopedEventId } : {}),
         ...(scopedMaxBattles ? { raidMaxBattles: scopedMaxBattles } : {}),
       }
@@ -4108,7 +4132,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     if (!rs.stopping && battlesDone > 0) {
       phase = '收尾领奖';
       const finalSweep = await raidAction(
-        'window.__CS_HELPER__.claimRaidResultsOnly(' + JSON.stringify({ raidCategory: lastBattleCategory }) + ')'
+        'window.__CS_HELPER__.claimRaidResultsOnly(' + JSON.stringify({ raidCategory: lastBattleCategory, ...(scopedEventId ? { raidEventId: scopedEventId } : {}) }) + ')'
       );
       if (rs.stopping || finalSweep?.action === 'stopped') return;
       if (finalSweep?.action === 'claimed_results') {
@@ -4707,6 +4731,37 @@ function applyWindowTheme(theme) {
   }
 }
 
+// Window geometry belongs to this computer, not to a slot or an exported profile.
+function mainWindowStatePath() {
+  return path.join(app.getPath('userData'), 'main-window.json');
+}
+
+function readMainWindowState() {
+  try {
+    const { x, y, width, height, maximized } = JSON.parse(fs.readFileSync(mainWindowStatePath(), 'utf8'));
+    if (![x, y, width, height].every(n => Number.isInteger(n) && Math.abs(n) <= 100000) ||
+        width <= 0 || height <= 0) return null;
+    const bounds = clampBoundsToWorkArea({ x, y, width, height });
+    return { bounds, maximized: maximized === true };
+  } catch {
+    return null;
+  }
+}
+
+function saveMainWindowState(win) {
+  try {
+    const mini = config.miniMode && normalWindowBounds;
+    const bounds = mini || win.getNormalBounds();
+    const maximized = mini ? maximizedBeforeMini : !win.isFullScreen() && win.isMaximized();
+    const file = mainWindowStatePath();
+    const temp = file + '.tmp-' + process.pid;
+    fs.writeFileSync(temp, JSON.stringify({ ...bounds, maximized }), { mode: 0o600 });
+    fs.renameSync(temp, file);
+  } catch (err) {
+    console.warn('[window] 保存主窗口位置失败', err.message);
+  }
+}
+
 async function createMainWindow() {
   config = loadConfig();
   setupAppMenu();
@@ -4718,11 +4773,13 @@ async function createMainWindow() {
   const bundledIconPath = path.join(runtimeInfo.bundledAppDir, 'assets', 'icon.png');
   const iconPath = fs.existsSync(localIconPath) ? localIconPath : bundledIconPath;
   const initSlotCount = getSlotCount();
+  const savedWindow = readMainWindowState();
   const winOpts = {
     width: initSlotCount === 3 ? 1680 : initSlotCount === 2 ? 1360 : 1280,
     height: 830,
-    minWidth: 980,
-    minHeight: 680,
+    ...savedWindow?.bounds,
+    minWidth: Math.min(980, savedWindow?.bounds.width ?? 980),
+    minHeight: Math.min(680, savedWindow?.bounds.height ?? 680),
     backgroundColor: isLight ? '#ffffff' : '#0b0f18',
     title: APP_DISPLAY_NAME,
     webPreferences: {
@@ -4752,6 +4809,8 @@ async function createMainWindow() {
   }
 
   mainWindow = new BrowserWindow(winOpts);
+  mainWindow.on('close', function () { saveMainWindowState(this); });
+  if (savedWindow?.maximized) mainWindow.maximize();
 
   if (IS_HARDENED) {
     mainWindow.webContents.on('context-menu', (event) => {
@@ -5769,15 +5828,40 @@ function launchFromPanel(kind) {
     const target = normalizeSlotId(slotId);
     const idCheck = checkExpectedAccountMatch(target, expectedAccountKey);
     if (!idCheck.ok) return idCheck;
+    const events = origin === 'events';
     const plan = buildLaunchPlan(kind, target);
     if (target !== normalizeSlotId(config.activeSlot) || extra?.plan !== JSON.stringify(plan) ||
-        (plan.potions.some(p => !p.limited) && extra.confirmed !== true)) {
+        (!events && plan.potions.some(p => !p.limited) && extra.confirmed !== true)) {
       return { ok: false, error: '账号或用药设置已变化，请重新确认' };
     }
     const rs = slots[target].runningState;
     if (rs.running || rs.stopping) return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
-    const events = origin === 'events';
-    const scope = events ? { eventId: extra.eventId } : null;
+    let scope = null;
+    if (events) {
+      const event = slots[target].engine?.badges?.activeEvents?.find(e => Number(e.eventId) === extra.eventId);
+      const settings = kind === 'raid' ? extra.eventRaid : extra.eventPush;
+      const inRange = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+      if (!event || event.isScoreAttack || !inRange(extra.eventId, 1, Number.MAX_SAFE_INTEGER) ||
+          !inRange(settings?.apReserve, 0, 9999)) return { ok: false, error: '活动或 AP 预留无效，请刷新' };
+      scope = { eventId: extra.eventId, apReserve: settings.apReserve };
+      if (kind === 'raid') {
+        const { mode, levels, source, help, max } = settings;
+        if (!event.isRaidEvent || !['host', 'both', 'rescue'].includes(mode) ||
+            !['all', 'guild', 'friend'].includes(source) || typeof help !== 'boolean' ||
+            !inRange(max, 1, 200) || !Array.isArray(levels) || !levels.length ||
+            !levels.every(d => event.raidLevels?.some(row => row.value === d))) {
+          return { ok: false, error: '请重新选择当前活动开放的 RAID 难度和参战设置' };
+        }
+        Object.assign(scope, { mode, levels: [...new Set(levels)], source, help, maxBattles: max });
+      } else {
+        const { strategy, deckId, maxStages } = settings;
+        if (!['counter', 'last', 'fixed'].includes(strategy) || !inRange(maxStages, 1, 100) ||
+            (strategy === 'fixed' && !slots[target].engine.decks?.some(d => d.id === deckId && d.hasCharacters))) {
+          return { ok: false, error: '请检查推图队伍和关数上限' };
+        }
+        Object.assign(scope, { strategy, deckId: strategy === 'fixed' ? deckId : 0, maxStages });
+      }
+    }
     const execute = kind === 'raid' ? executeRaidFarmFlow : executeQuestPushFlow;
     // Both flows acquire the run token synchronously before their first await.
     const previous = rs.runToken;
@@ -6882,6 +6966,7 @@ ipcMain.handle('helper:correct-translation', async (_event, sourceText, targetTe
 });
 
 let normalWindowBounds = null;
+let maximizedBeforeMini = false;
 
 ipcMain.handle('helper:set-panel-width', (_event, width) => {
   const n = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Math.round(Number(width) || DEFAULT_PANEL_WIDTH)));
@@ -6914,7 +6999,9 @@ ipcMain.handle('helper:toggle-mini-mode', () => {
   const next = !Boolean(config.miniMode);
   config.miniMode = next;
   if (next) {
-    normalWindowBounds = mainWindow.getBounds();
+    normalWindowBounds = mainWindow.getNormalBounds();
+    maximizedBeforeMini = !mainWindow.isFullScreen() && mainWindow.isMaximized();
+    if (maximizedBeforeMini) mainWindow.unmaximize();
     mainWindow.setMinimumSize(360, 140);
     mainWindow.setBounds({ ...normalWindowBounds, width: Math.max(380, getPanelWidth()), height: 220 });
     mainWindow.setAlwaysOnTop(true, 'floating');
@@ -6923,6 +7010,8 @@ ipcMain.handle('helper:toggle-mini-mode', () => {
     mainWindow.setMinimumSize(980, 680);
     if (normalWindowBounds) {
       mainWindow.setBounds(clampBoundsToWorkArea(normalWindowBounds));
+      if (maximizedBeforeMini) mainWindow.maximize();
+      maximizedBeforeMini = false;
       normalWindowBounds = null;
     } else {
       mainWindow.setSize(1280, 830);
