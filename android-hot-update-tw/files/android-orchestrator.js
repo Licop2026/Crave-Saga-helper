@@ -320,6 +320,7 @@
 
     running.active = true;
     running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
     running.mode = 'daily';
     running.currentTask = null;
     running.progressText = '正在检查游戏主场景状态…';
@@ -358,7 +359,7 @@
             allowSkipTickets: false,
             harvestAutoReceive: true,
             harvestAutoReplant: true,
-            claimEventMissions: true,
+            claimEventMissions: Boolean(opts.claimEventMissions),
             eventBoxAutoReset: Boolean(opts.eventBoxAutoReset),
             allowApOverflow: false,
             skipPresentStamina: true,
@@ -370,6 +371,9 @@
             running.taskStatuses[key] = 'done';
             addLog('success', `${title}：${result.summary}`);
             if (result.details) addLog('info', `└ 明细：${result.details}`);
+          } else if (result && (result.status === 'unconfirmed' || result.status === 'stopped')) {
+            running.taskStatuses[key] = result.status === 'unconfirmed' ? 'failed' : 'skipped';
+            addLog('warn', `${title}：${result.summary || '已停止或回执未确认'}`);
           } else {
             running.taskStatuses[key] = 'skipped';
             addLog('skip', `${title}：${(result && result.summary) || '无需执行'}`);
@@ -451,6 +455,7 @@
 
     running.active = true;
     running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
     running.mode = 'raid';
     running.currentTask = 'raid';
     running.progressText = `准备启动 ${catLabel} · ${modeLabel}…`;
@@ -630,6 +635,7 @@
 
     running.active = true;
     running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
     running.mode = 'push';
     running.currentTask = 'push';
     running.progressText = `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`;
@@ -738,6 +744,7 @@
 
     running.active = true;
     running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
     running.mode = 'mining';
     running.currentTask = 'mining';
     running.progressText = '正在扫描未读剧情…';
@@ -952,9 +959,13 @@
       case 'stop':
         if (running.active) {
           running.stopping = true;
+          const hStop = getHelper();
+          if (hStop && typeof hStop.requestStop === 'function') {
+            try { hStop.requestStop(); } catch {}
+          }
           running.progressText = '正在安全停止当前任务…';
           pushRunning();
-          addLog('warn', '收到停止指令，将在当前步骤完成后安全停止…');
+          addLog('warn', '收到停止指令，已阻断后续请求，将在当前在途步骤完成后安全停止…');
         }
         break;
       case 'teleport': {
@@ -1052,6 +1063,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊台服安卓引擎 v1.0.5-tw 已就绪（零神绊石/抽卡券保护 + 防划走锁定 + 物理/魔法配队已启用）');
+    addLog('success', '神绊台服安卓引擎 v1.0.6-tw 已就绪（分组任务核实 + 急停穿透 + 零神绊石保护已启用）');
   }, 900);
 })();

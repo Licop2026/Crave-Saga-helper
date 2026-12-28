@@ -243,7 +243,7 @@
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊台服助手 v1.0.5</span>
+        <span class="brand" id="brand-title">神绊台服助手 v1.0.6</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -293,6 +293,10 @@
           <label class="switch-row">
             <span>活动箱子出大奖即自动重置<span class="field-sub">默认关闭（仅抽空整箱才重置，防遗弃箱内神绊石/素材）</span></span>
             <input type="checkbox" id="opt-eventBoxAutoReset" />
+          </label>
+          <label class="switch-row">
+            <span>任务领奖时一并领取活动任务<span class="field-sub">默认关闭（防活动总任务 0/3、0/4 未同步；仅全组达标才领）</span></span>
+            <input type="checkbox" id="opt-claimEventMissions" />
           </label>
         </div>
 
@@ -559,7 +563,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v1.0.5</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v1.0.6</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -639,6 +643,7 @@
         dailyUseApPotion: false,
         maxApPotions: 5,
         eventBoxAutoReset: false,
+        claimEventMissions: false,
         upgradeCharAbilities: false,
         raidCategory: 'auto',
         raidMode: 'rescue',
@@ -752,6 +757,7 @@
       $('opt-pushMaxApPotions').value = String(config.options.pushMaxApPotions || 10);
       $('opt-miningLimit').value = String(config.options.miningLimit || 25);
       $('opt-eventBoxAutoReset').checked = Boolean(config.options.eventBoxAutoReset);
+      $('opt-claimEventMissions').checked = Boolean(config.options.claimEventMissions);
       $('opt-upgradeCharAbilities').checked = Boolean(config.options.upgradeCharAbilities);
       $('opt-deckStartId').value = String(config.options.deckStartId || 0);
       $('opt-deckDamageType').value = config.options.deckDamageType || 'auto';
@@ -858,6 +864,12 @@
       $('btn-deck-six').disabled = busy;
       $('btn-deck-event').disabled = busy;
       $('btn-deck-upgrade').disabled = busy;
+      $('btn-hot-update').disabled = busy;
+      $('btn-hot-rollback').disabled = busy;
+      $('btn-reload').disabled = busy;
+      $('btn-login').disabled = busy;
+      $('btn-clear-cache').disabled = busy;
+      $('opt-siteEdition').disabled = busy;
       renderDailyTasks();
     }
 
@@ -1008,6 +1020,7 @@
     $('opt-dailyUseApPotion').addEventListener('change', (e) => { config.options.dailyUseApPotion = e.target.checked; saveConfig(); });
     $('opt-maxApPotions').addEventListener('change', (e) => { config.options.maxApPotions = clampInt(e.target.value, 1, 999, 5); e.target.value = String(config.options.maxApPotions); saveConfig(); });
     $('opt-eventBoxAutoReset').addEventListener('change', (e) => { config.options.eventBoxAutoReset = e.target.checked; saveConfig(); });
+    $('opt-claimEventMissions').addEventListener('change', (e) => { config.options.claimEventMissions = e.target.checked; saveConfig(); });
     $('opt-upgradeCharAbilities').addEventListener('change', (e) => { config.options.upgradeCharAbilities = e.target.checked; saveConfig(); });
     $('opt-raidCategory').addEventListener('change', (e) => { config.options.raidCategory = e.target.value; saveConfig(); });
     $('opt-raidMode').addEventListener('change', (e) => { config.options.raidMode = e.target.value; saveConfig(); });
