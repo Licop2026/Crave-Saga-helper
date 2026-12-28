@@ -2364,11 +2364,20 @@ async function execInEngine(slotId, expression, beforeDispatch) {
       stopSlotRunInternal(slotId, '执行前无法确认当前账号身份');
       throw new Error('执行前无法确认当前账号身份，已暂停操作以防跨号误操作');
     }
+    checkConcurrentAccount(slotId, liveFp);
     if (!rs.accountFingerprint) rs.accountFingerprint = liveFp;
     if (liveFp !== rs.accountFingerprint) {
       stopSlotRunInternal(slotId, '执行中检测到账号切换');
       throw new Error('执行中检测到账号已切换，已立即拦截并停止当前任务');
     }
+  } else if (!isReadonly && ALL_SLOTS.some(id => Number(id) !== Number(slotId) &&
+      slots[id]?.runningState?.running && getSlotRegion(id) === getSlotRegion(slotId))) {
+    const liveId = await frame
+      .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.getAccountIdentity ? window.__CS_HELPER__.getAccountIdentity() : null', true)
+      .catch(() => null);
+    const fp = (liveId?.ready === true && typeof liveId.accountFingerprint === 'string' && liveId.accountFingerprint.trim()) ||
+      slots[slotId]?.engine?.player?.accountFingerprint || '';
+    checkConcurrentAccount(slotId, fp);
   }
   checkStop();
   if (beforeDispatch) beforeDispatch();
@@ -2913,6 +2922,14 @@ const DAILY_SEQUENCE = [
   'presents',
 ];
 
+function checkConcurrentAccount(slotId, fingerprint) {
+  if (!fingerprint) return;
+  const other = ALL_SLOTS.find(id => Number(id) !== Number(slotId) &&
+    slots[id]?.runningState?.running && slots[id].runningState.accountFingerprint === fingerprint &&
+    getSlotRegion(id) === getSlotRegion(slotId));
+  if (other) throw new Error(`同区服角色已在窗口 ${other} 执行任务，已阻止重复操作`);
+}
+
 function beginSlotRun(slotId, mode, progressText = '') {
   const ctx = slots[slotId];
   const rs = ctx.runningState;
@@ -2921,6 +2938,7 @@ function beginSlotRun(slotId, mode, progressText = '') {
     throw new Error(`账号 ${slotId} 已有自动化任务正在执行中，请等待完成或先点击「停止」。`);
   }
   if (ctx.rendererGone) throw new Error('游戏窗口已退出，请先重新打开游戏');
+  checkConcurrentAccount(slotId, ctx.engine?.player?.accountFingerprint);
   ctx.runAbort = reconnect.controller();
   ctx.rendererAbort = reconnect.controller();
   const runToken = (ctx.runSeq || 0) + 1;
@@ -3277,6 +3295,9 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
               rs.stopping = true;
               break;
             }
+            pauseSlotGuard(slotId, title + '结果未确认，请核对后再继续');
+            rs.stopping = true;
+            break;
           } else {
             consecutiveErrors = 0;
           }
@@ -3305,7 +3326,7 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
           rs.stopping = true;
           break;
         }
-        if (['freeGemShop', 'goldShop', 'freeGacha', 'vipReward', 'dailyQuiz'].includes(key) && /超时|timeout|在途结果未知|未收到有效回执/i.test(errMsg)) {
+        if (/超时|timeout|在途结果未知|未收到有效回执|上一项操作尚未|提交前账号|战斗会话与操作不符|游戏仍在加载|资料无效|資料無效|数据不一致|返回标题/i.test(errMsg)) {
           addLog('error', `${title}响应超时或回执未知，已暂停本账号自动托管以防重复购买/提交，请先在游戏内核对实际结果！`, slotId);
           sendDesktopNotice('消费/领取结果未知已暂停', `${title}超时或回执异常，已暂停托管防重购，请核对游戏内记录`, slotId);
           pauseSlotGuard(slotId, `${title}响应超时或回执未知`);
