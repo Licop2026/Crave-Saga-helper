@@ -251,16 +251,19 @@
     await interruptibleSleep(1600);
 
     while (Date.now() - startedAt < maxBattleMs) {
+      if (running.stopping) {
+        return { outcome: 'stopped' };
+      }
       let poll = null;
       try {
         poll = await helper.pollActiveBattle({ exitRoot, ...(battleOptions || {}) });
       } catch {
-        await sleep(1000);
+        await interruptibleSleep(1000);
         continue;
       }
 
       if (!poll) {
-        await sleep(1000);
+        await interruptibleSleep(1000);
         continue;
       }
 
@@ -287,7 +290,7 @@
         }
       }
 
-      await sleep(1250);
+      await interruptibleSleep(1250);
     }
 
     throw new Error(`战斗「${stageName}」超过 12 分钟仍未结束，已安全停止`);
@@ -356,6 +359,7 @@
             harvestAutoReceive: true,
             harvestAutoReplant: true,
             claimEventMissions: true,
+            eventBoxAutoReset: Boolean(opts.eventBoxAutoReset),
             allowApOverflow: false,
             skipPresentStamina: true,
             equipSaleMaxRarity: 2, // Safe: N+R only, never SSR+
@@ -479,6 +483,15 @@
         const step = await helper.raidNextStep(opts, budgetState);
         if (!step) break;
 
+        // Always account for any potions consumed during this step (even if join/host failed)
+        if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0) {
+          budgetState.bpPotionsUsed += step.bpPotionsUsed || 0;
+          budgetState.apPotionsUsed += step.apPotionsUsed || 0;
+          if (step.potionItems && step.potionItems.length > 0) {
+            addLog('info', `自动补充药水：${step.potionItems.join('、')}`);
+          }
+        }
+
         if (step.fallbackTip && !loggedFallbackTip) {
           loggedFallbackTip = true;
           addLog('info', step.fallbackTip);
@@ -515,11 +528,6 @@
 
         if (step.action === 'battle_started') {
           emptyWaitStreak = 0;
-          budgetState.bpPotionsUsed += step.bpPotionsUsed || 0;
-          budgetState.apPotionsUsed += step.apPotionsUsed || 0;
-          if ((step.bpPotionsUsed || 0) + (step.apPotionsUsed || 0) > 0) {
-            addLog('info', `自动补充药水：${(step.potionItems || []).join('、')}`);
-          }
 
           addLog(
             'info',
@@ -533,6 +541,11 @@
             raidSwitchTurn: opts.raidSwitchTurn,
           });
 
+          if (battleOutcome.outcome === 'stopped') {
+            addLog('warn', `已按请求停止 RAID 挂机（当前场次「${step.stageName}」将继续在游戏内自动运行）`);
+            break;
+          }
+
           battlesDone++;
           pushSnapshot();
 
@@ -545,6 +558,8 @@
             );
           } else if (battleOutcome.outcome === 'lose') {
             addLog('warn', `「${step.stageName}」讨伐超时或失败`);
+          } else if (battleOutcome.outcome === 'not_in_battle') {
+            addLog('warn', `「${step.stageName}」战斗状态异常退出（可能断线或已结束）`);
           } else {
             addLog('success', `讨伐完成：「${step.stageName}」（${battlesDone}/${maxBattles}）`);
           }
@@ -556,7 +571,7 @@
       if (!running.stopping && battlesDone > 0) {
         try {
           const finalSweep = await helper.raidNextStep(
-            { ...opts, raidMode: 'rescue', raidDifficulties: [999] },
+            { ...opts, claimOnly: true },
             budgetState
           );
           if (finalSweep && finalSweep.action === 'claimed_results') {
@@ -671,8 +686,16 @@
           const battleOutcome = await waitForActiveBattle(step.stageName, 'QUEST_TOP', {});
           pushSnapshot();
 
+          if (battleOutcome.outcome === 'stopped') {
+            addLog('warn', `已按请求停止自动推图（当前关卡「${step.stageName}」已停止监控）`);
+            break;
+          }
           if (battleOutcome.outcome === 'lose') {
             addLog('error', `关卡「${step.stageName}」战斗失败（未消耗神绊石复活），已安全停止`);
+            break;
+          }
+          if (battleOutcome.outcome === 'not_in_battle') {
+            addLog('warn', `关卡「${step.stageName}」战斗异常退出（可能断线或弹窗中断），已安全停止且未计入通关`);
             break;
           }
           stagesCleared++;
@@ -746,6 +769,7 @@
       const adultHint = skippedAdult > 0 ? `（另有 ${skippedAdult} 篇 R18 剧情已自动跳过）` : '';
       addLog('info', `发现 ${totalAvail} 篇未读剧情，本次计划挖取 ${target} 篇${adultHint}…`);
 
+      const attemptedStoryIds = [];
       while (mined < target) {
         if (running.stopping) {
           addLog('warn', `已按请求停止挖矿（已读 ${mined} 篇，累计 +${totalGems} 神绊石）`);
@@ -754,10 +778,13 @@
         running.progressText = `正在挖未读剧情 (${mined + 1}/${target})…`;
         pushRunning();
 
-        const step = await helper.mineNextStory({ categories, syncFirst: false });
+        const step = await helper.mineNextStory({ categories, syncFirst: false, excludeStoryIds: attemptedStoryIds });
         if (!step || step.done === true) {
           addLog('success', '所有可挖未读剧情已全部读完！');
           break;
+        }
+        if (step.storyId !== undefined && step.storyId !== null) {
+          attemptedStoryIds.push(String(step.storyId));
         }
         mined++;
         totalGems += step.gemsEarned || 0;
@@ -842,6 +869,7 @@
           deckId: targetDeckId,
           autoOrganizeFirst: false,
           upgradeChars: true,
+          upgradeCharAbilities: Boolean(opts && opts.upgradeCharAbilities),
           upgradeSummons: true,
           upgradeEquips: true,
           forgeRings: false,
@@ -930,6 +958,11 @@
         }
         break;
       case 'teleport': {
+        if (running.active) {
+          addLog('warn', '自动化任务正在运行中，请先停止后再使用场景快捷直达');
+          postEvent('toast', { level: 'warn', text: '任务运行中，请先停止后再传送' });
+          break;
+        }
         const helper = getHelper();
         const target = String(cmd.target || 'HOME');
         if (helper && typeof helper.navigateTo === 'function') {
@@ -943,6 +976,10 @@
         break;
       }
       case 'goHome': {
+        if (running.active) {
+          addLog('warn', '自动化任务正在运行中，请先停止后再切回主页');
+          break;
+        }
         const helper = getHelper();
         if (helper && typeof helper.navigateTo === 'function') {
           helper.navigateTo('HOME').then(() => {
@@ -1015,6 +1052,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊台服安卓引擎 v1.0.4-tw 已就绪（零神绊石保护 + 防划走锁定 + 物理/魔法配队已启用）');
+    addLog('success', '神绊台服安卓引擎 v1.0.5-tw 已就绪（零神绊石/抽卡券保护 + 防划走锁定 + 物理/魔法配队已启用）');
   }, 900);
 })();

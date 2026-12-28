@@ -1,30 +1,30 @@
 {
   "region": "tw",
   "platform": "android",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "minAppVersion": "1.0.0",
-  "publishedAt": "2026-12-27T05:08:25.305Z",
+  "publishedAt": "2026-12-28T01:21:26.538Z",
   "notes": [
-    "神绊台服助手安卓版 v1.0.4 热更新包",
-    "智能配队新增「物理优先 / 魔法优先」倾向选择，支持单队智能配队与一键六属性物理/魔法队",
-    "自动优先挑选对应物理/魔法魂友与神器，并自动配齐对应 ATK/MATK 最优武器"
+    "神绊台服助手安卓版 v1.0.5 安全性热更新包",
+    "全面加固零神绊石/抽卡券熔断、武器防误卖同步校验、编队覆盖/升级二次确认弹窗",
+    "新增活动箱子安全重置开关、魂友能力升级保护、战斗即时停止、RAID 收尾精准结算与药水统计修复"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "0d67d6cf2f8cebd895bea4964413d170c23f7d801e5457e5a17268fcedb638e2",
-      "size": 351621
+      "sha256": "0bcfe4d0a0107ba172f43ad614e7bc64db1c7f6f5fdce9fd5f72a488bc5dc3c4",
+      "size": 358733
     },
     "i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "android-orchestrator.js": {
-      "sha256": "7d7931b99d1d7648d6402e1657c0d15fb422bc0fedea7ab3b553aa22878f5662",
-      "size": 35978
+      "sha256": "f803e6fd1672bcadddcda546279244473c957aa9af063d48c9738f214c93cb33",
+      "size": 37836
     },
     "panel.html": {
-      "sha256": "9fe766ceff634b7bd7cf51a3defcca05ed27d5d924189dd86fb477db6067409e",
-      "size": 47992
+      "sha256": "50f0be458fee143f9ccd83938e559087080b78b8d14cc7440f34c42a6577fe92",
+      "size": 52371
     }
   }
 }

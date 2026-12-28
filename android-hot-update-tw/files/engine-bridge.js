@@ -93,17 +93,24 @@
     });
   }
 
-  function loadRememberedHarvestSeeds() {
+  function getHarvestSeedStorageKey(userCd) {
+    const uid = userCd ? String(userCd).trim() : '';
+    return uid ? `${HARVEST_SEED_STORAGE_KEY}_${uid}` : HARVEST_SEED_STORAGE_KEY;
+  }
+
+  function loadRememberedHarvestSeeds(userCd) {
     try {
-      return JSON.parse(localStorage.getItem(HARVEST_SEED_STORAGE_KEY) || '{}') || {};
+      const key = getHarvestSeedStorageKey(userCd);
+      return JSON.parse(localStorage.getItem(key) || '{}') || {};
     } catch {
       return {};
     }
   }
 
-  function saveRememberedHarvestSeeds(map) {
+  function saveRememberedHarvestSeeds(map, userCd) {
     try {
-      localStorage.setItem(HARVEST_SEED_STORAGE_KEY, JSON.stringify(map || {}));
+      const key = getHarvestSeedStorageKey(userCd);
+      localStorage.setItem(key, JSON.stringify(map || {}));
     } catch {}
   }
 
@@ -317,9 +324,13 @@
         if (!d) continue;
         const listId = d.getListId();
         if (seenListIds.has(listId)) continue;
-        const skuId = typeof d.getSkuId === 'function' ? d.getSkuId() : 0;
-        const costCount = typeof d.getCostCount === 'function' ? d.getCostCount() : 999;
+        const skuId = typeof d.getSkuId === 'function' ? Number(d.getSkuId() || 0) : 0;
+        const costCount = typeof d.getCostCount === 'function' ? Number(d.getCostCount()) : 999;
+        const costItemType = typeof d.getCostItemType === 'function' ? Number(d.getCostItemType() || 0) : 0;
+        const IT = (core.GameConst && core.GameConst.ITEM_TYPE) || {};
+        const allowedZeroCostTypes = new Set([0, IT.BALANCE_GEM, IT.FREE_GEM, IT.PAID_GEM].filter((v) => v !== undefined));
         if (skuId !== 0 || costCount !== 0) continue;
+        if (costItemType !== 0 && !allowedZeroCostTypes.has(costItemType)) continue;
         if (ShopUtils.isOrderPack && ShopUtils.isOrderPack(shopId, listId)) continue;
 
         const remain = ShopUtils.getRemainCount(d);
@@ -1333,12 +1344,13 @@
     const names = [];
 
     for (const item of freeItems) {
-      const paidGem = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM);
+      const paidBefore = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0);
+      const freeBefore = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0);
       // ShopExtensionService.prototype.purchase(shopId, listId, count, receipt, skuId=0, clientGem, isPass=false, cb)
       const res = await withTimeout(
         new Promise((resolve, reject) => {
           try {
-            shopService.purchase(item.shopId, item.listId, item.remain, '', 0, paidGem, false, (r) => resolve(r));
+            shopService.purchase(item.shopId, item.listId, item.remain, '', 0, paidBefore, false, (r) => resolve(r));
           } catch (err) {
             reject(err);
           }
@@ -1346,6 +1358,12 @@
         15000,
         `领取商店免费礼包「${item.name}」`
       );
+
+      const paidAfter = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0);
+      const freeAfter = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0);
+      if (paidAfter < paidBefore || freeAfter < freeBefore) {
+        throw new Error('安全熔断：检测到商店领取后神绊石减少，已立即停止后续领取');
+      }
 
       if (res && (res.items || res.receiveItems || res.user)) {
         claimedPacks++;
@@ -1391,26 +1409,34 @@
     const detailMasters = ShopUtils.getActiveDetailMasters(goldShopId) || [];
     const goldItem = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.GOLD, GameConst.ITEM_ID.GOLD);
     let availableGold = goldItem ? goldItem.getCount() : 0;
-    const currentAp = UserUtils.getUserBasicData().getCurrentStamina();
+    let simulatedAp = UserUtils.getUserBasicData().getCurrentStamina();
 
     const targetListIds = [];
     const itemNames = [];
     let totalCost = 0;
 
     for (const master of detailMasters) {
+      // STRICT CURRENCY SAFETY: only purchase items priced in GOLD
+      if (typeof master.getCostItemType === 'function' && master.getCostItemType() !== GameConst.ITEM_TYPE.GOLD) {
+        continue;
+      }
+      const skuId = typeof master.getSkuId === 'function' ? Number(master.getSkuId() || 0) : 0;
+      if (skuId !== 0) continue;
       const remain = ShopUtils.getRemainCount(master);
       if (remain === 0) continue;
       const unitCost = master.getCostCount();
-      if (unitCost > availableGold) continue;
-
-      if (!options.allowApOverflow && master.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD) {
-        if (currentAp + master.getCount() > GameConst.MAX_AP) {
-          continue;
-        }
-      }
+      if (unitCost <= 0 || unitCost > availableGold) continue;
 
       const buyCount = remain !== undefined ? Math.min(remain, Math.floor(availableGold / unitCost)) : 1;
       if (buyCount <= 0) continue;
+
+      if (!options.allowApOverflow && master.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD) {
+        const apDelta = buyCount * (master.getCount() || 0);
+        if (simulatedAp + apDelta > GameConst.MAX_AP) {
+          continue;
+        }
+        simulatedAp += apDelta;
+      }
 
       availableGold -= buyCount * unitCost;
       totalCost += buyCount * unitCost;
@@ -1459,7 +1485,7 @@
   /**
    * Task 2: Guild Cheer All
    */
-  async function runGuildCheer() {
+  async function runGuildCheer(options = {}) {
     await ensureInGame();
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, UserUtils } = core;
@@ -1467,6 +1493,9 @@
     const guildService = Singleton[SingletonConst.SERVICE_GUILD];
     const likeService = Singleton[SingletonConst.SERVICE_LIKE];
 
+    if (!guildService || !likeService) {
+      return { status: 'skipped', summary: '公会应援服务模块未就绪' };
+    }
     if (!UserUtils.getUserBasicData().getIsJoinedGuild()) {
       return { status: 'skipped', summary: '当前账号未加入公会，已跳过公会应援' };
     }
@@ -1491,6 +1520,10 @@
       ? GuildMasterUtils.getLikeMaster()
       : null;
     const apGain = likeMaster ? likeMaster.getSenderAP() * targetCds.length : targetCds.length;
+    const curAp = UserUtils.getUserBasicData().getCurrentStamina();
+    if (!options.allowApOverflow && GameConst.MAX_AP && curAp + apGain > GameConst.MAX_AP) {
+      return { status: 'skipped', summary: `当前体力 ${curAp} 接近上限，暂跳过公会应援（+${apGain} AP）防溢出` };
+    }
 
     await withTimeout(
       callCb(likeService.send, likeService, GameConst.LIKE_CATEGORY.GUILD, targetCds),
@@ -1705,7 +1738,8 @@
 
     const maxSlot = mainMaster.getHarvestMaxSlot();
     const resetTime = mainMaster.getResetTime();
-    const rememberedSeeds = loadRememberedHarvestSeeds();
+    const myUserCd = UserUtils.getUserBasicData() && UserUtils.getUserBasicData().getUserCd ? UserUtils.getUserBasicData().getUserCd() : '';
+    const rememberedSeeds = loadRememberedHarvestSeeds(myUserCd);
     const autoReceive = options.harvestAutoReceive !== false;
     const autoReplant = options.harvestAutoReplant !== false;
 
@@ -1779,7 +1813,7 @@
       if (isMaxLevel) {
         if (autoReceive && canReceiveOrPlantToday) {
           rememberedSeeds[String(slotId)] = uh.getItemId();
-          saveRememberedHarvestSeeds(rememberedSeeds);
+          saveRememberedHarvestSeeds(rememberedSeeds, myUserCd);
           await withTimeout(callCb(harvestService.receive, harvestService, slotId), 15000, `收获欧特槽位${slotId}`);
           await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新欧特收获');
           actions.push(`槽${slotId}满级已收获`);
@@ -2038,20 +2072,26 @@
         }
         simulatedAp += ud.getCount();
       }
+      if (GameConst.ITEM_TYPE.BATTLE_POINT !== undefined && iType === GameConst.ITEM_TYPE.BATTLE_POINT) {
+        if (options.skipPresentStamina !== false) {
+          skippedAp++;
+          continue;
+        }
+      }
       targetCds.push(ud.getPresentCd());
     }
 
     if (targetCds.length === 0) {
       return {
         status: 'skipped',
-        summary: skippedAp > 0 ? `已保留礼物箱中的 ${skippedAp} 份体力道具` : '礼物箱暂无可一键领取的普通道具',
+        summary: skippedAp > 0 ? `已保留礼物箱中的 ${skippedAp} 份体力/RP 道具` : '礼物箱暂无可一键领取的普通道具',
       };
     }
 
     await withTimeout(callCb(presentService.receive, presentService, targetCds.join(',')), 15000, '批量领取礼物箱');
     refreshGlobalHeader();
 
-    const note = skippedAp > 0 ? `（已智能保留 ${skippedAp} 份体力）` : '';
+    const note = skippedAp > 0 ? `（已智能保留 ${skippedAp} 份体力/RP）` : '';
     return {
       status: 'done',
       summary: `已从礼物箱领取 ${targetCds.length} 件物品${note}`,
@@ -2095,27 +2135,36 @@
     }
 
     const categories = Array.isArray(options.categories) ? options.categories : null;
+    const excludeSet = new Set(Array.isArray(options.excludeStoryIds) ? options.excludeStoryIds.map(String) : []);
+    const filterList = (list) => (excludeSet.size > 0 ? list.filter((it) => !excludeSet.has(String(it.storyId))) : list);
+
     const scan = collectUnreadStoriesInMemory(getCore(), categories);
-    if (scan.list.length === 0) {
+    const avail = filterList(scan.list);
+    if (avail.length === 0) {
       await withTimeout(callCb(storyService.getUserData, storyService), 12000, '二次核验新解锁剧情');
       const rescan = collectUnreadStoriesInMemory(getCore(), categories);
-      if (rescan.list.length === 0) {
+      const reAvail = filterList(rescan.list);
+      if (reAvail.length === 0) {
         return { done: true, remaining: 0, skippedAdult: rescan.skippedAdult };
       }
-      return mineSpecificStoryItem(storyService, GameConst, rescan.list[0], rescan.list.length - 1);
+      return mineSpecificStoryItem(storyService, GameConst, reAvail[0], reAvail.length - 1);
     }
 
-    return mineSpecificStoryItem(storyService, GameConst, scan.list[0], scan.list.length - 1);
+    return mineSpecificStoryItem(storyService, GameConst, avail[0], avail.length - 1);
   }
 
   async function mineSpecificStoryItem(storyService, GameConst, target, remainingAfter) {
-    const res = await new Promise((resolve, reject) => {
-      try {
-        storyService.readStory(target.storyId, (data) => resolve(data), false, Boolean(target.isSample));
-      } catch (err) {
-        reject(err);
-      }
-    });
+    const res = await withTimeout(
+      new Promise((resolve, reject) => {
+        try {
+          storyService.readStory(target.storyId, (data) => resolve(data), false, Boolean(target.isSample));
+        } catch (err) {
+          reject(err);
+        }
+      }),
+      15000,
+      `读取剧情「${target.title || target.storyId}」`
+    );
 
     if (!res) {
       throw new Error('剧情领取响应为空');
@@ -2135,6 +2184,7 @@
     refreshGlobalHeader();
     return {
       done: false,
+      storyId: target.storyId,
       bucket: target.bucket,
       title: target.title,
       gemsEarned,
@@ -2842,9 +2892,10 @@
       if (activeRaidEvents.length > 0) {
         isEventRaid = true;
       } else {
-        // Auto-fallback to Regular RAID instead of dead-stopping when no Event RAID is open!
-        isEventRaid = false;
-        fallbackTip = '当前无开放的活动 RAID，已自动切换至常驻属性 RAID';
+        return {
+          action: 'blocked',
+          summary: '当前无开放的活动 RAID，已按「仅活动 RAID」设置安全停止（未切换常驻 RAID）',
+        };
       }
     } else {
       isEventRaid = false;
@@ -2940,13 +2991,15 @@
           : [RT.ALL, RT.FRIEND, RT.GUILD];
 
     const filterKey = isEventRaid ? SingletonConst.EVENT_RAID_APPEAR_FILTER : SingletonConst.REGULAR_RAID_APPEAR_FILTER;
-    Singleton[filterKey] = {
-      difficulties,
-      rescueTypes,
-      enemyIds: [],
-      sortType: 0,
-      sortOrder: 1,
-    };
+    if (!options.claimOnly) {
+      Singleton[filterKey] = {
+        difficulties,
+        rescueTypes,
+        enemyIds: [],
+        sortType: 0,
+        sortOrder: 1,
+      };
+    }
 
     const listModel = await withTimeout(callCb(raidService.getList, raidService), 15000, '刷新 RAID 列表');
 
@@ -2967,6 +3020,9 @@
         fallbackTip,
         summary: `已自动领取 ${claimed} 场已结束的 RAID 讨伐奖励`,
       };
+    }
+    if (options.claimOnly) {
+      return { action: 'claim_only_done', isEventRaid, summary: '暂无可领取的 RAID 收尾结算' };
     }
 
     const deckStrategy = options.raidDeckStrategy || 'counter';
@@ -3053,6 +3109,10 @@
     const useBpPotion = options.raidUseBpPotion !== false;
     const maxBpPotions = Math.max(0, Number(options.raidMaxBpPotions ?? 5) - (Number(budgetState.bpPotionsUsed) || 0));
 
+    let totalBpPotionsUsed = 0;
+    let remainBpBudget = maxBpPotions;
+    const allBpPotionItems = [];
+
     for (const room of rescues.slice(0, 5)) {
       const sm = rUtils.getRaidStageMaster(room.stageId);
       if (!sm) continue;
@@ -3061,20 +3121,23 @@
       const isGuildRoom = Boolean(room.isGuildRescue || room.isGuild);
 
       let bpEnough = rUtils.isAvailableJoinBattlePoint(room.stageId, isFriendRoom, isGuildRoom);
-      let bpPotionsUsed = 0;
-      let potionItems = [];
 
       if (!bpEnough) {
         const bpCost = Math.max(1, sm.getBattlePoint ? sm.getBattlePoint() : 1);
-        if (useBpPotion && maxBpPotions > 0) {
-          const rec = await recoverBpIfNeeded(bpCost, maxBpPotions);
-          bpPotionsUsed = rec.used;
-          potionItems = rec.items;
+        if (useBpPotion && remainBpBudget > 0) {
+          const rec = await recoverBpIfNeeded(bpCost, remainBpBudget);
+          if (rec.used > 0) {
+            totalBpPotionsUsed += rec.used;
+            remainBpBudget = Math.max(0, remainBpBudget - rec.used);
+            allBpPotionItems.push(...(rec.items || []));
+          }
           bpEnough = rUtils.isAvailableJoinBattlePoint(room.stageId, isFriendRoom, isGuildRoom);
         }
         if (!bpEnough) {
           return {
             action: 'blocked',
+            bpPotionsUsed: totalBpPotionsUsed,
+            potionItems: allBpPotionItems,
             summary: `救援 RP 不足（当前 ${UserUtils.getUserBasicData().getCurrentBattlePoint()} RP，已达本次挂机用药上限或无回复药）`,
           };
         }
@@ -3093,13 +3156,23 @@
       );
 
       if (stageDetail && stageDetail.isUnreceivedResult) {
-        return { action: 'retry_claim', summary: '检测到新的未领取 RAID 结果，立即结算…' };
+        return {
+          action: 'retry_claim',
+          bpPotionsUsed: totalBpPotionsUsed,
+          potionItems: allBpPotionItems,
+          summary: '检测到新的未领取 RAID 结果，立即结算…',
+        };
       }
 
       const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false);
       const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], deckChoice.counterAttr || 0);
       if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) {
-        return { action: 'blocked', summary: '未获取到可用助战神器，无法进入 RAID' };
+        return {
+          action: 'blocked',
+          bpPotionsUsed: totalBpPotionsUsed,
+          potionItems: allBpPotionItems,
+          summary: '未获取到可用助战神器，无法进入 RAID',
+        };
       }
 
       const joinRes = await withTimeout(
@@ -3155,8 +3228,8 @@
         fallbackTip,
         stageId: room.stageId,
         stageName: `救援 · ${stageTitle}`,
-        bpPotionsUsed,
-        potionItems,
+        bpPotionsUsed: totalBpPotionsUsed,
+        potionItems: allBpPotionItems,
         deckNote: deckChoice.note,
       };
     }
@@ -3165,6 +3238,8 @@
       action: 'waiting_rescue',
       isEventRaid,
       fallbackTip,
+      bpPotionsUsed: totalBpPotionsUsed,
+      potionItems: allBpPotionItems,
       summary: '候选救援房间刚满员或已击杀，继续刷新下一批…',
     };
   }
@@ -3223,7 +3298,9 @@
       .sort((a, b) => b.getDifficulty() - a.getDifficulty());
 
     const useApPotion = options.raidUseApPotion !== false;
-    const maxApPotions = Math.max(0, Number(options.raidMaxApPotions ?? 5) - (Number(budgetState.apPotionsUsed) || 0));
+    let remainApBudget = Math.max(0, Number(options.raidMaxApPotions ?? 5) - (Number(budgetState.apPotionsUsed) || 0));
+    let totalApPotionsUsed = 0;
+    const allApPotionItems = [];
 
     for (const sm of candidates) {
       const stageId = sm.getStageId();
@@ -3260,21 +3337,27 @@
       const stageDetail = detailInfo && detailInfo.model;
       if (!stageDetail || (!isEventRaid && stageDetail.isEnableAppear === false)) continue;
       if (stageDetail.isUnreceivedResult) {
-        return { action: 'retry_claim', summary: '检测到未领取的 RAID 结算，先执行领取…' };
+        return {
+          action: 'retry_claim',
+          apPotionsUsed: totalApPotionsUsed,
+          potionItems: allApPotionItems,
+          summary: '检测到未领取的 RAID 结算，先执行领取…',
+        };
       }
 
       const apRate = CampaignUtils
         ? CampaignUtils.getMaxRateByStageAndCampaignTypeForRaid(sm, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
         : 1;
       const apCost = Math.ceil(sm.getStamina() * (apRate !== undefined ? apRate : 1));
-      let apPotionsUsed = 0;
-      let potionItems = [];
 
       if (UserUtils.getUserBasicData().getCurrentStamina() < apCost) {
-        if (useApPotion && maxApPotions > 0) {
-          const rec = await recoverApIfNeeded(apCost, maxApPotions);
-          apPotionsUsed = rec.used;
-          potionItems = rec.items;
+        if (useApPotion && remainApBudget > 0) {
+          const rec = await recoverApIfNeeded(apCost, remainApBudget);
+          if (rec.used > 0) {
+            totalApPotionsUsed += rec.used;
+            remainApBudget = Math.max(0, remainApBudget - rec.used);
+            allApPotionItems.push(...(rec.items || []));
+          }
         }
         if (UserUtils.getUserBasicData().getCurrentStamina() < apCost) continue;
       }
@@ -3339,12 +3422,15 @@
         stageId,
         stageName: `自发 · ${sm.getName()}${diffLabel ? ` [${diffLabel}]` : ''}`,
         apCost,
-        apPotionsUsed,
-        potionItems,
+        apPotionsUsed: totalApPotionsUsed,
+        potionItems: allApPotionItems,
         deckNote: deckChoice.note,
       };
     }
 
+    if (totalApPotionsUsed > 0) {
+      budgetState.apPotionsUsed = (Number(budgetState.apPotionsUsed) || 0) + totalApPotionsUsed;
+    }
     return null;
   }
 
@@ -4213,7 +4299,7 @@
     };
 
     const doChars = options.upgradeChars !== false;
-    const doAbilities = options.upgradeCharAbilities !== false;
+    const doAbilities = Boolean(options.upgradeCharAbilities);
     const doSummons = options.upgradeSummons !== false;
     const doEquips = options.upgradeEquips !== false;
     const doRings = Boolean(options.autoInstallRings);
@@ -5595,12 +5681,30 @@
       const gachaName = (g.getGachaName && g.getGachaName()) || `卡池 #${gachaId}`;
       const buttons = g.getButtons() || [];
 
+      const countGachaTickets = () => {
+        if (!ItemUtils || typeof ItemUtils.getItemsByType !== 'function' || !GameConst.ITEM_TYPE) return 0;
+        const ticketTypes = [GameConst.ITEM_TYPE.GACHA_TICKET, GameConst.ITEM_TYPE.TICKET].filter((t) => t !== undefined);
+        let sum = 0;
+        for (const t of ticketTypes) {
+          try {
+            const arr = ItemUtils.getItemsByType(t) || [];
+            for (const it of arr) sum += Number((it && typeof it.getCount === 'function' ? it.getCount() : 0) || 0);
+          } catch {}
+        }
+        return sum;
+      };
+      const allowedZeroCostTypes = new Set(
+        [0, GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.BALANCE_GEM, GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.PAID_GEM].filter((v) => v !== undefined)
+      );
+
       for (const btn of buttons) {
         if (!btn) continue;
-        // STRICT GEM & PAYMENT SAFETY CHECK: only costCount === 0 and skuId === 0!
+        // STRICT GEM, TICKET & PAYMENT SAFETY CHECK: only costCount === 0, skuId === 0, and non-ticket costItemType!
         const costCount = Number(btn.getCostCount ? btn.getCostCount() : -1);
         const skuId = Number(btn.getSkuId ? btn.getSkuId() : 0);
+        const costItemType = typeof btn.getCostItemType === 'function' ? Number(btn.getCostItemType() || 0) : 0;
         if (costCount !== 0 || skuId !== 0) continue;
+        if (costItemType !== 0 && !allowedZeroCostTypes.has(costItemType)) continue;
 
         const buttonId = btn.getButtonId();
         const drawCount = Number(btn.getDrawCount ? btn.getDrawCount() : 1) || 1;
@@ -5610,6 +5714,7 @@
         const freeBefore = ItemUtils
           ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0)
           : 0;
+        const ticketsBefore = countGachaTickets();
 
         try {
           const playRes = await withTimeout(
@@ -5622,15 +5727,16 @@
             totalDraws += drawCount;
             details.push(`${gachaName}(${drawCount}连)`);
           }
-          // Safety audit: verify gems never decreased
+          // Safety audit: verify gems AND gacha tickets never decreased
           const paidAfter = ItemUtils
             ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0)
             : paidBefore;
           const freeAfter = ItemUtils
             ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0)
             : freeBefore;
-          if (paidAfter < paidBefore || freeAfter < freeBefore) {
-            throw new Error('安全熔断：检测到神绊石变动，已立即停止后续卡池抽取');
+          const ticketsAfter = countGachaTickets();
+          if (paidAfter < paidBefore || freeAfter < freeBefore || ticketsAfter < ticketsBefore) {
+            throw new Error('安全熔断：检测到神绊石或抽卡券减少，已立即停止后续卡池抽取');
           }
           await sleepJitter(320, options.humanizedDelay !== false, 700, 1500);
         } catch (err) {
@@ -5763,6 +5869,9 @@
       let evDraws = 0;
       let evResets = 0;
 
+      const allowEarlyReset = options.eventBoxAutoReset === true;
+      const failedResetBoxes = new Set();
+
       for (let loop = 0; loop < 120; loop++) {
         const sessionObj = data.eventBoxGachaSession || {};
         const lineups = Array.isArray(data.currentBoxLineups) ? data.currentBoxLineups : [];
@@ -5770,7 +5879,9 @@
         const boxRemain = lineups.reduce((sum, l) => sum + Number(l.remainCount ?? l.stock ?? 0), 0);
         const resetTargets = lineups.filter((l) => Boolean(l.isResetTarget || l.isMain || l.isPickup));
         const targetsCleared = resetTargets.length > 0 && resetTargets.every((l) => Number(l.remainCount ?? l.stock ?? 0) <= 0);
-        const canReset = Boolean(sessionObj.isCanReset || boxRemain <= 0 || targetsCleared);
+        const isEmptyBox = boxRemain <= 0;
+        const canEarlyReset = allowEarlyReset && Boolean(sessionObj.isCanReset || targetsCleared);
+        const canReset = !failedResetBoxes.has(currentBoxNo) && (isEmptyBox || canEarlyReset);
 
         if (canReset && currentBoxNo > 0) {
           try {
@@ -5786,7 +5897,9 @@
               await sleepJitter(220, options.humanizedDelay !== false, 650, 1450);
               continue;
             }
+            failedResetBoxes.add(currentBoxNo);
           } catch {
+            failedResetBoxes.add(currentBoxNo);
             // If box cannot be reset (e.g. final non-loop box or target not selected), fall through to draw remaining if any
           }
         }
@@ -6107,18 +6220,38 @@
     // HARD SAFETY CAP: NEVER sell SSR (4) or above! Max allowed is SR (3), default R (2).
     const maxRarity = Math.min(3, Math.max(1, Number(options.equipSaleMaxRarity || 2)));
 
-    // Build set of all equipmentCds currently equipped in ANY deck
+    // Sync latest equipment & deck data before scanning to avoid stale cache
+    if (typeof eqService.getUserData === 'function') {
+      try {
+        await withTimeout(callCb(eqService.getUserData, eqService), 12000, '同步最新武器仓库');
+      } catch {}
+    }
+    const deckService = Singleton && Singleton[SingletonConst.SERVICE_DECK];
+    if (deckService && typeof deckService.getUserData === 'function') {
+      try {
+        await withTimeout(callCb(deckService.getUserData, deckService), 12000, '同步最新编队装备');
+      } catch {}
+    }
+
+    // Build set of all equipmentCds currently equipped in ANY deck (FAIL-CLOSED on error!)
     const equippedCds = new Set();
     try {
-      const decks = (DeckUtils && DeckUtils.getDecks ? DeckUtils.getDecks() : (dao && dao.UserDecks) || []);
+      const decks = DeckUtils && typeof DeckUtils.getDecks === 'function' ? DeckUtils.getDecks() : (dao && dao.UserDecks);
+      if (!Array.isArray(decks) || decks.length === 0) {
+        throw new Error('编队列表为空或不可读');
+      }
       for (const d of decks) {
-        if (!d || typeof d.getAllEquipments !== 'function') continue;
+        if (!d || typeof d.getAllEquipments !== 'function') {
+          throw new Error('编队对象缺少 getAllEquipments 方法');
+        }
         for (const eq of d.getAllEquipments() || []) {
           const cd = eq && eq.userData && eq.userData.getEquipmentCd ? eq.userData.getEquipmentCd() : '';
           if (cd) equippedCds.add(cd);
         }
       }
-    } catch {}
+    } catch (err) {
+      throw new Error(`安全中止：无法核验全编队已装备武器（${err && err.message ? err.message : err}），已取消清理以防误卖`);
+    }
 
     const allEquips = (EquipmentUtils.getEquipments ? EquipmentUtils.getEquipments() : []) || [];
     const candidates = [];
@@ -6387,7 +6520,7 @@
 
     let totalSkips = 0;
     const doneLabels = [];
-    let currentAp = basic.getStamina();
+    let currentAp = typeof basic.getCurrentStamina === 'function' ? basic.getCurrentStamina() : basic.getStamina();
 
     for (const st of allStages) {
       if (!st || typeof st.getStageId !== 'function') continue;
@@ -6422,6 +6555,8 @@
         runCount = Math.min(runCount, skipRemain);
       }
 
+      const costItemCount = typeof st.getCostItemCount === 'function' ? Number(st.getCostItemCount() || 0) : 0;
+      if (costItemCount > 0 && !options.allowEventTickets) continue;
       const apCost = typeof st.getStamina === 'function' ? Number(st.getStamina() || 0) : 0;
       if (onlyZeroAp && apCost > 0) continue;
       if (apCost > 0) {
@@ -8278,12 +8413,13 @@
 
     let runCount = chosenRemain;
     if (chosenUnitAp > 0) {
-      const usableAp = Math.max(0, basic.getStamina() - apReserve);
+      const liveAp = typeof basic.getCurrentStamina === 'function' ? basic.getCurrentStamina() : basic.getStamina();
+      const usableAp = Math.max(0, liveAp - apReserve);
       const maxByAp = Math.floor(usableAp / chosenUnitAp);
       if (maxByAp <= 0) {
         return {
           status: 'skipped',
-          summary: `当前可用 AP 不足（余 ${basic.getStamina()}，预留 ${apReserve}，单次需 ${chosenUnitAp} AP），已跳过仗魂锻霸`,
+          summary: `当前可用 AP 不足（余 ${liveAp}，预留 ${apReserve}，单次需 ${chosenUnitAp} AP），已跳过仗魂锻霸`,
         };
       }
       runCount = Math.min(runCount, maxByAp);
