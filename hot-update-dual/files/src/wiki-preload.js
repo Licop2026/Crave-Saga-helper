@@ -12,7 +12,14 @@ contextBridge.exposeInMainWorld('wikiApi', {
   translateTexts: (texts, options) => ipcRenderer.invoke('wiki:translate-texts', texts, options),
   getIcon: (url, slotId) => ipcRenderer.invoke('wiki:get-icon', url, slotId),
   quickMine: (slotId) => ipcRenderer.invoke('wiki:quick-mine', slotId),
-  upgradeUnit: (slotId, kind, unitId) => ipcRenderer.invoke('wiki:upgrade-unit', slotId, kind, unitId),
-  breakthroughUnit: (slotId, kind, unitId) => ipcRenderer.invoke('wiki:breakthrough-unit', slotId, kind, unitId),
-  breakthroughAll: (slotId, list) => ipcRenderer.invoke('wiki:breakthrough-all', slotId, list),
+  previewUpgrade: (slotId, kind, unitId, expectedAccountFingerprint) =>
+    ipcRenderer.invoke('wiki:preview-upgrade', slotId, kind, unitId, expectedAccountFingerprint),
+  previewBreakthrough: (slotId, kind, unitId, expectedAccountFingerprint) =>
+    ipcRenderer.invoke('wiki:preview-breakthrough', slotId, kind, unitId, expectedAccountFingerprint),
+  upgradeUnit: (slotId, kind, unitId, expectedAccountFingerprint) =>
+    ipcRenderer.invoke('wiki:upgrade-unit', slotId, kind, unitId, expectedAccountFingerprint),
+  breakthroughUnit: (slotId, kind, unitId, expectedAccountFingerprint) =>
+    ipcRenderer.invoke('wiki:breakthrough-unit', slotId, kind, unitId, expectedAccountFingerprint),
+  breakthroughAll: (slotId, list, expectedAccountFingerprint) =>
+    ipcRenderer.invoke('wiki:breakthrough-all', slotId, list, expectedAccountFingerprint),
 });

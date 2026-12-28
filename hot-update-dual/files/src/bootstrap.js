@@ -61,17 +61,29 @@ const VAULT_MASTER_KEY = (() => {
   }
 })();
 
-function verifyEd25519Signature(dataBuf, sigBase64) {
-  if (!__SEC_HARDENED__) return true;
-  if (!VERIFY_PUBLIC_KEY || !Buffer.isBuffer(dataBuf) || typeof sigBase64 !== 'string') {
+const EXPECTED_MANIFEST_REGION = 'dual';
+const DUAL_UPDATE_PUBLIC_KEY = [
+  '-----BEGIN PUBLIC KEY-----',
+  'MCowBQYDK2VwAyEAfjkkvidajk+N7u5ktRbJlzlEEtobHaKrYFL+SuPTT1U=',
+  '-----END PUBLIC KEY-----',
+].join('\n');
+
+function verifyEd25519Signature(dataBuf, sigBase64, requireDualKeyFallback = false) {
+  if (!Buffer.isBuffer(dataBuf) || typeof sigBase64 !== 'string') {
     return false;
   }
   const clean = sigBase64.trim();
   if (!clean) return false;
+  let verifyKey = VERIFY_PUBLIC_KEY;
+  if (!__SEC_HARDENED__) {
+    if (!requireDualKeyFallback) return true;
+    verifyKey = DUAL_UPDATE_PUBLIC_KEY;
+  }
+  if (!verifyKey) return false;
   try {
     const sigBuf = Buffer.from(clean, 'base64');
     if (sigBuf.length !== 64) return false;
-    return crypto.verify(null, dataBuf, VERIFY_PUBLIC_KEY, sigBuf);
+    return crypto.verify(null, dataBuf, verifyKey, sigBuf);
   } catch {
     return false;
   }
@@ -251,7 +263,8 @@ function verifySignedDirectory(dirPath, manifestName, sigName, requireMainEntry)
     return { ok: false, reason: `read_${manifestName}_failed` };
   }
 
-  if (__SEC_HARDENED__) {
+  const isHotUpdateManifest = manifestName === 'manifest.json';
+  if (__SEC_HARDENED__ || isHotUpdateManifest) {
     const sigPath = path.join(dirPath, sigName);
     if (!fs.existsSync(sigPath)) {
       return { ok: false, reason: `missing_${sigName}` };
@@ -262,7 +275,7 @@ function verifySignedDirectory(dirPath, manifestName, sigName, requireMainEntry)
     } catch {
       return { ok: false, reason: `read_${sigName}_failed` };
     }
-    if (!verifyEd25519Signature(rawManifestBuf, sigText)) {
+    if (!verifyEd25519Signature(rawManifestBuf, sigText, isHotUpdateManifest)) {
       return { ok: false, reason: 'invalid_signature' };
     }
   }
@@ -276,6 +289,9 @@ function verifySignedDirectory(dirPath, manifestName, sigName, requireMainEntry)
 
   if (!manifest || !manifest.files || typeof manifest.files !== 'object') {
     return { ok: false, reason: 'invalid_manifest' };
+  }
+  if (isHotUpdateManifest && manifest.region !== EXPECTED_MANIFEST_REGION) {
+    return { ok: false, reason: 'region_mismatch' };
   }
 
   const entries = Object.entries(manifest.files);

@@ -163,6 +163,21 @@
     </div>
   </div>
 
+  <!-- Upgrade / Breakthrough Confirmation & Result Modal -->
+  <div class="compare-modal" id="wiki-confirm-modal" hidden>
+    <div class="compare-modal-card" style="max-width:540px;">
+      <div class="detail-head">
+        <strong id="wiki-confirm-title">确认操作</strong>
+        <button type="button" class="btn-ghost" id="btn-wiki-confirm-close">✕</button>
+      </div>
+      <div class="compare-modal-body" id="wiki-confirm-body" style="padding:16px 18px;font-size:13px;line-height:1.6;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;padding:12px 18px;border-top:1px solid var(--border,rgba(128,128,128,0.2));">
+        <button type="button" class="btn-ghost" id="btn-wiki-confirm-cancel">取消</button>
+        <button type="button" class="btn-primary" id="btn-wiki-confirm-ok">确认执行</button>
+      </div>
+    </div>
+  </div>
+
   <script src="./wiki.js"></script>
 </body>
 </html>

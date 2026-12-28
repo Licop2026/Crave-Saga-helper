@@ -23,12 +23,25 @@ function fmt(n) {
   return Number(n).toLocaleString('zh-CN');
 }
 
-function trLocal(text) {
+function escHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function trLocalPlain(text) {
   if (!text) return '';
   const k = String(text).trim();
   const local = unitNames[k] || meta.dict?.[k];
   if (local && !/[\u3041-\u3096\u30a1-\u30fa]/.test(local)) return local;
   return (meta.cache?.[k] !== k && meta.cache?.[k]) || local || k;
+}
+
+function trLocal(text) {
+  return escHtml(trLocalPlain(text));
 }
 
 const WIKI_T2S_MAP = new Map([
@@ -68,15 +81,24 @@ function matchKeyword(rawText, kw) {
   const q = normWikiText(kw);
   if (!q) return true;
   if (normWikiText(rawText).includes(q)) return true;
-  return normWikiText(trLocal(rawText)).includes(q);
+  return normWikiText(trLocalPlain(rawText)).includes(q);
 }
 
 const WIKI_FAV_KEY = 'wiki_favorites_v1';
 const WIKI_RECENT_KEY = 'wiki_recent_v1';
 
+function getWikiAccountScopeKey() {
+  const fp = wikiData && wikiData.account && wikiData.account.accountFingerprint;
+  return fp ? String(fp) : `slot_${currentSlot}`;
+}
+
+function getScopedWikiKey(baseKey) {
+  return `${baseKey}:${getWikiAccountScopeKey()}`;
+}
+
 function loadWikiSavedList(key) {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(getScopedWikiKey(key));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -86,7 +108,7 @@ function loadWikiSavedList(key) {
 
 function saveWikiSavedList(key, list) {
   try {
-    window.localStorage.setItem(key, JSON.stringify(list));
+    window.localStorage.setItem(getScopedWikiKey(key), JSON.stringify(list));
   } catch {
     // ignore storage quota errors
   }
@@ -113,6 +135,38 @@ function recordWikiRecent(kind, id, name) {
   const list = loadWikiSavedList(WIKI_RECENT_KEY).filter((x) => !(x.kind === kind && Number(x.id) === Number(id)));
   list.unshift({ kind, id: Number(id), name: String(name || '') });
   saveWikiSavedList(WIKI_RECENT_KEY, list.slice(0, 12));
+}
+
+let activeWikiConfirmResolver = null;
+
+function closeWikiConfirmModal(result = false) {
+  const modal = $('wiki-confirm-modal');
+  if (modal) modal.hidden = true;
+  if (activeWikiConfirmResolver) {
+    const resolve = activeWikiConfirmResolver;
+    activeWikiConfirmResolver = null;
+    resolve(Boolean(result));
+  }
+}
+
+function openWikiConfirmModal({ title = '确认操作', bodyHtml = '', okText = '确认执行', infoOnly = false } = {}) {
+  const modal = $('wiki-confirm-modal');
+  if (!modal) return Promise.resolve(true);
+  if (activeWikiConfirmResolver) closeWikiConfirmModal(false);
+  $('wiki-confirm-title').textContent = title;
+  $('wiki-confirm-body').innerHTML = bodyHtml;
+  const okBtn = $('btn-wiki-confirm-ok');
+  const cancelBtn = $('btn-wiki-confirm-cancel');
+  const closeBtn = $('btn-wiki-confirm-close');
+  okBtn.textContent = okText;
+  cancelBtn.hidden = Boolean(infoOnly);
+  modal.hidden = false;
+  return new Promise((resolve) => {
+    activeWikiConfirmResolver = resolve;
+    okBtn.onclick = () => closeWikiConfirmModal(true);
+    cancelBtn.onclick = () => closeWikiConfirmModal(false);
+    closeBtn.onclick = () => closeWikiConfirmModal(false);
+  });
 }
 
 function buildIconUrl(iconPath) {
@@ -222,7 +276,7 @@ async function fillMissingUnitNames(seq) {
   }
   if (names.length && seq === wikiLoadSeq) {
     if (['characters', 'summons', 'account', 'pieces', 'events', 'weaponPieces'].includes(currentSection)) renderCurrentSection();
-    if (currentDetail) $('detail-name').textContent = trLocal(currentDetail.name);
+    if (currentDetail) $('detail-name').textContent = trLocalPlain(currentDetail.name);
   }
 }
 
@@ -233,6 +287,11 @@ async function loadWikiData(slotId) {
   }
   const seq = ++wikiLoadSeq;
   closeDetail();
+  closeWikiConfirmModal();
+  if ($('compare-modal')) $('compare-modal').hidden = true;
+  compareList = [];
+  if (typeof renderCompareDock === 'function') renderCompareDock();
+  effectSearchResults = null;
   detailCache.clear();
   unitNames = {};
   canTranslateWiki = false;
@@ -507,14 +566,42 @@ function renderAccountSection() {
       btn.textContent = r && r.ok ? '挖矿中 ✓' : (r && r.error) || '失败';
     });
   }
+  const accountFp = (wikiData && wikiData.account && wikiData.account.accountFingerprint) || '';
   for (const btn of $('wiki-content').querySelectorAll('[data-quick-upgrade]')) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!wikiData || loadedSlot !== currentSlot || dataSlot !== currentSlot) return;
       const uid = Number(btn.dataset.quickUpgrade);
       btn.disabled = true;
+      btn.textContent = '预览中…';
+      const prev = await window.wikiApi.previewUpgrade(dataSlot, 'character', uid, accountFp);
+      if (renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) return;
+      if (!prev || !prev.ok || !prev.canExecute) {
+        btn.textContent = (prev && (prev.reason || prev.error)) || '素材不足';
+        btn.disabled = false;
+        return;
+      }
+      const matHtml = (prev.materials || [])
+        .map((m) => `<li>${escHtml(m.name)} × <strong>${fmt(m.count)}</strong></li>`)
+        .join('');
+      const confirmed = await openWikiConfirmModal({
+        title: `确认升级：${trLocalPlain(prev.name)}`,
+        bodyHtml: `
+          <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${dataSlot}`)}</strong></div>
+          <div>等级变化：Lv.${prev.curLv} → 上限 Lv.${prev.maxLv}</div>
+          <div style="margin-top:6px;">预计消耗强化材料：</div>
+          <ul style="margin:4px 0 0 18px;">${matHtml}</ul>
+        `,
+        okText: '确认升级',
+      });
+      if (!confirmed || renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) {
+        btn.textContent = '一键升级';
+        btn.disabled = false;
+        return;
+      }
       btn.textContent = '升级中…';
-      const r = await window.wikiApi.upgradeUnit(dataSlot, 'character', uid);
+      const r = await window.wikiApi.upgradeUnit(dataSlot, 'character', uid, prev.accountFingerprint || accountFp);
+      if (renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) return;
       if (r && r.ok && r.status === 'done') {
         btn.textContent = '已满级 ✓';
         detailCache.clear();
@@ -546,8 +633,8 @@ function renderListSection() {
       if (attr > 0 && item.attrCode !== attr) return false;
       if (currentSection === 'characters' && statusType > 0 && item.statusType !== statusType) return false;
       if (rarity > 0 && item.rarity !== rarity) return false;
-      if (ownedMode === 'owned' && !item.owned) return false;
-      if (ownedMode === 'unowned' && item.owned) return false;
+      if (ownedMode === 'owned' && item.owned !== true) return false;
+      if (ownedMode === 'unowned' && item.owned !== false) return false;
       if (kw && !matchKeyword(item.name, kw) && !(item.weaponLabel && item.weaponLabel.includes(kw)) && !(item.statusTypeLabel && item.statusTypeLabel.includes(kw))) return false;
       return true;
     });
@@ -563,9 +650,11 @@ function renderListSection() {
     const html = filtered
       .slice(0, 240)
       .map((it) => {
-        const rightTag = it.owned
-          ? `<span class="tag tag-owned">${kind === 'equipment' ? `持有×${it.ownedCount}` : `Lv.${it.level}`}</span>`
-          : '<span class="tag">未持有</span>';
+        const rightTag = it.owned === null
+          ? '<span class="tag">库存未知</span>'
+          : it.owned
+            ? `<span class="tag tag-owned">${kind === 'equipment' ? (it.ownedCount === null ? '库存未知' : `持有×${it.ownedCount}`) : `Lv.${it.level}`}</span>`
+            : '<span class="tag">未持有</span>';
         const attrTag = it.attrCode ? `<span class="tag tag-attr-${it.attrCode}">${it.attr}</span>` : '';
         const typeTag = it.statusTypeLabel ? `<span class="tag">${it.statusTypeLabel}</span>` : '';
         const weaponTag = it.weaponLabel ? `<span class="tag">${it.weaponLabel}</span>` : '';
@@ -585,10 +674,10 @@ function renderListSection() {
               </div>
               ${rightTag}
             </div>
-            <div class="entry-name" title="${it.name}">${trLocal(it.name)}</div>
+            <div class="entry-name" title="${escHtml(it.name)}">${trLocal(it.name)}</div>
             <div class="entry-meta">
               <span style="flex:1;">${statSub}</span>
-              <button type="button" class="cmp-mini-btn" data-cmp-kind="${kind}" data-cmp-id="${it.id}" data-cmp-name="${it.name}" data-picked="${isPicked}">${isPicked ? '已选' : '+对比'}</button>
+              <button type="button" class="cmp-mini-btn" data-cmp-kind="${kind}" data-cmp-id="${it.id}" data-cmp-name="${escHtml(it.name)}" data-picked="${isPicked}">${isPicked ? '已选' : '+对比'}</button>
             </div>
           </div>
         </div>`;
@@ -614,8 +703,8 @@ function renderListSection() {
   if (currentSection === 'rings') {
     const filtered = (wikiData.ringEffects || []).filter((r) => {
       if (rarity > 0 && r.rank !== rarity) return false;
-      if (ownedMode === 'owned' && r.ownedCount <= 0) return false;
-      if (ownedMode === 'unowned' && r.ownedCount > 0) return false;
+      if (ownedMode === 'owned' && (r.ownedCount === null || r.ownedCount <= 0)) return false;
+      if (ownedMode === 'unowned' && (r.ownedCount === null || r.ownedCount > 0)) return false;
       if (kw && !matchKeyword(r.name, kw) && !r.groupLabel.includes(kw) && !r.unitLabel.includes(kw)) return false;
       return true;
     });
@@ -625,9 +714,9 @@ function renderListSection() {
       .map(
         (r) => `<tr>
           <td><span class="tag ${r.rank >= 4 ? 'tag-ssr' : ''}">R${r.rank}</span></td>
-          <td>${r.unitLabel} · ${r.groupLabel}</td>
-          <td><strong>${trLocal(r.name)}</strong>${trLocal(r.name) !== r.name ? `<div style="font-size:11px;color:var(--ink-muted)">${r.name}</div>` : ''}</td>
-          <td style="text-align:right;font-weight:650;">${r.ownedCount > 0 ? `×${r.ownedCount}` : '-'}</td>
+          <td>${escHtml(r.unitLabel)} · ${escHtml(r.groupLabel)}</td>
+          <td><strong>${trLocal(r.name)}</strong>${trLocal(r.name) !== escHtml(r.name) ? `<div style="font-size:11px;color:var(--ink-muted)">${escHtml(r.name)}</div>` : ''}</td>
+          <td style="text-align:right;font-weight:650;">${r.ownedCount === null ? '未知' : (r.ownedCount > 0 ? `×${r.ownedCount}` : '0')}</td>
         </tr>`
       )
       .join('');
@@ -637,8 +726,8 @@ function renderListSection() {
 
   if (currentSection === 'items') {
     const filtered = (wikiData.items || []).filter((it) => {
-      if (ownedMode === 'owned' && it.count <= 0) return false;
-      if (ownedMode === 'unowned' && it.count > 0) return false;
+      if (ownedMode === 'owned' && (it.count === null || it.count <= 0)) return false;
+      if (ownedMode === 'unowned' && (it.count === null || it.count > 0)) return false;
       if (kw && !matchKeyword(it.name, kw) && !matchKeyword(it.description, kw)) return false;
       return true;
     });
@@ -652,13 +741,13 @@ function renderListSection() {
               ${thumbHtml(it.iconPath, '物', 'item-mini-thumb')}
               <div>
                 <strong>${trLocal(it.name)}</strong>
-                ${trLocal(it.name) !== it.name ? `<div style="font-size:11px;color:var(--ink-muted)">${it.name}</div>` : ''}
+                ${trLocal(it.name) !== escHtml(it.name) ? `<div style="font-size:11px;color:var(--ink-muted)">${escHtml(it.name)}</div>` : ''}
               </div>
             </div>
           </td>
           <td style="color:var(--ink-sub);">${trLocal(it.description) || '-'}</td>
-          <td style="text-align:right;font-weight:650;white-space:nowrap;">${it.count > 0 ? fmt(it.count) : '0'}</td>
-          <td style="text-align:right;white-space:nowrap;"><button type="button" class="btn-ghost" data-drop-type="${it.itemType}" data-drop-id="${it.id}" data-drop-name="${it.name}">查掉落</button></td>
+          <td style="text-align:right;font-weight:650;white-space:nowrap;">${it.count === null ? '未知' : (it.count > 0 ? fmt(it.count) : '0')}</td>
+          <td style="text-align:right;white-space:nowrap;"><button type="button" class="btn-ghost" data-drop-type="${it.itemType}" data-drop-id="${it.id}" data-drop-name="${escHtml(it.name)}">查掉落</button></td>
         </tr>`
       )
       .join('');
@@ -706,10 +795,13 @@ function renderEffectSearchSection() {
   const trigger = async (q) => {
     const query = String(q || '').trim();
     if (!query) return;
+    const loadSeq = wikiLoadSeq;
+    const reqSlot = currentSlot;
     effectSearchQuery = query;
     $('btn-effect-search').disabled = true;
     $('btn-effect-search').textContent = '检索中…';
-    const res = await window.wikiApi.searchEffect(currentSlot, query);
+    const res = await window.wikiApi.searchEffect(reqSlot, query);
+    if (loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
     effectSearchResults = (res && res.results) || [];
     renderEffectSearchSection();
   };
@@ -811,7 +903,7 @@ function renderWeaponPieces() {
       const text = document.createElement('span');
       const name = document.createElement('strong');
       const subtitle = document.createElement('small');
-      name.textContent = trLocal(weapon ? w.weaponName : w.name) || '专武';
+      name.textContent = trLocalPlain(weapon ? w.weaponName : w.name) || '专武';
       subtitle.textContent = weapon
         ? [w.unlocked == null ? '解锁未知' : w.unlocked ? '已解锁' : '未解锁',
            w.exchanged == null ? '兑换未知' : w.exchanged ? '已兑换' : '未兑换'].join(' · ')
@@ -909,14 +1001,39 @@ function renderPiecesSection() {
   }
   const piecesDataSlot = loadedSlot;
   const piecesRenderSeq = wikiLoadSeq;
+  const piecesAccountFp = (wikiData && wikiData.account && wikiData.account.accountFingerprint) || '';
   for (const btn of $('wiki-content').querySelectorAll('[data-bt-one]')) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!wikiData || loadedSlot !== currentSlot || piecesDataSlot !== currentSlot) return;
       const [k, i] = btn.dataset.btOne.split(':');
       btn.disabled = true;
+      btn.textContent = '预览中…';
+      const prev = await window.wikiApi.previewBreakthrough(piecesDataSlot, k, Number(i), piecesAccountFp);
+      if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
+      if (!prev || !prev.ok || !prev.canExecute) {
+        btn.textContent = (prev && (prev.reason || prev.error)) || '不可突破';
+        btn.disabled = false;
+        return;
+      }
+      const confirmed = await openWikiConfirmModal({
+        title: `确认突破：${trLocalPlain(prev.name)}`,
+        bodyHtml: `
+          <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${piecesDataSlot}`)}</strong></div>
+          <div>突破进度：${prev.curEx} 突 → <strong>${prev.nextEx} 突</strong>（上限 ${prev.maxEx} 突）</div>
+          <div>消耗专属碎片：<strong>${fmt(prev.needPiece)}</strong>（当前持有 ${fmt(prev.ownedPiece)}，绝不消耗万能突破石）</div>
+          <div>消耗金币：<strong>${fmt(prev.price)}</strong>（当前持有 ${fmt(prev.gold)}）</div>
+        `,
+        okText: '确认突破',
+      });
+      if (!confirmed || piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) {
+        btn.textContent = '突破';
+        btn.disabled = false;
+        return;
+      }
       btn.textContent = '突破中…';
-      const r = await window.wikiApi.breakthroughUnit(piecesDataSlot, k, Number(i));
+      const r = await window.wikiApi.breakthroughUnit(piecesDataSlot, k, Number(i), prev.accountFingerprint || piecesAccountFp);
+      if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
       if (r && r.ok && r.status === 'done') {
         btn.textContent = '已突破 ✓';
         detailCache.clear();
@@ -931,13 +1048,47 @@ function renderPiecesSection() {
   if (btAllBtn) {
     btAllBtn.addEventListener('click', async () => {
       if (!wikiData || loadedSlot !== currentSlot || piecesDataSlot !== currentSlot) return;
+      const totalGold = readyList.reduce((s, u) => s + Number(u.price || 0), 0);
+      const listPreviewHtml = readyList
+        .map((u) => `<li>${escHtml(u.kindLabel)} <strong>${trLocal(u.name)}</strong>：${u.curEx}→${u.curEx + 1} 突，消耗专属碎片 ${fmt(u.needPieces)}、金币 ${fmt(u.price)}</li>`)
+        .join('');
+      const confirmed = await openWikiConfirmModal({
+        title: `确认批量突破 (${readyList.length} 项)`,
+        bodyHtml: `
+          <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${piecesDataSlot}`)}</strong></div>
+          <div>预计总消耗金币：<strong>${fmt(totalGold)}</strong>（仅消耗各单位专属碎片，绝不消耗万能石）</div>
+          <ul style="margin:8px 0 0 18px;max-height:220px;overflow:auto;">${listPreviewHtml}</ul>
+        `,
+        okText: '确认批量突破',
+      });
+      if (!confirmed || piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
       btAllBtn.disabled = true;
       btAllBtn.textContent = `正在依次突破 (${readyList.length})…`;
       const r = await window.wikiApi.breakthroughAll(
         piecesDataSlot,
-        readyList.map((u) => ({ kind: u.kind, id: u.id }))
+        readyList.map((u) => ({ kind: u.kind, id: u.id, name: u.name })),
+        piecesAccountFp
       );
-      btAllBtn.textContent = r && r.ok ? `已完成 ${r.doneCount} 位突破 ✓` : '突破失败';
+      if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
+      const modified = (r && Array.isArray(r.modified)) ? r.modified : [];
+      const failed = (r && Array.isArray(r.failed)) ? r.failed : [];
+      if (failed.length > 0 || (r && r.aborted)) {
+        btAllBtn.textContent = `完成 ${modified.length} / 失败 ${failed.length}`;
+        const modHtml = modified.length
+          ? `<div style="margin-top:6px;"><strong>已修改项目（${modified.length}）：</strong><ul style="margin:4px 0 0 18px;">${modified.map((m) => `<li>${escHtml(m.summary || m.name)}</li>`).join('')}</ul></div>`
+          : '<div style="margin-top:6px;">已修改项目：无</div>';
+        const failHtml = failed.length
+          ? `<div style="margin-top:8px;color:var(--danger,#c0392b);"><strong>失败 / 未确认项目（${failed.length}）：</strong><ul style="margin:4px 0 0 18px;">${failed.map((f) => `<li>${escHtml(f.name)}：${escHtml(f.error)}</li>`).join('')}</ul></div>`
+          : '';
+        await openWikiConfirmModal({
+          title: r && r.aborted ? '批量突破已中止（请核对已修改项目）' : '批量突破部分失败（请核对明细）',
+          bodyHtml: `${modHtml}${failHtml}`,
+          okText: '知道了',
+          infoOnly: true,
+        });
+      } else {
+        btAllBtn.textContent = r && r.ok ? `已完成 ${r.doneCount} 位突破 ✓` : '突破失败';
+      }
       detailCache.clear();
       scheduleWikiRefresh(piecesDataSlot, piecesRenderSeq, 600);
     });
@@ -950,7 +1101,7 @@ async function openItemDrops(itemType, itemId, itemName) {
   $('btn-detail-translate').hidden = true;
   $('detail-backdrop').hidden = false;
   $('wiki-detail').hidden = false;
-  $('detail-name').textContent = trLocal(itemName);
+  $('detail-name').textContent = trLocalPlain(itemName);
   $('detail-tags').innerHTML = '<span class="tag">掉落反查</span>';
   $('detail-avatar').hidden = true;
   $('detail-avatar-fallback').hidden = false;
@@ -1003,13 +1154,18 @@ function renderCompareDock() {
 
 async function openCompareModal() {
   if (compareList.length === 0) return;
+  const loadSeq = wikiLoadSeq;
+  const reqSlot = currentSlot;
+  const listSnap = compareList.slice();
   $('compare-modal').hidden = false;
   $('compare-modal-body').innerHTML = '<div class="empty-state">正在加载对比单位的完整面板与技能…</div>';
   const details = [];
-  for (const item of compareList) {
-    const res = await window.wikiApi.getDetail(currentSlot, item.kind, item.id);
+  for (const item of listSnap) {
+    const res = await window.wikiApi.getDetail(reqSlot, item.kind, item.id);
+    if (loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
     if (res && res.ok && res.detail) details.push(res.detail);
   }
+  if (loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
   if (details.length === 0) {
     $('compare-modal-body').innerHTML = '<div class="empty-state">加载失败，请重试</div>';
     return;
@@ -1030,7 +1186,7 @@ async function openCompareModal() {
       return `<div class="compare-col">
         <div><strong>${trLocal(d.name)}</strong><div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${[d.rarityLabel, d.attr, d.statusTypeLabel, d.weaponLabel].filter(Boolean).join(' · ')}</div></div>
         ${d.stats ? `<div class="stat-table">${cell('战力', 'total')}${cell('HP', 'hp')}${cell('物攻', 'atk')}${cell('魔攻', 'matk')}${cell('物防', 'def')}${cell('魔防', 'mdef')}${cell('速度', 'spd')}${cell('回复', 'mind')}</div>` : ''}
-        ${(d.skills || []).map((sk) => `<div class="skill-box"><div class="skill-box-head"><span class="tag">${sk.kind}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description)}</p></div>`).join('')}
+        ${(d.skills || []).map((sk) => `<div class="skill-box"><div class="skill-box-head"><span class="tag">${escHtml(sk.kind)}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description)}</p></div>`).join('')}
       </div>`;
     })
     .join('')}</div>`;
@@ -1134,6 +1290,8 @@ function collectCurrentPageTexts() {
 
 async function translateCurrentPage() {
   const btn = $('btn-wiki-translate-page');
+  const loadSeq = wikiLoadSeq;
+  const reqSlot = currentSlot;
   const candidates = collectCurrentPageTexts();
   if (candidates.length === 0) {
     const prev = btn.textContent;
@@ -1148,9 +1306,11 @@ async function translateCurrentPage() {
   let lastError = '';
   try {
     for (let i = 0; i < total; i += 24) {
+      if (loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
       const chunk = candidates.slice(i, i + 24);
       btn.textContent = `翻译中 (${processed}/${total})…`;
       const res = await window.wikiApi.translateTexts(chunk);
+      if (loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
       if (res && res.map) {
         Object.assign(meta.cache, res.map);
         actuallyTranslated += Number(res.newlyTranslated || 0);
@@ -1165,6 +1325,7 @@ async function translateCurrentPage() {
         renderDetailPanel(currentDetail);
       }
     }
+    if (loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
     if (actuallyTranslated > 0) {
       btn.textContent = `已译 ${actuallyTranslated} 条 ✓`;
     } else if (lastError) {
@@ -1175,10 +1336,14 @@ async function translateCurrentPage() {
     }
     setTimeout(() => { btn.textContent = '一键翻译当前页'; }, 2400);
   } catch {
-    btn.textContent = '翻译失败，请检查代理';
-    setTimeout(() => { btn.textContent = '一键翻译当前页'; }, 2200);
+    if (loadSeq === wikiLoadSeq && reqSlot === currentSlot) {
+      btn.textContent = '翻译失败，请检查代理';
+      setTimeout(() => { btn.textContent = '一键翻译当前页'; }, 2200);
+    }
   } finally {
-    btn.disabled = false;
+    if (loadSeq === wikiLoadSeq && reqSlot === currentSlot) {
+      btn.disabled = false;
+    }
   }
 }
 
@@ -1241,7 +1406,7 @@ function renderDetailPanel(d) {
     recordWikiRecent(d.kind, d.id, d.name);
   }
   $('btn-detail-translate').hidden = !canTranslateWiki;
-  $('detail-name').textContent = trLocal(d.name);
+  $('detail-name').textContent = trLocalPlain(d.name);
   $('detail-name').title = d.name || '';
   const ATTR_NAME_TO_CODE = { '火': 1, '水': 2, '风': 3, '土': 4, '光': 5, '暗': 6 };
   const attrCode = ATTR_NAME_TO_CODE[d.attr] || 0;
@@ -1441,6 +1606,8 @@ function renderDetailPanel(d) {
 async function translateCurrentDetail() {
   if (!currentDetail) return;
   const seq = detailSeq;
+  const loadSeq = wikiLoadSeq;
+  const reqSlot = currentSlot;
   const btn = $('btn-detail-translate');
   btn.disabled = true;
   btn.textContent = '翻译中…';
@@ -1453,7 +1620,7 @@ async function translateCurrentDetail() {
       texts.push(pf.text);
     }
     const res = await window.wikiApi.translateTexts(texts.filter(Boolean));
-    if (seq !== detailSeq) return;
+    if (seq !== detailSeq || loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
     if (res && res.map) {
       Object.assign(meta.cache, res.map);
       renderDetailPanel(currentDetail);
@@ -1468,10 +1635,14 @@ async function translateCurrentDetail() {
       setTimeout(() => { btn.textContent = '译成中文'; }, 1800);
     }
   } catch {
-    btn.textContent = '翻译失败';
-    setTimeout(() => { btn.textContent = '译成中文'; }, 2200);
+    if (seq === detailSeq && loadSeq === wikiLoadSeq && reqSlot === currentSlot) {
+      btn.textContent = '翻译失败';
+      setTimeout(() => { btn.textContent = '译成中文'; }, 2200);
+    }
   } finally {
-    btn.disabled = false;
+    if (seq === detailSeq && loadSeq === wikiLoadSeq && reqSlot === currentSlot) {
+      btn.disabled = false;
+    }
   }
 }
 

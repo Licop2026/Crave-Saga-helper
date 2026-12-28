@@ -159,9 +159,65 @@ function buildActionPreview(kind, params = {}) {
   if (kind === 'equipSale') {
     const r = Number(params.maxRarity) || 2;
     const label = r === 1 ? '仅 N 级' : r === 3 ? 'N + R + SR 级（不含 SSR+）' : 'N + R 级（推荐）';
-    title = '确认批量出售低稀有度装备';
+    title = '确认批量出售低稀有度狗粮武器';
     lines.push(`出售范围：${label}`);
-    lines.push('保护规则：自动跳过已锁定、已装备及 SSR 及以上装备');
+    if (Number.isSafeInteger(params.candidateCount)) {
+      const bd = params.rarityBreakdown || {};
+      const parts = [];
+      if (bd[1] > 0) parts.push(`N×${bd[1]}`);
+      if (bd[2] > 0) parts.push(`R×${bd[2]}`);
+      if (bd[3] > 0) parts.push(`SR×${bd[3]}`);
+      const detail = parts.length ? `（${parts.join(' / ')}）` : '';
+      lines.push(`拟出售数量：${params.candidateCount} 件${detail}`);
+    }
+    if (Array.isArray(params.sampleNames) && params.sampleNames.length > 0) {
+      const more = Number(params.candidateCount || 0) > params.sampleNames.length ? ' 等' : '';
+      lines.push(`样本预览：${params.sampleNames.slice(0, 5).join('、')}${more}`);
+    }
+    if (Number.isSafeInteger(params.protectedCount)) {
+      lines.push(`保护规则：已自动排除 ${params.protectedCount} 件（含已锁定、收藏、已装备、专武、已强化/突破及 SSR+）`);
+    } else {
+      lines.push('保护规则：自动跳过已锁定、收藏、已装备、专武、已强化/突破及 SSR 及以上装备');
+    }
+    warning = '出售后不可撤回；确认期间若仓库库存或保护状态发生变化，助手将自动中止出售并要求重新预览。';
+  } else if (kind === 'eventBoxGacha') {
+    const stratLabels = {
+      current: '抽空当前箱后停止（不换箱）',
+      first: '逐次单抽，出任一大奖即停（不换箱）',
+      all: '逐次单抽，本箱大奖全出即停（不换箱）',
+      reset: '允许大奖抽完后自动重置换箱',
+      daily: '日常一键抽完（允许自动换箱，沿用同池已保存大奖）',
+    };
+    const stratKey = params.boxStrategy || 'daily';
+    title = '确认执行活动箱子抽取';
+    if (params.eventName) lines.push(`目标活动：${params.eventName}`);
+    lines.push(`抽箱策略：${stratLabels[stratKey] || stratKey}`);
+    if (params.maxDraws) {
+      lines.push(`抽数上限：${params.maxDraws === Infinity || params.maxDraws === '不限' ? '不限（抽完为止）' : `最多 ${params.maxDraws} 抽`}`);
+    }
+    if (Number.isSafeInteger(params.boxCoins)) {
+      lines.push(`当前箱币：${params.boxCoins} 枚${Number(params.boxReserve) > 0 ? `（预留 ${params.boxReserve} 枚）` : ''}`);
+    } else if (Number(params.boxReserve) > 0) {
+      lines.push(`预留箱币：${params.boxReserve} 枚`);
+    }
+    warning = params.allowBoxReset
+      ? '注意：已开启自动换箱重置，箱币消耗与换箱不可撤回，确认前请核对游戏内已保存的大奖设置。'
+      : '箱币消耗后不可撤回，取消则不执行任何抽取。';
+  } else if (kind === 'ringInstall') {
+    title = '确认安装洗练词条';
+    lines.push(`目标单位：${params.unitName || '当前单位'} · 槽位 ${params.slotNum || '?'}`);
+    lines.push(`当前槽位：${params.oldText || '（空槽位）'}`);
+    lines.push(`拟安装词条：${params.newText || '未知词条'}${Number.isSafeInteger(params.abilityCount) ? `（背包余 ${params.abilityCount}）` : ''}`);
+    if (params.isOverwrite) {
+      lines.push(params.isUpgrade ? '变更提示：将覆盖当前槽位已有词条（数值/星级提升）' : '⚠ 覆盖提示：将覆盖当前槽位已有词条（非明显提升，请仔细核对）');
+    }
+    if (params.willConsumeItem === false) {
+      lines.push('材料消耗：0（该单位已习得此词条，免费切换）');
+      warning = '不会消耗背包词条道具，取消则不改动当前槽位。';
+    } else {
+      lines.push('材料消耗：可能消耗 1 个背包词条道具（若该单位尚未习得）');
+      warning = '词条道具消耗后不可撤回，取消则不改动当前槽位与库存。';
+    }
   } else if (kind === 'deckOverwrite') {
     title = `确认覆盖编队「${params.deckName || `编队 #${params.deckId || '?'}`}」`;
     if (params.actionLabel) lines.push(`操作类型：${params.actionLabel}`);
@@ -172,10 +228,22 @@ function buildActionPreview(kind, params = {}) {
     lines.push('将清空该编队所有魂友与神器配置。');
     lines.push('清空前将自动保存快照，支持一键还原。');
   } else if (kind === 'deckUpgradeForge') {
-    title = '确认批量养成与洗练当前编队';
+    title = params.autoOrganizeFirst ? '确认配队并批量养成洗练' : '确认批量养成与洗练当前编队';
     if (params.deckName) lines.push(`目标编队：${params.deckName}`);
-    lines.push('将消耗对应角色/神器/武器的经验素材、金币与突破材料。');
-    warning = '注意：已消耗的养成材料无法通过编队快照回退，取消则不执行任何消耗。';
+    if (params.autoOrganizeFirst) lines.push('将先自动备份当前编队快照，再重新配队并执行养成。');
+    if (Array.isArray(params.materialLines) && params.materialLines.length > 0) {
+      for (const ml of params.materialLines) lines.push(ml);
+    } else {
+      lines.push('将消耗对应角色/神器/武器的经验素材、金币、突破材料，并为已解锁空槽自动消耗背包洗练词条道具。');
+    }
+    warning = '注意：已消耗的养成材料与洗练词条道具无法通过编队快照回退，取消则不执行任何消耗。';
+  } else if (kind === 'deckSixAttrs') {
+    title = '确认一键生成六属性编队';
+    if (params.deckName) lines.push(`起始编队：${params.deckName}（将连续覆盖 6 支编队）`);
+    if (Array.isArray(params.targetDeckNames) && params.targetDeckNames.length > 0) {
+      lines.push(`拟覆盖范围：${params.targetDeckNames.join('、')}`);
+    }
+    lines.push('覆盖前将先一次性备份全部 6 支目标编队，任一备份失败均不改队。');
   } else if (kind === 'ringDraw') {
     const batch = Math.max(1, Number(params.batchSize) || 50);
     const maxDraws = params.drawAll ? '全部余书' : `${Math.max(1, Number(params.maxDraws) || 100)} 抽`;
@@ -191,7 +259,8 @@ function buildActionPreview(kind, params = {}) {
     title = `确认还原编队快照「${params.deckName || `编队 #${params.deckId || '?'}`}」`;
     lines.push(`目标账号：${regLabel} · ${params.playerName || '当前角色'}`);
     lines.push(`目标编队：${params.deckName || `编队 #${params.deckId || '?'}`}`);
-    if (params.savedAtText) lines.push(`快照时间：${params.savedAtText}`);
+    const savedAtLabel = params.savedAtText || params.savedAt || '';
+    if (savedAtLabel) lines.push(`快照时间：${savedAtLabel}`);
     if (Array.isArray(params.diffLines) && params.diffLines.length > 0) {
       for (const d of params.diffLines) lines.push(d);
     }

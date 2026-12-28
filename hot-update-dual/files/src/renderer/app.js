@@ -337,7 +337,7 @@ function renderBadge(taskKey, state) {
   }
   const pendingLabel = { partial: '部分完成', needs_selection: '待选大奖', unconfirmed: '待核实', stopped: '已停止' }[runStatus];
   if (pendingLabel) {
-    badgeEl.textContent = pendingLabel;
+    badgeEl.textContent = taskKey === 'missions' && runStatus === 'partial' ? '有保留项' : pendingLabel;
     badgeEl.dataset.tone = 'highlight';
     return;
   }
@@ -409,7 +409,7 @@ function renderBadge(taskKey, state) {
         badgeEl.textContent = `可领 ${b.receivableMissions} 项`;
         badgeEl.dataset.tone = 'highlight';
       } else {
-        badgeEl.textContent = '已完成';
+        badgeEl.textContent = '暂无可领';
         badgeEl.dataset.tone = '';
       }
       break;
@@ -982,19 +982,58 @@ function renderRingAbilityList(overview, busy) {
     btn.className = 'ghost-btn ring-install-btn';
     btn.textContent = '安装';
     btn.disabled = !canInstall;
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       if (!ringSelectedUnitId || !ringSelectedSlotNum) return;
-      btn.disabled = true;
-      window.helperApi
-        .installRingAbility({
-          unitType: overview.unitType,
-          unitId: ringSelectedUnitId,
+      const ctx = captureActiveDeckTargetContext();
+      const unitObj = (overview.units || []).find((u) => Number(u.unitId) === Number(ringSelectedUnitId));
+      const slotObj = unitObj && Array.isArray(unitObj.slots)
+        ? unitObj.slots.find((s) => Number(s.slotNum) === Number(ringSelectedSlotNum))
+        : null;
+      const oldAbility = slotObj && slotObj.ringEffectId ? {
+        ringEffectId: slotObj.ringEffectId,
+        name: slotObj.abilityName || slotObj.name || '',
+        rank: slotObj.rank || 0,
+      } : null;
+      let cmp = null;
+      if (window.helperApi && typeof window.helperApi.compareRingAbilities === 'function') {
+        cmp = await window.helperApi.compareRingAbilities(oldAbility, ab).catch(() => null);
+      }
+      const oldText = (cmp && cmp.oldText) || (oldAbility ? `R${oldAbility.rank || '?'} ${oldAbility.name || oldAbility.ringEffectId}` : '（空槽位）');
+      const newText = (cmp && cmp.newText) || `R${ab.rank || 1} ${ab.name || ab.ringEffectId}`;
+      const isOverwrite = Boolean(oldAbility);
+      const isUpgrade = Boolean(cmp && cmp.isUpgrade);
+      const learnedIds = Array.isArray(unitObj && unitObj.learnedRingEffectIds) ? unitObj.learnedRingEffectIds : null;
+      const willConsumeItem = learnedIds ? !learnedIds.some((id) => Number(id) === Number(ab.ringEffectId)) : true;
+      const ok = await openActionPreviewModal(
+        'ringInstall',
+        {
+          unitName: (unitObj && unitObj.name) || `单位 #${ringSelectedUnitId}`,
           slotNum: ringSelectedSlotNum,
-          ringEffectId: ab.ringEffectId,
-        })
-        .finally(() => {
-          btn.disabled = false;
-        });
+          oldText,
+          newText,
+          abilityCount: Number.isSafeInteger(ab.count) ? ab.count : undefined,
+          isOverwrite,
+          isUpgrade,
+          willConsumeItem,
+        },
+        { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+      );
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await window.helperApi.installRingAbility(
+          {
+            unitType: overview.unitType,
+            unitId: ringSelectedUnitId,
+            slotNum: ringSelectedSlotNum,
+            ringEffectId: ab.ringEffectId,
+            expectedAccountKey: ctx.accountKey || undefined,
+          },
+          ctx.slotId
+        );
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     li.append(rankTag, nameEl, cntEl, btn);
@@ -1350,7 +1389,7 @@ function renderScoreAttackPanel(state) {
     events
       .map(
         (e) =>
-          `${e.eventId}:${e.remainDailyCount}:${e.stages.map((s) => `${s.stageId}.${s.bestScore}`).join(',')}:${e.orders.map((o) => `${o.orderUniqueId}.${o.selected ? 1 : 0}`).join(',')}`
+          `${e.eventId}:${e.limitKnown ? 1 : 0}:${e.remainDailyCount}:${e.stages.map((s) => `${s.stageId}.${s.bestScore}`).join(',')}:${e.orders.map((o) => `${o.orderUniqueId}.${o.selected ? 1 : 0}`).join(',')}`
       )
       .join('|');
 
@@ -1391,10 +1430,13 @@ function renderScoreAttackPanel(state) {
   }
 
   const curStage = stageList.find((s) => s.stageId === saSelectedStageId) || null;
+  const limitKnown = Boolean(curEv && (curEv.limitKnown === true || curEv.maxDailyCount > 0));
+  const hasRemain = Boolean(curEv && limitKnown && curEv.remainDailyCount > 0);
+  const saOwner = (state.engine && state.engine.player && state.engine.player.accountFingerprint) || '';
   $('sa-remain-cnt').textContent = curEv
-    ? curEv.maxDailyCount > 0
+    ? limitKnown
       ? `${curEv.remainDailyCount} / ${curEv.maxDailyCount} 次`
-      : '不限次'
+      : '限次未知（已锁定保护）'
     : '-- 次';
   $('sa-best-score').textContent = curStage ? formatNumber(curStage.bestScore) : '--';
 
@@ -1413,6 +1455,7 @@ function renderScoreAttackPanel(state) {
         chk.disabled = !canAct;
         chk.addEventListener('change', () => {
           window.helperApi.saToggleOrder({
+            owner: saOwner,
             eventId: curEv.eventId,
             orderUniqueId: o.orderUniqueId,
             isSelected: chk.checked,
@@ -1434,13 +1477,13 @@ function renderScoreAttackPanel(state) {
   }
 
   $('btn-scan-sa').disabled = !canAct;
-  $('btn-run-sa').disabled = !(canAct && curEv && curStage);
+  $('btn-run-sa').disabled = !(canAct && curEv && curStage && hasRemain);
   setPrimaryBtnState(
     'btn-run-sa',
     busy && state.runningState.mode === 'scoreAttack',
     busy && state.runningState.mode === 'scoreAttack' ? '武斗会挑战中…' : '自动 FULL AUTO 出击'
   );
-  $('btn-sa-skip').disabled = !(canAct && curEv && curStage && curStage.canSkip);
+  $('btn-sa-skip').disabled = !(canAct && curEv && curStage && curStage.canSkip && hasRemain);
   $('wrap-sa-deck-id').hidden = $('sa-deck-strategy').value !== 'fixed';
 }
 
@@ -1809,7 +1852,7 @@ function renderState(state) {
   $('opt-dailyUseApPotion').checked = Boolean(opts.dailyUseApPotion);
   setValIfIdle('opt-maxApPotions', opts.maxApPotions ?? 5);
   $('opt-harvestAutoReceive').checked = opts.harvestAutoReceive !== false;
-  $('opt-claimEventMissions').checked = opts.claimEventMissions !== false;
+  $('opt-claimEventMissions').checked = opts.claimEventMissions === true;
   $('opt-allowApOverflow').checked = Boolean(opts.allowApOverflow);
 
   // Sync Push inputs
@@ -1889,7 +1932,12 @@ function renderState(state) {
       $('cn-provider').value = prov;
       $('cn-api-base').value = config.cnApiBaseUrl || 'https://api.openai.com/v1';
       $('cn-api-model').value = config.cnApiModel || 'gpt-4o-mini';
-      $('cn-api-key').value = config.cnApiKey || '';
+      if (document.activeElement !== $('cn-api-key')) {
+        $('cn-api-key').value = '';
+      }
+      $('cn-api-key').placeholder = config.hasCnApiKey
+        ? `已安全保存 (${config.cnApiKeyMasked || '***'})，留空保持不变`
+        : 'sk-...';
       const showLlm = prov === 'openai';
       $('cn-api-base-wrap').hidden = !showLlm;
       $('cn-api-model-wrap').hidden = !showLlm;
@@ -1970,12 +2018,17 @@ $('cn-provider').addEventListener('change', () => {
   $('cn-api-key-wrap').hidden = !showLlm;
 });
 $('btn-cn-save').addEventListener('click', async () => {
-  await window.helperApi.updateConfig({
+  const typedKey = ($('cn-api-key').value || '').trim();
+  const patch = {
     cnProvider: $('cn-provider').value,
     cnApiBaseUrl: ($('cn-api-base').value || '').trim(),
     cnApiModel: ($('cn-api-model').value || '').trim(),
-    cnApiKey: ($('cn-api-key').value || '').trim(),
-  });
+  };
+  if (typedKey) {
+    patch.cnApiKey = typedKey;
+  }
+  await window.helperApi.updateConfig(patch);
+  $('cn-api-key').value = '';
 });
 $('btn-cn-clear-cache').addEventListener('click', () => window.helperApi.clearI18nCache());
 if ($('btn-cn-sync-official')) {
@@ -2295,13 +2348,28 @@ for (const btn of document.querySelectorAll('.tab-btn[data-tab]')) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab, true));
 }
 
-// Run & Stop triggers
-$('btn-enter-title').addEventListener('click', () => window.helperApi.runSingleTask('enter'));
-$('btn-run-all').addEventListener('click', () => window.helperApi.runDailyAll());
+// Run & Stop triggers (explicitly bind active slot + accountKey at click time to prevent cross-account race)
+$('btn-enter-title').addEventListener('click', () => {
+  const ctx = captureActiveDeckTargetContext();
+  window.helperApi.runSingleTask('enter', ctx.slotId, undefined, ctx.accountKey || undefined);
+});
+$('btn-run-all').addEventListener('click', () => {
+  const ctx = captureActiveDeckTargetContext();
+  window.helperApi.runDailyAll(ctx.slotId, ctx.accountKey || undefined);
+});
 $('btn-run-dual-daily').addEventListener('click', () => window.helperApi.runDualDailyAll());
-$('btn-run-push').addEventListener('click', () => window.helperApi.runQuestPush());
-$('btn-run-raid').addEventListener('click', () => window.helperApi.runRaidFarm());
-$('btn-run-mining').addEventListener('click', () => window.helperApi.runStoryMining());
+$('btn-run-push').addEventListener('click', () => {
+  const ctx = captureActiveDeckTargetContext();
+  window.helperApi.runQuestPush(ctx.slotId, undefined, undefined, ctx.accountKey || undefined);
+});
+$('btn-run-raid').addEventListener('click', () => {
+  const ctx = captureActiveDeckTargetContext();
+  window.helperApi.runRaidFarm(ctx.slotId, undefined, undefined, ctx.accountKey || undefined);
+});
+$('btn-run-mining').addEventListener('click', () => {
+  const ctx = captureActiveDeckTargetContext();
+  window.helperApi.runStoryMining(ctx.slotId, ctx.accountKey || undefined);
+});
 $('btn-scan-stories').addEventListener('click', () => window.helperApi.scanStories());
 $('btn-run-ring-draw').addEventListener('click', async () => {
   if (actionModalBusy) return;
@@ -2465,8 +2533,8 @@ $('btn-deck-auto').addEventListener('click', () => {
     .catch((err) => showDeckErrorInUi('智能配队已中止', err && err.message ? err.message : String(err)));
 });
 
-function runDeckUpgradeForge(autoOrganizeFirst) {
-  if (!deckBuilderSelectedId) return;
+async function runDeckUpgradeForge(autoOrganizeFirst) {
+  if (!deckBuilderSelectedId || actionModalBusy) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const attr = Number($('deck-opt-attr').value) || 0;
   const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
@@ -2476,25 +2544,61 @@ function runDeckUpgradeForge(autoOrganizeFirst) {
   const excludeCharacterPositions = [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
     .filter((b) => b.dataset.on === 'true')
     .map((b) => Number(b.dataset.pos));
+  const payload = {
+    deckId: ctx.deckId,
+    autoOrganizeFirst,
+    unitTypes,
+    attributes: attr > 0 ? [attr] : [],
+    policies: policy > 0 ? [policy] : [],
+    excludeCharacterPositions,
+    upgradeChars: $('deck-upg-chars').checked,
+    upgradeCharAbilities: $('deck-upg-abilities').checked,
+    upgradeSummons: $('deck-upg-summons').checked,
+    upgradeEquips: $('deck-upg-equips').checked,
+    autoInstallRings: $('deck-upg-rings').checked,
+    expectedRegion: ctx.region,
+    expectedAccountKey: ctx.accountKey,
+  };
+  const scopes = [];
+  if (autoOrganizeFirst) scopes.push('先智能配队');
+  if (payload.upgradeChars) scopes.push('魂友升级');
+  if (payload.upgradeCharAbilities) scopes.push('魂友能力');
+  if (payload.upgradeSummons) scopes.push('神器升级');
+  if (payload.upgradeEquips) scopes.push('武器升级');
+  if (payload.autoInstallRings) scopes.push('洗练装配');
+
+  let materialLines = [];
+  if (window.helperApi && typeof window.helperApi.previewDeckUpgradeForge === 'function') {
+    const prevRes = await window.helperApi.previewDeckUpgradeForge(payload, ctx.slotId).catch((err) => ({
+      ok: false,
+      error: err && err.message ? err.message : String(err),
+    }));
+    if (!prevRes || !prevRes.ok) {
+      showDeckErrorInUi('材料预览失败', (prevRes && prevRes.error) || '无法读取编队材料预览，已中止');
+      return;
+    }
+    materialLines = (prevRes.preview && Array.isArray(prevRes.preview.materialLines))
+      ? prevRes.preview.materialLines
+      : [];
+  }
+
+  const confirmed = await openActionPreviewModal(
+    'deckUpgradeForge',
+    {
+      deckId: ctx.deckId,
+      deckName: getSelectedDeckDisplayName(ctx.deckId),
+      region: ctx.region,
+      playerName: ctx.playerName || '当前角色',
+      autoOrganizeFirst,
+      scopes,
+      materialLines,
+    },
+    { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+  );
+  if (!confirmed) return;
+
   window.helperApi
-    .deckUpgradeAndForge(
-      {
-        deckId: ctx.deckId,
-        autoOrganizeFirst,
-        unitTypes,
-        attributes: attr > 0 ? [attr] : [],
-        policies: policy > 0 ? [policy] : [],
-        excludeCharacterPositions,
-        upgradeChars: $('deck-upg-chars').checked,
-        upgradeCharAbilities: $('deck-upg-abilities').checked,
-        upgradeSummons: $('deck-upg-summons').checked,
-        upgradeEquips: $('deck-upg-equips').checked,
-        autoInstallRings: $('deck-upg-rings').checked,
-        expectedRegion: ctx.region,
-        expectedAccountKey: ctx.accountKey,
-      },
-      ctx.slotId
-    )
+    .deckUpgradeAndForge(payload, ctx.slotId)
     .then((res) => handleDeckIpcResult(autoOrganizeFirst ? '配队并养成已中止' : '养成操作已中止', res))
     .catch((err) => showDeckErrorInUi('编队养成已中止', err && err.message ? err.message : String(err)));
 }
@@ -2522,10 +2626,28 @@ $('btn-deck-equips-only').addEventListener('click', () => {
     .catch((err) => showDeckErrorInUi('重配武器已中止', err && err.message ? err.message : String(err)));
 });
 
-$('btn-deck-six-attrs').addEventListener('click', () => {
-  if (!deckBuilderSelectedId) return;
+$('btn-deck-six-attrs').addEventListener('click', async () => {
+  if (!deckBuilderSelectedId || actionModalBusy) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const policy = Number($('deck-opt-policy') && $('deck-opt-policy').value) || 0;
+  const decks = (latestState && latestState.deckOverview && latestState.deckOverview.decks) || [];
+  const startIdx = Math.max(0, decks.findIndex((d) => Number(d.deckId) === Number(ctx.deckId)));
+  const targetDecks = decks.slice(startIdx, startIdx + 6);
+  const targetSummary = targetDecks.length === 6
+    ? targetDecks.map((d) => `${d.name}(#${d.deckId})`).join('、')
+    : `从「${getSelectedDeckDisplayName(ctx.deckId)}」起连续 6 支编队`;
+  const confirmed = await openActionPreviewModal(
+    'deckSixAttrs',
+    {
+      startDeckId: ctx.deckId,
+      deckName: getSelectedDeckDisplayName(ctx.deckId),
+      region: ctx.region,
+      playerName: ctx.playerName || '当前角色',
+      targetSummary,
+    },
+    { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+  );
+  if (!confirmed) return;
   window.helperApi
     .deckSixAttrs(
       {
@@ -3020,12 +3142,28 @@ if ($('btn-ev-box')) {
     const activeEvs = latestState?.engine?.badges?.activeEvents || [];
     const eventId = Number(evSelectedBySlot[slot]);
     if (!eventId || !activeEvs.some(ev => Number(ev.eventId) === eventId && ev.isBoxEvent && !ev.isScoreAttack)) return;
+    const ctx = captureActiveDeckTargetContext();
+    const selectedEv = activeEvs.find(ev => Number(ev.eventId) === eventId);
     const box = getBoxPlan(latestState, eventId);
+    const ok = await openActionPreviewModal(
+      'eventBoxGacha',
+      {
+        eventName: (selectedEv && (selectedEv.name || selectedEv.title)) || `活动 #${eventId}`,
+        boxStrategy: box.strategy,
+        maxDraws: box.max,
+        boxCoins: selectedEv && Number.isSafeInteger(selectedEv.boxCoins) ? selectedEv.boxCoins : undefined,
+        boxReserve: box.reserve,
+        allowBoxReset: box.strategy === 'reset',
+      },
+      { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+    );
+    if (!ok) return;
     const taskOpts = {
       eventId, maxDraws: box.max, boxReserve: box.reserve, boxStrategy: box.strategy,
       allowBoxReset: box.strategy === 'reset',
+      expectedAccountKey: ctx.accountKey || undefined,
     };
-    await window.helperApi.runSingleTask('eventBoxGacha', slot, taskOpts);
+    await window.helperApi.runSingleTask('eventBoxGacha', slot, taskOpts, ctx.accountKey || undefined);
   });
 }
 if ($('btn-ev-raid')) {
@@ -3084,6 +3222,7 @@ $('sa-deck-strategy').addEventListener('change', () => {
 
 $('btn-run-sa').addEventListener('click', () => {
   window.helperApi.runScoreAttack({
+    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
     eventId: saSelectedEventId,
     stageId: saSelectedStageId,
     deckStrategy: $('sa-deck-strategy').value,
@@ -3094,8 +3233,10 @@ $('btn-run-sa').addEventListener('click', () => {
 
 $('btn-sa-skip').addEventListener('click', () => {
   window.helperApi.saSkip({
+    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
     eventId: saSelectedEventId,
     stageId: saSelectedStageId,
+    deckStrategy: $('sa-deck-strategy').value,
     deckId: Number($('sa-deck-id').value) || 0,
   });
 });
@@ -3106,6 +3247,7 @@ $('btn-sa-order-all').addEventListener('click', () => {
   );
   if (!ev || !ev.orders || !ev.orders.length) return;
   window.helperApi.saToggleOrder({
+    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
     eventId: ev.eventId,
     items: ev.orders.filter((o) => !o.selected).map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: true })),
   });
@@ -3117,6 +3259,7 @@ $('btn-sa-order-clear').addEventListener('click', () => {
   );
   if (!ev || !ev.orders || !ev.orders.length) return;
   window.helperApi.saToggleOrder({
+    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
     eventId: ev.eventId,
     items: ev.orders.filter((o) => o.selected).map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: false })),
   });
@@ -3155,13 +3298,65 @@ for (const key of TASK_KEYS) {
 }
 
 for (const btn of document.querySelectorAll('.single-run')) {
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
     const taskKey = btn.dataset.run;
+    const ctx = captureActiveDeckTargetContext();
     if (taskKey === 'equipSale') {
-      const ok = window.confirm('自动出售多余低星武器属于不可逆操作（已自动排除装备中/锁定/SSR 武器），确定立即执行吗？');
+      const maxRarity = Number(latestState?.activeProfile?.options?.equipSaleMaxRarity || 2);
+      const prevRes = await window.helperApi.previewEquipSale(maxRarity, ctx.slotId).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+      if (!prevRes || !prevRes.ok || !prevRes.preview) {
+        showDeckErrorInUi('无法预览待售武器', (prevRes && prevRes.error) || '读取武器库存失败，已取消出售。');
+        return;
+      }
+      const prev = prevRes.preview;
+      if (!prev.candidateCount) {
+        showDeckErrorInUi('无可出售武器', prev.summary || '当前没有符合安全条件的低星武器可出售。');
+        return;
+      }
+      const ok = await openActionPreviewModal(
+        'equipSale',
+        {
+          maxRarity: prev.maxRarity || maxRarity,
+          candidateCount: prev.candidateCount,
+          rarityBreakdown: prev.rarityBreakdown,
+          sampleNames: prev.sampleNames,
+          protectedCount: prev.protectedCount,
+        },
+        { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+      );
       if (!ok) return;
+      await window.helperApi.runSingleTask(
+        taskKey,
+        ctx.slotId,
+        {
+          equipSaleConfirmed: true,
+          expectedCds: Array.isArray(prev.candidateCds) ? prev.candidateCds : [],
+          expectedAccountKey: ctx.accountKey || undefined,
+        },
+        ctx.accountKey || undefined
+      );
+      return;
     }
-    window.helperApi.runSingleTask(taskKey);
+    if (taskKey === 'eventBoxGacha') {
+      const ok = await openActionPreviewModal(
+        'eventBoxGacha',
+        {
+          boxStrategy: 'daily',
+          maxDraws: '不限',
+          allowBoxReset: true,
+        },
+        { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+      );
+      if (!ok) return;
+      await window.helperApi.runSingleTask(
+        taskKey,
+        ctx.slotId,
+        { expectedAccountKey: ctx.accountKey || undefined },
+        ctx.accountKey || undefined
+      );
+      return;
+    }
+    window.helperApi.runSingleTask(taskKey, ctx.slotId, undefined, ctx.accountKey || undefined);
   });
 }
 
@@ -3485,13 +3680,19 @@ if ($('btn-update-apply')) {
   });
 }
 if ($('btn-update-restart')) {
-  $('btn-update-restart').addEventListener('click', () => {
-    window.helperApi.restartUpdate();
+  $('btn-update-restart').addEventListener('click', async () => {
+    const res = await window.helperApi.restartUpdate();
+    if (res && res.ok === false && res.error) {
+      window.alert(res.error);
+    }
   });
 }
 if ($('btn-update-rollback')) {
-  $('btn-update-rollback').addEventListener('click', () => {
-    window.helperApi.rollbackUpdate();
+  $('btn-update-rollback').addEventListener('click', async () => {
+    const res = await window.helperApi.rollbackUpdate();
+    if (res && res.ok === false && res.error) {
+      window.alert(res.error);
+    }
   });
 }
 if ($('btn-update-releases')) {

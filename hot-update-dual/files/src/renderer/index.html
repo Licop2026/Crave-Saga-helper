@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.1.4</span>
+          <span id="ver-label">v1.1.5</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -543,7 +543,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.1.4（内置版）</span>
+          <span id="update-current-ver">当前：v1.1.5（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -774,9 +774,9 @@
               <button class="row-action single-run" data-run="expedition">执行</button>
             </li>
 
-            <li class="task-row" data-task="missions" title="汇总领取每日、每周、常设、公会及活动任务奖励">
+            <li class="task-row" data-task="missions" title="分组领取并核实结果。活动任务默认保留，总进度未达标时请在游戏内核对。">
               <input type="checkbox" id="chk-missions" checked>
-              <label for="chk-missions" class="task-name">日常与常设任务全领</label>
+              <label for="chk-missions" class="task-name">日常与常设任务领奖</label>
               <span class="task-badge" id="badge-missions">待检测</span>
               <button class="row-action single-run" data-run="missions">执行</button>
             </li>
@@ -859,8 +859,8 @@
                 <span>欧特满级自动收获并在次日续种原道具</span>
               </label>
               <label class="check-line wide">
-                <input type="checkbox" id="opt-claimEventMissions" checked>
-                <span>任务领奖时一并领取「活动任务」</span>
+                <input type="checkbox" id="opt-claimEventMissions">
+                <span>仅领取整组已达标的活动任务（含公会活动）</span>
               </label>
               <label class="check-line wide">
                 <input type="checkbox" id="opt-allowApOverflow">

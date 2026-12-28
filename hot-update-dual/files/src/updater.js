@@ -131,7 +131,7 @@ function markRuntimeHealthy() {
   }
 }
 
-function createUpdater({ getNetworkSession, onStateChange, onLog }) {
+function createUpdater({ getNetworkSession, canSafelyRestart, onStateChange, onLog }) {
   const runtime = getRuntimeInfo();
 
   const state = {
@@ -584,14 +584,29 @@ function createUpdater({ getNetworkSession, onStateChange, onLog }) {
     }
   }
 
+  function checkRestartSafety(actionLabel) {
+    if (typeof canSafelyRestart !== 'function') return { ok: true };
+    try {
+      const res = canSafelyRestart(actionLabel);
+      if (res && res.ok === false) {
+        const reason = res.reason || '当前存在运行中任务或在途结算，请先停止并等待结算完成后再操作';
+        log('warn', `已拦截${actionLabel}：${reason}`);
+        return { ok: false, blocked: true, error: reason };
+      }
+    } catch {}
+    return { ok: true };
+  }
+
   function rollbackToBundled() {
+    const guard = checkRestartSafety('回退内置版本');
+    if (!guard.ok) return guard;
     try {
       if (fs.existsSync(runtime.activeJsonPath)) {
         fs.unlinkSync(runtime.activeJsonPath);
       }
       log('warn', `已清除热更指针，即将重启并回退到内置版本 v${runtime.bundledVersion}`);
       app.relaunch();
-      app.exit(0);
+      app.quit();
       return { ok: true };
     } catch (err) {
       return { ok: false, error: (err && err.message) || String(err) };
@@ -599,8 +614,10 @@ function createUpdater({ getNetworkSession, onStateChange, onLog }) {
   }
 
   function restartToApply() {
+    const guard = checkRestartSafety('热更新重启');
+    if (!guard.ok) return guard;
     app.relaunch();
-    app.exit(0);
+    app.quit();
     return { ok: true };
   }
 

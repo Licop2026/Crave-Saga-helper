@@ -96,10 +96,20 @@ function isCacheableStaticAssetUrl(rawUrl) {
   return true;
 }
 
+const VERSION_QUERY_KEYS = new Set(['v', 'ver', 'version', 'hash', 'rev', 'md5', 'sha', 'build']);
+
 function normalizeCacheKey(rawUrl) {
   try {
     const u = new URL(rawUrl);
-    return `${u.origin}${u.pathname}`;
+    const kept = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      const lk = k.toLowerCase();
+      if (VERSION_QUERY_KEYS.has(lk) && v) {
+        kept.push(`${lk}=${v}`);
+      }
+    }
+    kept.sort();
+    return kept.length ? `${u.origin}${u.pathname}?${kept.join('&')}` : `${u.origin}${u.pathname}`;
   } catch {
     return String(rawUrl || '');
   }
@@ -111,6 +121,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
   const bgSavingKeys = new Set();
   const bgSaveQueue = [];
   let bgSaveActive = 0;
+  let cacheGeneration = 0;
 
   let localServer = null;
   let localPort = 0;
@@ -292,6 +303,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
     while (bgSaveActive < 3 && bgSaveQueue.length > 0) {
       const job = bgSaveQueue.shift();
       if (!job) break;
+      const gen = cacheGeneration;
       bgSaveActive += 1;
       (async () => {
         const ctrl = new AbortController();
@@ -300,10 +312,10 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
           const opts = { method: 'GET', signal: ctrl.signal };
           if (job.session) opts.session = job.session;
           const res = await net.fetch(job.url, opts);
-          if (res && res.ok && res.status === 200) {
+          if (gen === cacheGeneration && res && res.ok && res.status === 200) {
             const buf = Buffer.from(await res.arrayBuffer());
             const ct = res.headers.get('content-type') || guessContentType(new URL(job.url).pathname);
-            if (writeCached(job.url, buf, ct)) {
+            if (gen === cacheGeneration && writeCached(job.url, buf, ct)) {
               emit(false);
             }
           }
@@ -530,6 +542,9 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
       return { ok: false, error: '请先停止正在进行的预下载任务再清空缓存' };
     }
     try {
+      cacheGeneration += 1;
+      bgSaveQueue.length = 0;
+      bgSavingKeys.clear();
       fs.rmSync(cacheRoot, { recursive: true, force: true });
       stats.fileCount = 0;
       stats.totalBytes = 0;
