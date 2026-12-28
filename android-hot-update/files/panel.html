@@ -229,13 +229,44 @@
       background: rgba(239, 68, 68, 0.18);
       color: #fee2e2;
     }
+    .modal-mask {
+      display: none; position: fixed; inset: 0; z-index: 9999;
+      background: rgba(3, 8, 18, 0.78); align-items: center; justify-content: center; padding: 18px;
+    }
+    .modal-mask.show { display: flex; }
+    .modal-card {
+      width: 100%; max-width: 340px; background: var(--bg-card);
+      border: 1px solid var(--border-gold); border-radius: 13px; padding: 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .modal-title { font-size: 14.5px; font-weight: 700; color: var(--gold); margin-bottom: 8px; }
+    .modal-body { font-size: 12.5px; color: var(--text); line-height: 1.55; margin-bottom: 14px; }
+    .modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .modal-btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
+      border-radius: 9px; padding: 9px 10px; font-size: 13px; font-weight: 700;
+    }
+    .modal-btn.danger {
+      border-color: rgba(245, 196, 81, 0.55);
+      background: linear-gradient(135deg, #1b4d89 0%, #123363 100%); color: #fff6db;
+    }
   </style>
 </head>
 <body>
+  <div class="modal-mask" id="confirm-modal">
+    <div class="modal-card">
+      <div class="modal-title" id="confirm-title">请确认操作</div>
+      <div class="modal-body" id="confirm-body"></div>
+      <div class="modal-actions">
+        <button class="modal-btn" id="confirm-cancel">取消</button>
+        <button class="modal-btn danger" id="confirm-ok">确认执行</button>
+      </div>
+    </div>
+  </div>
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊日服助手 v3.0.7</span>
+        <span class="brand" id="brand-title">神绊日服助手</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -530,7 +561,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v3.0.7</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">-</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -856,16 +887,68 @@
       });
     }
 
+    let pendingConfirmAction = null;
+    function askConfirm(title, message, onConfirm) {
+      $('confirm-title').textContent = title;
+      $('confirm-body').textContent = message;
+      pendingConfirmAction = onConfirm;
+      $('confirm-modal').classList.add('show');
+    }
+    function closeConfirm() {
+      $('confirm-modal').classList.remove('show');
+      pendingConfirmAction = null;
+    }
+    $('confirm-cancel').addEventListener('click', closeConfirm);
+    $('confirm-ok').addEventListener('click', () => {
+      const fn = pendingConfirmAction;
+      closeConfirm();
+      if (typeof fn === 'function') fn();
+    });
+
     // Primary actions
     $('btn-close').addEventListener('click', () => bridge() && bridge().closePanel());
     $('btn-stop').addEventListener('click', () => sendCommand('stop'));
-    $('btn-run-daily').addEventListener('click', () => sendCommand('runDaily', { config }));
+    $('btn-run-daily').addEventListener('click', () => {
+      if (config.tasks && config.tasks.equipSale) {
+        askConfirm(
+          '确认执行含「清理狗粮武器」的日常',
+          '已勾选「清理狗粮武器」，将永久出售仓库中未锁定/未装备/未强化的 N+R 武器（绝不动 SSR+）。确认继续执行？',
+          () => sendCommand('runDaily', { config })
+        );
+      } else {
+        sendCommand('runDaily', { config });
+      }
+    });
     $('btn-run-raid').addEventListener('click', () => sendCommand('runRaid', { config }));
     $('btn-run-push').addEventListener('click', () => sendCommand('runPush', { config }));
     $('btn-run-mining').addEventListener('click', () => sendCommand('runMining', { config }));
-    $('btn-deck-six').addEventListener('click', () => sendCommand('deckSixAttrs', { options: { deckStartId: Number(config.options.deckStartId) || 0, deckPolicy: Number(config.options.deckPolicy) || 0 } }));
-    $('btn-deck-event').addEventListener('click', () => sendCommand('deckEventBoost', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
-    $('btn-deck-upgrade').addEventListener('click', () => sendCommand('deckUpgradeMain', { options: { deckStartId: Number(config.options.deckStartId) || 0 } }));
+    $('btn-deck-six').addEventListener('click', () => {
+      const sel = $('opt-deckStartId');
+      const slotLabel = (sel && sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].textContent) || '默认槽位';
+      askConfirm(
+        '确认一键六属性配队',
+        `将从「${slotLabel}」起连续覆盖 6 个编队槽位（不可撤销），确认继续？`,
+        () => sendCommand('deckSixAttrs', { options: { deckStartId: Number(config.options.deckStartId) || 0, deckPolicy: Number(config.options.deckPolicy) || 0 } })
+      );
+    });
+    $('btn-deck-event').addEventListener('click', () => {
+      const sel = $('opt-deckStartId');
+      const slotLabel = (sel && sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].textContent) || '默认槽位';
+      askConfirm(
+        '确认组建活动加成队',
+        `将覆盖「${slotLabel}」当前编队配置（不可撤销），确认继续？`,
+        () => sendCommand('deckEventBoost', { options: { deckStartId: Number(config.options.deckStartId) || 0 } })
+      );
+    });
+    $('btn-deck-upgrade').addEventListener('click', () => {
+      const sel = $('opt-deckStartId');
+      const slotLabel = (sel && sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].textContent) || '默认槽位';
+      askConfirm(
+        '确认一键升级所选编队',
+        `将消耗背包经验素材与金币升级「${slotLabel}」中的魂友、神器与武器（不消耗神绊石、不洗戒指，不可撤销），确认继续？`,
+        () => sendCommand('deckUpgradeMain', { options: { deckStartId: Number(config.options.deckStartId) || 0 } })
+      );
+    });
 
     $('opt-deckStartId').addEventListener('change', (e) => {
       config.options.deckStartId = Number(e.target.value) || 0;
@@ -981,7 +1064,7 @@
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '3.0.7';
+          const v = init.runtime.version || '3.0.8';
           $('brand-title').textContent = `神绊日服助手 v${v}`;
           $('rt-version').textContent = `v${v}`;
           $('rt-mode').textContent = init.runtime.usingHotUpdate

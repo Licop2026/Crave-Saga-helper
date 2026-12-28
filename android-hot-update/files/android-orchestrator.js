@@ -231,16 +231,19 @@
     await interruptibleSleep(1600);
 
     while (Date.now() - startedAt < maxBattleMs) {
+      if (running.stopping) {
+        return { outcome: 'stopped_by_user' };
+      }
       let poll = null;
       try {
         poll = await helper.pollActiveBattle({ exitRoot, ...(battleOptions || {}) });
       } catch {
-        await sleep(1000);
+        await interruptibleSleep(1000);
         continue;
       }
 
       if (!poll) {
-        await sleep(1000);
+        await interruptibleSleep(1000);
         continue;
       }
 
@@ -267,7 +270,7 @@
         }
       }
 
-      await sleep(1250);
+      await interruptibleSleep(1250);
     }
 
     throw new Error(`战斗「${stageName}」超过 12 分钟仍未结束，已安全停止`);
@@ -304,6 +307,8 @@
     for (const k of taskKeys) running.taskStatuses[k] = 'pending';
     pushRunning();
 
+    const apPotionBudget = { used: 0, max: Math.max(1, Number(opts.maxApPotions) || 5) };
+
     try {
       addLog('info', '正在检查游戏主场景状态…');
       const enterRes = await helper.ensureInGame();
@@ -330,7 +335,9 @@
             onlyZeroAp: false,
             apReserve: 0,
             dailyUseApPotion: Boolean(opts.dailyUseApPotion),
-            maxApPotions: Number(opts.maxApPotions) || 5,
+            maxApPotions: Math.max(0, apPotionBudget.max - apPotionBudget.used),
+            apPotionBudget,
+            shouldStop: () => running.stopping,
             deckId: 0,
             allowSkipTickets: false,
             harvestAutoReceive: true,
@@ -339,6 +346,7 @@
             allowApOverflow: false,
             skipPresentStamina: true,
             equipSaleMaxRarity: 2, // Safe: N+R only, never SSR+
+            eventBoxResetOnTarget: false,
             humanizedDelay: true,
           };
           const result = await helper.runTask(key, payload);
@@ -513,6 +521,11 @@
             raidSwitchTurn: opts.raidSwitchTurn,
           });
 
+          if (battleOutcome.outcome === 'stopped_by_user') {
+            addLog('warn', `已按请求中止 RAID 挂机（当前战斗「${step.stageName}」保留在游戏内，可手动完成）`);
+            break;
+          }
+
           battlesDone++;
           pushSnapshot();
 
@@ -651,6 +664,10 @@
           const battleOutcome = await waitForActiveBattle(step.stageName, 'QUEST_TOP', {});
           pushSnapshot();
 
+          if (battleOutcome.outcome === 'stopped_by_user') {
+            addLog('warn', `已按请求中止自动推图（当前战斗「${step.stageName}」保留在游戏内，可手动完成）`);
+            break;
+          }
           if (battleOutcome.outcome === 'lose') {
             addLog('error', `关卡「${step.stageName}」战斗失败（未消耗神绊石复活），已安全停止`);
             break;
@@ -974,6 +991,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊安卓引擎 v3.0.7 已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
+    addLog('success', '神绊安卓引擎已就绪（零神绊石保护 + 防划走锁定 + 静态缓存已启用）');
   }, 900);
 })();
