@@ -1,17 +1,16 @@
 {
   "region": "dual",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T01:38:44.360Z",
+  "publishedAt": "2026-12-28T02:53:24.378Z",
   "notes": [
-    "【全面安全加固大版本】1. 任务领奖改为按分组严格核验：保留总进度未达标的活动任务组，不再跨组误领或将空回执记为成功",
-    "2. 资产与消耗全链路防护：武器碎片临近 100 片单扫并在库存未涨时停刷、金币商店预算闭环扣减、洗练/出售/抽箱/升级锻造全面补齐确认预览与库存核对",
-    "3. 多开与托管防串号防越权：急停与切号全链路复核、RAID 活动关闭不回退常驻、定时托管优先限场与禁药、匿名读图去凭据，热更下载与回滚防中断结算"
+    "修复刷 RAID 触发「发生数据不一致，将跳转至标题画面」的两处根因：1. 全灭求援前严格校验全体/好友/公会三路冷却时间、公会归属与会话有效性，已发过开局自动求援处于冷却中时不再重复提交非法求援请求",
+    "2. 切入 RAID 大厅后增加 750ms 稳态等待，避开大厅初始 onLoad 拉列表的并发冲突"
   ],
   "files": {
     "package.json": {
-      "sha256": "9dcff11d119231ffd7bc08fbd6a58b38f518c17b334d69e5ae4c8630e9510aa0",
+      "sha256": "5127a983bfd57f658625724393b18b9313a820ac14b871391bfbcd3fe90ff11e",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -23,32 +22,32 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "eb40292b2583f7f9d8d8c0ccc1f0e51ff2953a2c97a46a57dc2306cc3ed5825e",
-      "size": 554947
+      "sha256": "5f502188658c460edf1c33de584a73dacb43811ef92ae5e082163854298c0cd7",
+      "size": 561227
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "520b948e2599f73fb2659ed643d9207f83e005598e526e8182552a8353067d71",
-      "size": 265470
+      "sha256": "f7a09113e33dc817a6a939128c1b03888616586fd4c7c6e5215c4a31e062cf83",
+      "size": 266175
     },
     "src/preload.js": {
-      "sha256": "a1507d3e4ff3b7c0bb1ae81b5e0c8703478b503e13b968b009f0ac0755fadb68",
-      "size": 7933
+      "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
+      "size": 8018
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "b84193f213d433624071c4ee5d18295f8b6580d3fd1c01d44e9996f3265f5a27",
-      "size": 168302
+      "sha256": "24f35cea23f576f01bcd107d6b433fcaf4bc5027a8f52a6963a50f8e98ef4a0a",
+      "size": 174331
     },
     "src/renderer/index.html": {
-      "sha256": "135b7b00555dbc22b5e5f63dc7a16dc473c63c8dc88f20f837f8ee07f1a1c0a3",
-      "size": 113689
+      "sha256": "8be6a02483ba6775b4d7a4ff97228b04bfeba3abcb74a35f804c5cd379ebf504",
+      "size": 114283
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
@@ -59,8 +58,8 @@
       "size": 4649
     },
     "src/renderer/styles.css": {
-      "sha256": "131408938ffeed553a3b5f01754c3e0d2f4493b3159f62df79fb42c60eb63db0",
-      "size": 55523
+      "sha256": "e6789f6c9e55b89fbf3134d978e8b36c2b42f32c2628248ca938218984069a07",
+      "size": 58916
     },
     "src/renderer/wiki.css": {
       "sha256": "f3a4c0db3c7c18d593cbcf945786815f346c076b08290afb49bfe4425d739d35",

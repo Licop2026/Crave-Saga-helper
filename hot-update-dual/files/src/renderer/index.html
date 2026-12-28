@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.1.5</span>
+          <span id="ver-label">v1.1.6</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -543,7 +543,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.1.5（内置版）</span>
+          <span id="update-current-ver">当前：v1.1.6（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -1145,15 +1145,27 @@
               <input id="opt-raidMaxConsecutiveLosses" type="number" min="0" max="50" value="0" placeholder="0=不限">
             </label>
 
-            <div class="wide boss-deck-box">
-              <span class="field-caption">Boss 专属编队（按 Boss 名/关卡ID 优先选队）</span>
-              <div class="inline-action-row" style="margin-top:4px;">
-                <input id="raid-boss-key" type="text" placeholder="Boss 名称关键词或关卡ID（如：炎竜 / attr:1）">
-                <input id="raid-boss-deck-id" type="number" min="1" max="99999" placeholder="编队ID" style="width:84px;flex:0 0 84px;">
-                <button type="button" class="ghost-btn" id="btn-raid-boss-bind">绑定</button>
+            <section class="wide boss-deck-box" aria-label="Boss 专属编队">
+              <div class="boss-head">
+                <strong>Boss 专属编队</strong>
+                <button type="button" id="btn-raid-boss-refresh" class="ghost-btn">刷新列表</button>
               </div>
-              <ul class="ring-ability-list" id="raid-boss-deck-list" style="margin-top:6px;"></ul>
-            </div>
+              <div id="raid-boss-picker">
+                <div class="boss-tabs" role="group" aria-label="选择 Boss 来源">
+                  <button type="button" id="raid-boss-event">活动</button>
+                  <button type="button" id="raid-boss-regular">常驻</button>
+                </div>
+                <div id="raid-boss-grid" aria-label="选择 Boss"></div>
+              </div>
+              <button type="button" class="boss-choice" id="raid-boss-chosen" hidden></button>
+              <div class="boss-actions">
+                <select id="raid-boss-diff" aria-label="绑定难度" disabled></select>
+                <select id="raid-boss-deck-id" aria-label="选择出击编队" disabled></select>
+                <button type="button" class="ghost-btn" id="btn-raid-boss-bind" disabled>绑定</button>
+              </div>
+              <div id="raid-boss-note" role="status"></div>
+              <ul id="raid-boss-deck-list" aria-label="已绑定的 Boss 与编队"></ul>
+            </section>
 
             <label title="仅进入当前人数严格低于此值的救援房（填 0 不限，例如填 5 只进 0-4 人房）">
               <span>进房人数上限（低于）</span>

@@ -282,6 +282,7 @@ function switchTab(tabKey, persist = true) {
     switchPushSubTab('mining');
   }
   if (persist) {
+    if (target === 'raid' && latestState) renderRaidPicker();
     if (target === 'push' && latestState) renderWeaponQuestPanel(latestState);
     window.helperApi.updateConfig({ activeTab: target });
   }
@@ -3817,7 +3818,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-let lastBossDeckSig = '';
+let raidPicker = null;
 let lastSnapshotSig = '';
 
 function renderEnhancedPanels(state) {
@@ -3859,41 +3860,7 @@ function renderEnhancedPanels(state) {
     $('cn-glossary-count').textContent = `个人术语表：${cnt} 条`;
   }
 
-  // 4. RAID Boss-specific deck bindings
-  const bossMap = opts.raidBossDecks && typeof opts.raidBossDecks === 'object' ? opts.raidBossDecks : {};
-  const bossEntries = Object.entries(bossMap);
-  const bossSig = `${activeSlot}:${JSON.stringify(bossEntries)}`;
-  const bossListEl = $('raid-boss-deck-list');
-  if (bossListEl && bossSig !== lastBossDeckSig) {
-    lastBossDeckSig = bossSig;
-    if (bossEntries.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'ring-empty-tip';
-      li.textContent = '尚未绑定 Boss 专属编队（将按上方常规选队策略自动选择）';
-      bossListEl.replaceChildren(li);
-    } else {
-      bossListEl.replaceChildren(
-        ...bossEntries.map(([key, deckId]) => {
-          const li = document.createElement('li');
-          li.className = 'ring-ability-row';
-          const nameEl = document.createElement('span');
-          nameEl.className = 'ring-ability-name';
-          nameEl.textContent = `${key} → 编队 #${deckId}`;
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'ghost-btn ring-install-btn danger-text';
-          delBtn.textContent = '解绑';
-          delBtn.addEventListener('click', () => {
-            const next = { ...(latestState?.config?.options?.raidBossDecks || {}) };
-            delete next[key];
-            window.helperApi.updateConfig({ options: { raidBossDecks: next } });
-          });
-          li.append(nameEl, delBtn);
-          return li;
-        })
-      );
-    }
-  }
+  renderRaidPicker();
 
   // 5. Auto Deck Snapshots (1-click restore with reliable anonymous account identity isolation)
   const snapshots = Array.isArray(cfg.deckSnapshots) ? cfg.deckSnapshots : [];
@@ -4036,21 +4003,187 @@ if ($('btn-fault-dismiss')) {
   });
 }
 
-// RAID Boss Deck binding
-if ($('btn-raid-boss-bind')) {
-  $('btn-raid-boss-bind').addEventListener('click', () => {
-    const keyInput = $('raid-boss-key');
-    const deckInput = $('raid-boss-deck-id');
-    const key = String((keyInput && keyInput.value) || '').trim();
-    const deckId = Math.floor(Number((deckInput && deckInput.value) || 0));
-    if (!key || deckId <= 0) return;
-    const prev = (latestState && latestState.config && latestState.config.options && latestState.config.options.raidBossDecks) || {};
-    const next = { ...prev, [key]: deckId };
-    window.helperApi.updateConfig({ options: { raidBossDecks: next } });
-    if (keyInput) keyInput.value = '';
-    if (deckInput) deckInput.value = '';
+// The catalog belongs to the current game client. Never apply late responses to another slot.
+function renderRaidPicker(refresh = false) {
+  if (!latestState || !$('raid-boss-grid') || !$('panel-raid')) return;
+  const { slotId, edition, accountKey } = captureActiveDeckTargetContext();
+  const online = Boolean(latestState.engine?.connected && latestState.engine?.place?.inGame);
+  const context = JSON.stringify([slotId, edition, accountKey, online]);
+  if (raidPicker?.context !== context) raidPicker = null;
+  if ($('panel-raid').hidden) return;
+  const opts = latestState.config.options || {};
+  const decks = latestState.engine?.decks || [];
+  const map = opts.raidBossDecks || {};
+  if (!raidPicker || refresh) {
+    const picker = raidPicker = { context, slotId, groups: [], chosen: null, loading: online, event: opts.raidCategory !== 'regular' };
+    if (online) {
+      Promise.resolve().then(() => window.helperApi.scanRaidBosses(slotId)).then(res => {
+        if (picker !== raidPicker) return;
+        if (!res?.ok || !Array.isArray(res.groups)) throw new Error(res?.error || '读取 Boss 列表失败');
+        picker.groups = res.groups;
+        if (!picker.groups.some(g => g.event === picker.event)) picker.event = !picker.event;
+      }).catch(err => { picker.error = err.message; }).finally(() => {
+        if (picker !== raidPicker) return;
+        picker.loading = false;
+        renderRaidPicker();
+      });
+    }
+  }
+  const p = raidPicker;
+  const signature = JSON.stringify([p.loading, p.event, p.chosen?.stages[0].key, decks, map, p.saving]);
+  if (p.signature === signature) return;
+  p.signature = signature;
+  const diff = $('raid-boss-diff');
+  const deck = $('raid-boss-deck-id');
+  const note = $('raid-boss-note');
+  const chosen = $('raid-boss-chosen');
+  const grid = $('raid-boss-grid');
+  $('btn-raid-boss-refresh').disabled = !online || p.loading || Boolean(p.saving);
+  $('raid-boss-picker').hidden = Boolean(p.chosen);
+  chosen.hidden = !p.chosen;
+  if (p.chosen) {
+    const source = p.chosen.event ? '活动' : '常驻';
+    chosen.replaceChildren(...bossLabel(p.chosen, p.chosen.name, `${source} · ${bossSubtitle(p.chosen)}`));
+  } else {
+    for (const event of [true, false]) {
+      const tab = $(event ? 'raid-boss-event' : 'raid-boss-regular');
+      const count = p.groups.filter(g => g.event === event).length;
+      tab.textContent = (event ? '活动' : '常驻') + ` · ${count}`;
+      tab.disabled = !count;
+      tab.setAttribute('aria-pressed', String(event === p.event));
+    }
+    grid.replaceChildren(...p.groups.filter(g => g.event === p.event).map(g => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'boss-choice';
+      btn.append(...bossLabel(g, g.name, bossSubtitle(g)));
+      btn.addEventListener('click', () => {
+        if (p !== raidPicker) return;
+        p.chosen = g;
+        renderRaidPicker();
+        diff.focus();
+      });
+      return btn;
+    }));
+  }
+  const stages = p.chosen?.stages || [];
+  const oldDiff = diff.value;
+  diff.replaceChildren();
+  if (stages.length !== 1) diff.add(new Option(stages.length ? '全部难度' : '选择难度', ''));
+  for (const st of stages) diff.add(new Option(st.label, st.key));
+  diff.value = stages.length === 1 ? stages[0].key : stages.some(s => s.key === oldDiff) ? oldDiff : '';
+  diff.disabled = stages.length < 2 || Boolean(p.saving);
+  const prevDeck = deck.value;
+  deck.replaceChildren(new Option('选择编队', ''));
+  for (const d of decks) deck.add(new Option(bossDeckLabel(d), String(d.id)));
+  deck.value = decks.some(d => String(d.id) === prevDeck) && p.chosen ? prevDeck : '';
+  deck.disabled = !p.chosen || !decks.length || Boolean(p.saving);
+  updateBossBindButton();
+  note.textContent = !online ? '进入游戏后即可选择 Boss 和编队' : p.loading ? '正在读取 Boss 列表…' :
+    p.error || (!p.groups.length ? '暂未读到 Boss，请打开游戏团体战页面后刷新列表' :
+      !decks.length ? '暂未读到出击编队，请先在游戏中编队' :
+      p.chosen ? '仅对所选难度生效，重复绑定可更换编队' : '选择 Boss 后，可为全部或单个难度指定编队');
+  const byKey = new Map();
+  for (const g of p.groups) for (const st of g.stages) byKey.set(st.key, { g, st });
+  $('raid-boss-deck-list').replaceChildren(...Object.entries(map).map(([key, id]) => {
+    const row = document.createElement('li');
+    const { g, st } = byKey.get(key) || {};
+    const d = decks.find(item => item.id === Number(id));
+    const title = g ? `${g.event ? '活动' : '常驻'} · ${g.name} · ${st.label}` :
+      key.replace(/^raid:event:/, '活动关卡 #').replace(/^raid:regular:/, '常驻关卡 #');
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ghost-btn danger-text';
+    del.textContent = '解绑';
+    del.disabled = Boolean(p.saving);
+    del.setAttribute('aria-label', `解绑 ${title}`);
+    del.addEventListener('click', () => saveBossBinding(p, [key], null));
+    row.append(...bossLabel(g, title, d ? bossDeckLabel(d) : `编队 #${id}`), del);
+    return row;
+  }));
+}
+
+function bossDeckLabel(d) {
+  return `${d.name || '编队'}${d.isDefault ? '（默认）' : ''} · ${d.group ? '第' + d.group + '组 ' : ''}#${d.id}`;
+}
+
+function bossSubtitle(g) {
+  return [g.attr && g.attr !== '无' ? g.attr : '', g.stages.length === 1 ? g.stages[0].label : `${g.stages.length} 个难度`].filter(Boolean).join(' · ');
+}
+
+function bossLabel(group, title, subtitle) {
+  const face = document.createElement('span');
+  face.className = 'boss-face';
+  face.dataset.attr = group?.attr || '';
+  face.setAttribute('aria-hidden', 'true');
+  const img = document.createElement('img');
+  img.alt = '';
+  const fallback = document.createElement('i');
+  img.addEventListener('error', () => { img.hidden = true; fallback.hidden = false; });
+  face.append(img, fallback);
+  loadRingAvatar(img, fallback, group?.iconUrl);
+  const info = document.createElement('span');
+  info.className = 'boss-info';
+  info.title = `${title} · ${subtitle}`;
+  const name = document.createElement('strong');
+  name.textContent = title;
+  const line = document.createElement('small');
+  line.textContent = subtitle;
+  info.append(name, line);
+  return [face, info];
+}
+
+function updateBossBindButton() {
+  const id = Number($('raid-boss-deck-id').value);
+  $('btn-raid-boss-bind').disabled = !raidPicker?.chosen || Boolean(raidPicker.saving) ||
+    !latestState.engine?.decks?.some(d => d.id === id);
+}
+
+async function saveBossBinding(p, keys, id) {
+  if (!p || p !== raidPicker || p.saving || !keys.length) return;
+  const next = { ...latestState.config.options.raidBossDecks };
+  for (const key of keys) {
+    if (id === null) delete next[key];
+    else next[key] = id;
+  }
+  p.saving = true;
+  renderRaidPicker();
+  let message;
+  try {
+    await window.helperApi.updateConfig({ slotId: p.slotId, options: { raidBossDecks: next } });
+    message = id === null ? '已解除绑定' : `已绑定 ${keys.length} 个难度，自发和救援时优先使用该编队`;
+  } catch {
+    message = '绑定设置保存失败，请重试';
+  } finally {
+    p.saving = false;
+    if (p === raidPicker) {
+      renderRaidPicker();
+      $('raid-boss-note').textContent = message;
+    }
+  }
+}
+
+$('btn-raid-boss-refresh')?.addEventListener('click', () => renderRaidPicker(true));
+for (const event of [true, false]) {
+  $(event ? 'raid-boss-event' : 'raid-boss-regular')?.addEventListener('click', () => {
+    if (!raidPicker) return;
+    raidPicker.event = event;
+    renderRaidPicker();
   });
 }
+$('raid-boss-chosen')?.addEventListener('click', () => {
+  if (!raidPicker) return;
+  raidPicker.chosen = null;
+  renderRaidPicker();
+});
+$('raid-boss-deck-id')?.addEventListener('change', updateBossBindButton);
+$('btn-raid-boss-bind')?.addEventListener('click', () => {
+  const id = Number($('raid-boss-deck-id').value);
+  if (!raidPicker?.chosen || !latestState.engine?.decks?.some(d => d.id === id)) return;
+  const diff = $('raid-boss-diff').value;
+  const keys = raidPicker.chosen.stages.filter(s => !diff || s.key === diff).map(s => s.key);
+  return saveBossBinding(raidPicker, keys, id);
+});
 
 // Custom Glossary / Translation Correction & Original/Translated Toggle
 if ($('btn-cn-toggle-orig')) {

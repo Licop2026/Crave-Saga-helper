@@ -2910,8 +2910,62 @@ body.mini-mode .sidebar {
 }
 
 .boss-deck-box {
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
+
+.boss-head, .boss-choice, #raid-boss-deck-list li {
+  display: flex; gap: 8px; align-items: center; min-width: 0;
+}
+.boss-head { justify-content: space-between; margin-bottom: 7px; font-size: 12px; }
+.boss-deck-box .ghost-btn { padding: 5px 8px; font-size: 11px; white-space: nowrap; }
+.boss-tabs { display: flex; gap: 4px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.boss-tabs button {
+  flex: 1; background: transparent; color: var(--ink-secondary); border: 0; padding: 5px;
+  font-size: 11px; font-weight: 600; border-radius: 5px;
+}
+.boss-tabs [aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+#raid-boss-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px;
+  max-height: 172px; overflow-y: auto; margin-top: 6px; overscroll-behavior: contain;
+}
+.boss-choice {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  padding: 6px; border-radius: 8px; width: 100%; text-align: left; gap: 6px;
+}
+#raid-boss-grid .boss-choice:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.boss-choice:hover, .boss-choice:focus-visible { background: var(--accent-soft); border-color: var(--accent); }
+#raid-boss-chosen { background: var(--accent-soft); border-color: var(--accent-line); }
+#raid-boss-chosen::after { content: '更换 ▾'; color: var(--ink-secondary); font-size: 11px; }
+.boss-face {
+  flex: 0 0 36px; height: 36px; display: grid; place-items: center;
+  overflow: hidden; border-radius: 7px; color: var(--gold); background: var(--gold-soft);
+}
+.boss-face[data-attr="火"] { color: #ce5344; background: #ffe7e0; }
+.boss-face[data-attr="水"] { color: #3779b7; background: #deefff; }
+.boss-face[data-attr="风"] { color: #248564; background: #dbf4e7; }
+.boss-face[data-attr="暗"] { color: #8856b4; background: #f1e5ff; }
+.boss-face img { width: 36px; height: 36px; object-fit: cover; object-position: 50% 22%; }
+.boss-face i {
+  width: 25px; height: 25px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M2 2l8 7 6-5 6 5 8-7-2 11-4 3-1 8-7 6-7-6-1-8-4-3zM9 14l6 3-1 2-4-1zm14 0-6 3 1 2 4-1zM12 23l4-2 4 2-4 3z'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.boss-info { flex: 1; min-width: 0; }
+.boss-info strong, .boss-info small {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.55;
+}
+.boss-choice .boss-info strong {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+}
+.boss-info small { font-size: 10.5px; color: var(--ink-secondary); }
+.boss-actions { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr) auto; gap: 5px; margin-top: 7px; }
+.boss-actions select { min-width: 0; padding: 0 4px; text-overflow: ellipsis; }
+#btn-raid-boss-bind { height: 31px; }
+#btn-raid-boss-bind:enabled { background: var(--accent); color: var(--surface); }
+#raid-boss-note { color: var(--ink-secondary); font-size: 11px; line-height: 1.55; margin-top: 6px; }
+#raid-boss-deck-list { margin: 0; padding: 0; list-style: none; max-height: 174px; overflow-y: auto; }
+#raid-boss-deck-list li { padding-top: 7px; margin-top: 7px; border-top: 1px solid var(--border); }

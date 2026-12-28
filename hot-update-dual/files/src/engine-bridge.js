@@ -3316,7 +3316,80 @@
     return 0;
   }
 
-  function pickDeckForBattle(core, stageModel, deckStrategy = 'counter', fixedDeckId = 0, isRaidHost = false, bossDecks = null) {
+  function raidBindingKey(event, id) {
+    return `raid:${event ? 'event' : 'regular'}:${id}`;
+  }
+
+  // Read only the client's loaded masters. Opening the picker never enters a room.
+  function getRaidBossCatalog() {
+    const core = getCore();
+    if (!core.ready || !core.basic) throw new Error('请先登录并进入游戏');
+    const { dao, GameConst } = core;
+    const date = req('DateTimeUtils');
+    const now = safeCall(date, 'getCurrentDate', null);
+    const icons = createAssetIconResolver(core);
+    const groups = new Map();
+    const seen = new Set();
+    const labels = { 10: 'EASY', 20: 'NORMAL', 30: 'HARD', 40: 'EXTRA', 41: 'EX+', 50: 'HELL', 60: 'ULTRA' };
+    const events = GameConst.EVENT_TYPE ? getActiveRaidEvents(core) : [];
+    for (const event of [true, false]) {
+      const utils = req(event ? 'EventRaidUtils' : 'RaidUtils');
+      const prefix = event ? 'EventRaid' : 'Raid';
+      const loaded = safeCall(utils, 'getRaidStageMasters', []);
+      const stages = loaded?.length ? loaded : dao[prefix + 'StageMasters'] || [];
+      const enemies = new Map();
+      for (const row of dao[prefix + 'EnemyGroupMasters'] || []) {
+        const groupId = Number(safeCall(row, 'getEnemyGroupId', 0));
+        if (groupId && (!enemies.has(groupId) || safeCall(row, 'getIsBoss', false))) enemies.set(groupId, row);
+      }
+      const bosses = new Map();
+      for (const wave of dao[prefix + 'WaveMasters'] || []) {
+        const enemy = enemies.get(Number(safeCall(wave, 'getEnemyGroupId', 0)));
+        const id = Number(safeCall(wave, 'getStageId', 0));
+        if (enemy && (!bosses.has(id) || safeCall(enemy, 'getIsBoss', false))) bosses.set(id, enemy);
+      }
+      for (const st of stages) {
+        const id = Number(safeCall(st, 'getStageId', 0));
+        const key = raidBindingKey(event, id);
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(key)) continue;
+        const world = Number(safeCall(st, 'getWorldId', 0));
+        const eventId = Number(safeCall(st, 'getEventId', 0));
+        const ev = event && events.find(e => eventId ? Number(e.getEventId()) === eventId : world && Number(e.getWorldId()) === world);
+        if (event && !ev) continue;
+        try {
+          if (event && utils?.isOpenArea && st.getAreaId && !utils.isOpenArea(st.getAreaId())) continue;
+          if (!event && now != null && date?.isDateInRange && st.getFromDate && st.getToDate &&
+              !date.isDateInRange(now, st.getFromDate(), st.getToDate())) continue;
+        } catch { continue; }
+        const enemy = bosses.get(id);
+        const enemyId = Number(safeCall(enemy, 'getEnemyId', 0) || safeCall(st, 'getBossEnemyId', 0));
+        let attr = Number(safeCall(enemy, 'getAttribute', 0) || safeCall(st, 'getAttribute', 0));
+        if (!attr && utils?.getAttributeByStageId) {
+          try { attr = Number(utils.getAttributeByStageId(id)); } catch {}
+        }
+        const difficulty = Number(safeCall(st, 'getDifficulty', 0));
+        const label = GameConst.RAID_DIFFICULTY_LABEL?.[difficulty] || labels[difficulty] || `关卡 #${id}`;
+        const raw = String(safeCall(st, 'getName', '') || safeCall(ev, 'getName', '') || `Boss #${id}`);
+        const name = raw.replace(/\s*[（(【\[\s·-]+(?:EASY|NORMAL|HARD|EXTRA|EX\+|HELL|ULTRA)[】）)\]]?$/i, '').trim() || raw;
+        const groupKey = JSON.stringify([event ? ev.getEventId() : 'regular', world, name, attr]);
+        if (!groups.has(groupKey)) groups.set(groupKey, {
+          name, event, attr: ATTR_NAMES[attr] || '', iconUrl: '', stages: [],
+        });
+        const group = groups.get(groupKey);
+        if (!group.iconUrl && enemyId > 0) group.iconUrl = icons.enemyIcon(enemyId);
+        group.stages.push({ key, id, difficulty, label });
+        seen.add(key);
+      }
+    }
+    for (const group of groups.values()) {
+      group.stages.sort((a, b) => a.difficulty - b.difficulty || a.id - b.id);
+      const repeated = new Set(group.stages.filter((s, i, all) => all.some(t => t !== s && t.label === s.label)).map(s => s.label));
+      for (const st of group.stages) if (repeated.has(st.label)) st.label += ` #${st.id}`;
+    }
+    return [...groups.values()];
+  }
+
+  function pickDeckForBattle(core, stageModel, deckStrategy = 'counter', fixedDeckId = 0, isRaidHost = false, bossDecks = null, raid = null) {
     const { GameConst, basic, dao } = core;
     const DeckUtils = req('DeckUtils');
     const fallbackId =
@@ -3343,17 +3416,21 @@
     const counterAttr = (GameConst.WEAKNESS_ATTRIBUTE && GameConst.WEAKNESS_ATTRIBUTE[enemyAttr]) || 0;
 
     if (bossDecks && typeof bossDecks === 'object') {
-      const stageIdKey = stageModel && typeof stageModel.getStageId === 'function' ? String(stageModel.getStageId()) : '';
-      const stageName = (stageModel && typeof stageModel.getName === 'function' ? String(stageModel.getName() || '') : '').toLowerCase();
+      const stageIdKey = String(raid?.id || safeCall(stageModel, 'getStageId', '') || stageModel?.stageId || '');
+      const scopedKey = raid && raidBindingKey(raid.event, stageIdKey);
+      const stageName = String(safeCall(stageModel, 'getName', '') || safeCall(raid?.master, 'getName', '')).toLowerCase();
       const attrKey = enemyAttr ? `attr:${enemyAttr}` : '';
       let mappedDeckId = 0;
       let matchedKey = '';
-      if (stageIdKey && Number(bossDecks[stageIdKey]) > 0) {
+      if (scopedKey && Number(bossDecks[scopedKey]) > 0) {
+        mappedDeckId = Number(bossDecks[scopedKey]);
+        matchedKey = scopedKey;
+      } else if (stageIdKey && Number(bossDecks[stageIdKey]) > 0) {
         mappedDeckId = Number(bossDecks[stageIdKey]);
         matchedKey = stageIdKey;
       } else if (stageName) {
         for (const [k, v] of Object.entries(bossDecks)) {
-          if (!k || k.startsWith('attr:') || !(Number(v) > 0)) continue;
+          if (!k || /^(?:attr:|raid:|\d+$)/.test(k) || !(Number(v) > 0)) continue;
           if (stageName.includes(String(k).trim().toLowerCase())) {
             mappedDeckId = Number(v);
             matchedKey = k;
@@ -3773,10 +3850,35 @@
         if (options.raidAutoRescue !== false && typeof BattleMenuAction?.sendRescue === 'function' && !raid.rescueSent) {
           raid.rescueSent = true;
           const scope = options.raidRescueScope || 'all';
-          await withTimeout(new Promise(resolve => BattleMenuAction.sendRescue(bSys,
-            scope === 'all', scope === 'all' || scope === 'friend', scope === 'all' || scope === 'guild', resolve)),
-            12000, 'RAID 全灭求援');
-          assertRaidPage();
+          const DateTimeUtils = req('DateTimeUtils');
+          const nowDate = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+            ? DateTimeUtils.getCurrentDate()
+            : null;
+          const saveData = bSys.battleLoader && typeof bSys.battleLoader.getSaveData === 'function'
+            ? bSys.battleLoader.getSaveData()
+            : null;
+          const isReadyDate = (coolDate) => {
+            if (!coolDate) return true;
+            if (!nowDate) return false;
+            return coolDate <= nowDate;
+          };
+          const joinedGuild = Boolean(
+            core.basic && typeof core.basic.getIsJoinedGuild === 'function'
+              ? core.basic.getIsJoinedGuild()
+              : true
+          );
+          const canAll = scope === 'all' && isReadyDate(saveData && saveData.enableSendRescueToAllDate);
+          const canFriend = (scope === 'all' || scope === 'friend') && isReadyDate(saveData && saveData.enableSendRescueToFriendDate);
+          const canGuild = (scope === 'all' || scope === 'guild') && joinedGuild && isReadyDate(saveData && saveData.enableSendRescueToGuildDate);
+          const hasSession = !core.dao || Boolean(core.dao.BattleSession);
+          if (hasSession && (canAll || canFriend || canGuild)) {
+            await withTimeout(
+              new Promise((resolve) => BattleMenuAction.sendRescue(bSys, canAll, canFriend, canGuild, resolve)),
+              12000,
+              'RAID 全灭求援'
+            );
+            assertRaidPage();
+          }
         }
         return suspendRaidOnce(raid, battleType, stageModel, isEventRaidBattle,
           { state: 'suspended_wipe', turn: bSys.totalTurnCount || 1 });
@@ -4414,13 +4516,20 @@
     const curPlace = getCurrentPlace(core);
     const R = SceneConst.ROOT_NAME;
     const W = SceneConst.WINDOW_NO;
+    let transitionedLobby = false;
     if (isEventRaid) {
       const evId = activeRaidEvents[0].getEventId();
       if (curPlace.key !== R.EVENT && curPlace.key !== R.BATTLE) {
         await safeSceneTransition(R.EVENT, W.EVENT.RAID_RESCUE, true, { eventId: evId });
+        transitionedLobby = true;
       }
     } else if (curPlace.key !== R.RAID && curPlace.key !== R.BATTLE) {
       await safeSceneTransition(R.RAID, W.RAID.RAID_RESCUE, true);
+      transitionedLobby = true;
+    }
+    if (transitionedLobby && !stopRequested) {
+      // Wait for RaidRescueWindow.onLoad initial getList() to settle so our getList() does not collide
+      await sleep(750);
     }
     if (stopRequested) {
       return { action: 'stopped', summary: '已按请求停止 RAID 扫描' };
@@ -4694,7 +4803,8 @@
           return withSpent({ action: 'retry_claim', summary: '检测到新的未领取 RAID 结果，立即结算…' });
         }
 
-        const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false, options && options.raidBossDecks);
+        const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false, options.raidBossDecks,
+          { id: room.stageId, event: isEventRaid, master: sm });
         const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
         const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], friendAttr);
         if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) {
@@ -4920,7 +5030,8 @@
         }
       }
 
-      const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true, options && options.raidBossDecks);
+      const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true, options.raidBossDecks,
+        { id: stageId, event: isEventRaid, master: sm });
       const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
       const friendChoice = pickBestFriendSummon(stageDetail.friends || [], friendAttr);
       if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) continue;
@@ -5678,6 +5789,10 @@
       return first ? `${hostUrl}${String(first).replace(/^\/+/, '')}` : '';
     };
     return {
+      enemyIcon: (id) => resolveUrl(
+        ...(iconConst.ENEMY ? [`${iconConst.ENEMY}${id}.png`] : []),
+        `${ResourceConstants?.ILLUSTRATION?.ENEMY || 'image/enemy/stand/'}${id}.png`
+      ),
       charIcon: (charId) => (charId ? resolveUrl(`${charPrefix}${charId}.png`) : ''),
     };
   }
@@ -12601,6 +12716,7 @@
     findWikiDrops,
     previewWikiUpgrade,
     previewWikiBreakthrough,
+    getRaidBossCatalog,
     getWeaponQuestOverview,
     runWeaponQuestFarm,
     exportMasterTextById,

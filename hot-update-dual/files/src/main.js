@@ -184,7 +184,7 @@ const DEFAULT_OPTIONS = {
   raidMaxApPotions: 3,
   raidMaxDurationMin: 0, // 0 = unlimited; stop RAID loop after N minutes
   raidMaxConsecutiveLosses: 0, // 0 = unlimited; stop RAID loop after N consecutive losses/wipes
-  raidBossDecks: {}, // { [bossNameOrStageIdOrAttr]: deckId }
+  raidBossDecks: {}, // raid:event:<id> / raid:regular:<id> or legacy name, stage ID, attr:<n>
 
   // Unified per-run consumption caps (0 = follow individual module limit)
   runMaxApPotions: 0,
@@ -2273,7 +2273,7 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-const READONLY_ENGINE_EXPR_RE = /\b(?:getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
+const READONLY_ENGINE_EXPR_RE = /\b(?:getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -6137,6 +6137,22 @@ async function refreshWeaponOverview(target) {
   pushState();
   return overview;
 }
+
+ipcMain.handle('helper:scan-raid-bosses', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId);
+  const slot = slots[target];
+  const edition = getSlotEdition(target);
+  const epoch = slot.cacheEpoch;
+  try {
+    const groups = await execInEngine(target, 'window.__CS_HELPER__.getRaidBossCatalog()');
+    if (target !== normalizeSlotId() || epoch !== slot.cacheEpoch || edition !== getSlotEdition(target)) {
+      return { ok: false, error: '账号或区服已切换，请刷新 Boss 列表' };
+    }
+    return { ok: true, groups };
+  } catch (err) {
+    return { ok: false, error: err.message || '读取 Boss 列表失败' };
+  }
+});
 
 ipcMain.handle('helper:scan-weapon-quests', async (_event, slotId) => {
   const target = normalizeSlotId(slotId);
