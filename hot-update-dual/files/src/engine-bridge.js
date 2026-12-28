@@ -490,6 +490,8 @@
       while (!stopRequested && owned > 0 && curAp < minApNeeded && usedTotal < maxAllowed && curAp < GameConst.MAX_AP - 80) {
         const beforeOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
         const beforeAp = curAp;
+        const blocked = getBlockedBattleStateReason();
+        if (blocked) throw new Error(blocked);
         const useRes = await withTimeout(callCb(itemService.use, itemService, itemId, 1, 0), 12000, '使用体力回复药');
         const afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
         const afterAp = UserUtils.getUserBasicData().getCurrentStamina();
@@ -566,6 +568,8 @@
         if (batch <= 0) break;
         const beforeOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
         const beforeBp = curBp;
+        const blocked = getBlockedBattleStateReason();
+        if (blocked) throw new Error(blocked);
         const useRes = await withTimeout(callCb(itemService.use, itemService, itemId, batch, 0), 12000, '使用救援BP回复药');
         const afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
         const afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
@@ -1678,6 +1682,7 @@
       }
       await sleep(220);
     }
+    if (stopRequested) throw new Error('已按请求停止等待场景切换');
     const finalCore = getCore();
     const finalFatal = detectFatalTitlePopup(finalCore);
     if (finalFatal) {
@@ -2386,6 +2391,8 @@
     let spentApConfirmed = 0;
     const confirmedNotes = [];
     if (typeof questService.bulkSkipBattle === 'function') {
+      const block = getBlockedBattleStateReason();
+      if (block) return { status: 'stopped', summary: block, apPotionsUsed, ticketsSpent: 0 };
       let bulkRes;
       try {
         bulkRes = await withTimeout(
@@ -3654,14 +3661,14 @@
   }
 
   function getBlockedBattleStateReason(core = getCore()) {
-    if (!core || !core.ready) return '游戏引擎未就绪，已停止后续操作';
+    if (!core?.ready || !core.basic || !getCurrentPlace(core).inGame) return '游戏画面或账号未就绪，已停止后续操作';
     const fatal = detectFatalTitlePopup(core);
     if (fatal) return fatal.text;
-    if (hasResumableBattleSession(core)) {
+    if (!raidSessionReleased(core)) {
       return '检测到游戏内存在未结束的战斗会话，请先在游戏内继续或结算后再执行（避免触发数据不一致）';
     }
     const battleRoot = core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE;
-    if (battleRoot && getCurrentPlace(core).key === battleRoot) {
+    if (getCurrentPlace(core).key === (battleRoot || 'BATTLE')) {
       return '当前仍处于战斗画面，请等待战斗结算完成后再继续';
     }
     if (core.sceneMgr && typeof core.sceneMgr.isDuringTransition === 'function' && core.sceneMgr.isDuringTransition()) {
@@ -4431,7 +4438,10 @@
         throw new Error(`启动关卡「${stageName}」失败，服务器未返回有效战斗数据`);
       }
 
-      const stoppedAfterSubmit = Boolean(stopRequested);
+      if (stopRequested) {
+        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: apNeeded,
+          apPotionsUsed, potionItems, summary: `关卡「${stageName}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
+      }
       const ButtonUtils = req('ButtonUtils');
       if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
         try { ButtonUtils.enableAllButtons(); } catch {}
@@ -4452,16 +4462,12 @@
 
       return {
         action: 'battle_started',
-        stoppedAfterSubmit,
         stageId,
         stageName,
         apCost: apNeeded,
         apPotionsUsed,
         potionItems,
         deckNote: deckChoice.note,
-        ...(stoppedAfterSubmit
-          ? { summary: `已按请求停止后续推图；本场关卡「${stageName}」已被服务器受理并进入战斗画面，请在游戏内接管或结算` }
-          : {}),
         friendName: friendChoice.friendName,
       };
     } catch (err) {
@@ -4911,6 +4917,8 @@
           return withSpent({ action: 'stopped', summary: '已按请求停止 RAID 救援' });
         }
 
+        const joinBlock = getBlockedBattleStateReason();
+        if (joinBlock) return withSpent({ action: 'blocked', summary: joinBlock });
         const joinRes = await withTimeout(
           new Promise((resolve, reject) => {
             try {
@@ -5133,6 +5141,8 @@
       if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) continue;
       if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
 
+      const hostBlock = getBlockedBattleStateReason();
+      if (hostBlock) return { action: 'blocked', summary: hostBlock };
       const appearRes = await withTimeout(
         new Promise((resolve, reject) => {
           try {
@@ -9085,6 +9095,10 @@
     if (!battleStage || battleStage === false) {
       throw new Error('启动武斗会战斗失败，服务器未返回关卡数据');
     }
+    if (stopRequested) {
+      return { action: 'stopped', lateAccepted: true, eventId: ev.eventId, stageId: stage.stageId,
+        summary: `武斗会「${stage.name}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
+    }
 
     if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
     if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
@@ -12032,7 +12046,7 @@
   }
 
   async function runTask(taskKey, options = {}) {
-    stopRequested = false;
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止，未提交新任务' };
     if (taskKey !== 'enter') {
       const caps = detectCapabilities(getCore());
       if (caps && caps[taskKey] && caps[taskKey].supported === false) {

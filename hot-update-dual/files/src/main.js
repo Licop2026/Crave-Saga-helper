@@ -936,6 +936,7 @@ async function pumpSlotTranslations(slotId) {
 }
 
 const configuredPartitions = new Set();
+const changingConnections = new Set();
 
 // Per-account runtime contexts (Slot 1 = 主号, Slot 2 = 副号, Slot 3 = 三号)
 const slots = {
@@ -1857,10 +1858,10 @@ async function applyProxyToSingleSession(targetSession, regionGroup = 'tw', anno
   if (announce) addLog('info', `${rgLabel}网络模式：跟随系统代理 / TUN`);
 }
 
-async function applyProxyToAllActiveSessions(announce = true) {
+async function applyProxyToAllActiveSessions(announce = true, affected = ALL_SLOTS) {
   const count = getSlotCount();
   const announcedRegions = new Set();
-  for (const sid of ALL_SLOTS) {
+  for (const sid of affected) {
     const part = getSlotPartition(sid);
     const rg = getSlotRegion(sid);
     if (sid === 1 || configuredPartitions.has(part) || slots[sid].view || count >= sid) {
@@ -2273,7 +2274,7 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-const READONLY_ENGINE_EXPR_RE = /\b(?:getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -2290,15 +2291,17 @@ async function execInEngine(slotId, expression, beforeDispatch) {
   }
   await ensureEngineBridgeInjected(frame);
   checkStop();
-  if (rs && rs.running && rs.accountFingerprint && !isReadonly) {
+  const entering = /^window\.__CS_HELPER__\.ensureInGame\(/.test(expression);
+  if (rs?.running && !isReadonly && (!entering || rs.accountFingerprint)) {
     const liveId = await frame
       .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.getAccountIdentity ? window.__CS_HELPER__.getAccountIdentity() : null', true)
       .catch(() => null);
-    const liveFp = liveId && liveId.accountFingerprint ? String(liveId.accountFingerprint) : '';
+    const liveFp = liveId?.ready === true && typeof liveId.accountFingerprint === 'string' ? liveId.accountFingerprint.trim() : '';
     if (!liveFp) {
       stopSlotRunInternal(slotId, '执行前无法确认当前账号身份');
       throw new Error('执行前无法确认当前账号身份，已暂停操作以防跨号误操作');
     }
+    if (!rs.accountFingerprint) rs.accountFingerprint = liveFp;
     if (liveFp !== rs.accountFingerprint) {
       stopSlotRunInternal(slotId, '执行中检测到账号切换');
       throw new Error('执行中检测到账号已切换，已立即拦截并停止当前任务');
@@ -2722,7 +2725,8 @@ const DAILY_SEQUENCE = [
 function beginSlotRun(slotId, mode, progressText = '') {
   const ctx = slots[slotId];
   const rs = ctx.runningState;
-  if (rs.running) {
+  if (changingConnections.has(slotId)) throw new Error('正在切换连接，请等待完成后再启动任务');
+  if (rs.running || rs.stopping) {
     throw new Error(`账号 ${slotId} 已有自动化任务正在执行中，请等待完成或先点击「停止」。`);
   }
   const runToken = (ctx.runSeq || 0) + 1;
@@ -3418,6 +3422,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         break;
       }
 
+      if (step.lateAccepted || (rs.stopping && step.action === 'battle_started')) {
+        addLog('warn', step.summary || '开战已受理，请在游戏内接管或结算', slotId);
+        return;
+      }
       if (step.action === 'stopped') {
         addLog('warn', `已按请求停止推图（本次已通关 ${stagesCleared} 关，读完 ${storiesRead} 篇剧情）`, slotId);
         break;
@@ -3968,6 +3976,10 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
         addLog('skip', (step && step.summary) || '当前没有可挑战的武斗会场次', slotId);
         break;
       }
+      if (step.lateAccepted || (rs.stopping && step.action === 'battle_started')) {
+        addLog('warn', step.summary || '开战已受理，请在游戏内接管或结算', slotId);
+        return;
+      }
       if (step.action === 'stopped') {
         addLog('warn', step.summary || `已按请求停止武斗会挑战（已完成 ${doneCount} 场）`, slotId);
         break;
@@ -4495,6 +4507,7 @@ ipcMain.handle('helper:close-slot', (_event, slotId) => {
 });
 
 ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
+  const affectedSlots = [];
   let entryChanged = false;
   let jpProxyChanged = false;
   let twProxyChanged = false;
@@ -4532,10 +4545,12 @@ ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
     const affectedBusy = [];
     for (const sid of ALL_SLOTS) {
       const rs = slots[sid] && slots[sid].runningState;
-      if (!rs || (!rs.running && !rs.stopping)) continue;
       const rg = getSlotRegion(sid);
       const affected = (rg === 'jp' && willChangeJp) || (rg === 'tw' && (willChangeTw || willChangeEntry));
-      if (affected) affectedBusy.push(`账号 ${sid}（${rs.stopping ? '等待结算停止' : (rs.currentTask || rs.mode || '任务执行中')}）`);
+      if (!affected) continue;
+      affectedSlots.push(sid);
+      if (changingConnections.has(sid)) affectedBusy.push('账号 ' + sid + ' 正在切换连接');
+      if (rs?.running || rs?.stopping) affectedBusy.push(`账号 ${sid}（${rs.stopping ? '等待结算停止' : (rs.currentTask || rs.mode || '任务执行中')}）`);
     }
     if (affectedBusy.length > 0) {
       const msg = `已暂缓应用代理或入口变更：受影响的 ${affectedBusy.join('、')} 尚未完成，请等待停止结算后再应用`;
@@ -4595,25 +4610,28 @@ ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
     }
     saveConfig();
   }
-  await applyProxyToAllActiveSessions(true);
-  if (entryChanged) {
-    addLog('success', `已更新台服镜像地址为 ${config.twEntryUrl}`);
-  }
-  for (const slotId of ALL_SLOTS) {
-    const v = slots[slotId].view;
-    if (v && !v.webContents.isDestroyed()) {
-      const region = getSlotRegion(slotId);
-      if (entryChanged && region === 'tw') {
-        slots[slotId].detectedGameFrameUrl = '';
-        slots[slotId].i18nFrameRef = null;
-        v.webContents.loadURL(getGameEntryUrl(slotId));
-      } else if ((region === 'tw' && twProxyChanged) || (region === 'jp' && jpProxyChanged)) {
-        v.webContents.reload();
+  return withConnectionChange(affectedSlots, async () => {
+    await applyProxyToAllActiveSessions(true, affectedSlots);
+    if (entryChanged) {
+      addLog('success', `已更新台服镜像地址为 ${config.twEntryUrl}`);
+    }
+    for (const slotId of ALL_SLOTS) {
+      const v = slots[slotId].view;
+      if (v && !v.webContents.isDestroyed()) {
+        const region = getSlotRegion(slotId);
+        if (entryChanged && region === 'tw') {
+          slots[slotId].detectedGameFrameUrl = '';
+          slots[slotId].i18nFrameRef = null;
+          v.webContents.loadURL(getGameEntryUrl(slotId));
+        } else if ((region === 'tw' && twProxyChanged) || (region === 'jp' && jpProxyChanged)) {
+          v.webContents.reload();
+        }
       }
     }
-  }
-  pushState();
-  return buildPublicState();
+    pushState();
+    return buildPublicState();
+  });
+
 });
 
 ipcMain.handle('helper:test-mirrors', async () => {
@@ -4785,6 +4803,8 @@ ipcMain.handle('helper:import-config', async () => {
       if (typeof src.muted === 'boolean') dst.muted = src.muted;
     }
 
+    const busy = ALL_SLOTS.map(id => getSlotBusyBlockReason(id, '导入配置')).find(Boolean);
+    if (busy) return { ok: false, blocked: true, error: busy };
     // Atomic commit: only replace active config after full validation and disk persistence succeed
     config = nextConfig;
     if (!saveConfig()) {
@@ -4958,7 +4978,17 @@ ipcMain.handle('helper:run-diagnostics', async (_event, slotId) => {
   }
 });
 
+async function withConnectionChange(ids, change) {
+  for (const id of ids) changingConnections.add(id);
+  try {
+    return await change();
+  } finally {
+    for (const id of ids) changingConnections.delete(id);
+  }
+}
+
 function getSlotBusyBlockReason(slotId, actionLabel = '刷新画面') {
+  if (changingConnections.has(slotId)) return '正在切换连接，请稍后再试';
   const rs = slots[slotId] && slots[slotId].runningState;
   if (rs && (rs.running || rs.stopping)) {
     return `已拦截${actionLabel}：账号 ${slotId} ${rs.stopping ? '正在等待在途结算停止' : `正在执行 ${rs.currentTask || rs.mode || '任务'}`}，请先停止并等待结算完成`;
@@ -4975,18 +5005,24 @@ ipcMain.handle('helper:reload-game', async (_event, slotId) => {
   }
   const v = slots[target].view;
   if (v && !v.webContents.isDestroyed()) {
-    const rg = getSlotRegion(target);
-    if (getRegionProxyConfig(rg).mode === 'auto') {
-      await applyProxyToSingleSession(session.fromPartition(getSlotPartition(target)), rg, false);
-    }
-    addLog('info', '正在刷新游戏窗口…', target);
-    v.webContents.reload();
+    return withConnectionChange([target], async () => {
+      const rg = getSlotRegion(target);
+      if (getRegionProxyConfig(rg).mode === 'auto') {
+        await applyProxyToSingleSession(session.fromPartition(getSlotPartition(target)), rg, false);
+      }
+      addLog('info', '正在刷新游戏窗口…', target);
+      if (slots[target].view !== v || v.webContents.isDestroyed()) return false;
+      v.webContents.reload();
+      return true;
+    });
   }
   return true;
 });
 
 ipcMain.handle('helper:go-dmm-entry', (_event, slotId) => {
   const target = normalizeSlotId(slotId);
+  const busy = getSlotBusyBlockReason(target, '切换游戏页面');
+  if (busy) return { ok: false, blocked: true, error: busy };
   const v = slots[target].view;
   if (v && !v.webContents.isDestroyed()) {
     addLog('info', `正在打开《神绊的导师》${getEditionLabel(target)}入口…`, target);
@@ -4997,6 +5033,8 @@ ipcMain.handle('helper:go-dmm-entry', (_event, slotId) => {
 
 ipcMain.handle('helper:go-dmm-login', (_event, slotId) => {
   const target = normalizeSlotId(slotId);
+  const busy = getSlotBusyBlockReason(target, '切换游戏页面');
+  if (busy) return { ok: false, blocked: true, error: busy };
   const v = slots[target].view;
   if (v && !v.webContents.isDestroyed()) {
     addLog('info', `正在打开 ${getEditionLabel(target)} 登录页…`, target);
@@ -5011,28 +5049,29 @@ ipcMain.handle('helper:logout-relogin', async (_event, slotId, edition) => {
     return { ok: false, error: '账号或区服已变更，请重新确认退出' };
   }
   const ctx = slots[target];
-  if (ctx.runningState.running) {
-    ctx.runningState.stopping = true;
-  }
-  try {
-    const slotSession = session.fromPartition(getSlotPartition(target));
-    await slotSession.clearStorageData({
-      storages: ['cookies', 'localstorage', 'sessionstorage', 'indexdb', 'cachestorage'],
-    });
-    await slotSession.clearAuthCache().catch(() => {});
-    ctx.engine = makeEmptySnapshot(`账号 ${target} 已退出登录，请在左侧重新登录账号`);
-    resetSlotModuleCaches(target);
-    ctx.i18nFrameRef = null;
-    if (ctx.view && !ctx.view.webContents.isDestroyed()) {
-      ctx.view.webContents.loadURL(getGameLoginUrl(target));
+  const busy = getSlotBusyBlockReason(target, '退出登录');
+  if (busy) return { ok: false, blocked: true, error: busy };
+  return withConnectionChange([target], async () => {
+    try {
+      const slotSession = session.fromPartition(getSlotPartition(target));
+      await slotSession.clearStorageData({
+        storages: ['cookies', 'localstorage', 'sessionstorage', 'indexdb', 'cachestorage'],
+      });
+      await slotSession.clearAuthCache().catch(() => {});
+      ctx.engine = makeEmptySnapshot(`账号 ${target} 已退出登录，请在左侧重新登录账号`);
+      resetSlotModuleCaches(target);
+      ctx.i18nFrameRef = null;
+      if (ctx.view && !ctx.view.webContents.isDestroyed()) {
+        ctx.view.webContents.loadURL(getGameLoginUrl(target));
+      }
+      addLog('warn', `已清除账号 ${target} 当前区服的独立登录态（不影响其他账号或另一区服），已跳转至 ${getEditionLabel(target)} 登录页`, target);
+      pushState();
+      return { ok: true };
+    } catch (err) {
+      addLog('error', `退出账号 ${target} 登录失败：${err.message || err}`, target);
+      return { ok: false, error: err.message || String(err) };
     }
-    addLog('warn', `已清除账号 ${target} 当前区服的独立登录态（不影响其他账号或另一区服），已跳转至 ${getEditionLabel(target)} 登录页`, target);
-    pushState();
-    return { ok: true };
-  } catch (err) {
-    addLog('error', `退出账号 ${target} 登录失败：${err.message || err}`, target);
-    return { ok: false, error: err.message || String(err) };
-  }
+  });
 });
 
 ipcMain.handle('helper:toggle-mute', (_event, slotId) => {

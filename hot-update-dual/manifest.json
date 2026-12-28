@@ -1,18 +1,17 @@
 {
   "region": "dual",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T03:09:42.062Z",
+  "publishedAt": "2026-12-28T03:22:26.508Z",
   "notes": [
-    "修复 v1.1.7 状态安全复核全部 4 项 P0 与 4 项 P1 问题：1. 场景切换等待超时明确中止，不再静默放行",
-    "2. 日常/成长/活动/武器/武斗会全部扫荡入口与推图/武斗会开战前再次核验未结战斗会话与场景，防止异步期间出现战斗导致数据不一致",
-    "3. 修正致命弹窗空白字符正则并补齐简繁日登录失效/维护文案",
-    "4. 补齐提交后停止区分、运行中禁止刷新窗口或重载受影响代理窗口，以及执行前账号身份读取失败熔断保护"
+    "深度安全验收与边界封堵：1. 补齐补药/日常批量扫荡提交前战斗会话复查与 runTask 停止态保护",
+    "2. 开战迟到回包后不再擅自开启全自动战斗，保留已受理关卡供用户接管",
+    "3. 补齐登录页/入口页/退出登录运行中拦截与连接切换锁，代理变更仅作用于受影响区服，执行前账号身份读取失败严格熔断"
   ],
   "files": {
     "package.json": {
-      "sha256": "0a751934213e28f33c290366fec55e7988547354481650f7cc3802d9769c15b6",
+      "sha256": "5a5b3fdcf94f083cf48d0bf9c56fbee02662869e4caaa9eae85e69ecffd9eca8",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -24,16 +23,16 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "d84319b7b90f9964949bce095a354386e28a5e8ef6b868c50479e348fd9d3262",
-      "size": 566737
+      "sha256": "ca615f9b107f2ec6d4cd7c91dfa4da8909ba8db6d97c29494e41ce592c19f890",
+      "size": 567788
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "e0102a33085afef6e545973f25f36b8a3d9694922bd4ec6c75d994da5ab81d3a",
-      "size": 269577
+      "sha256": "beedcdb3b56d667f6dabd2a4d570531d6039a5f113ea4494cd4d955dbff61a7a",
+      "size": 271761
     },
     "src/preload.js": {
       "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
@@ -48,7 +47,7 @@
       "size": 174331
     },
     "src/renderer/index.html": {
-      "sha256": "7824afa405482f2f8a3c7c83f2d31dbd503ccf43b7ffcce5049965396c46ac39",
+      "sha256": "c0788d42cd6099a80b13b01d2fda1255305e28a869cff8397d583d24e09a3861",
       "size": 114283
     },
     "src/renderer/logs.html": {
