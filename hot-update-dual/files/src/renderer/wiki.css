@@ -533,6 +533,291 @@ body {
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
 }
 
+/* Schedule / Version Updates / Event Rerun & Gacha Archive */
+.schedule-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.schedule-kpi {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.schedule-kpi .kpi-label {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.schedule-kpi strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.schedule-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.schedule-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.schedule-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.schedule-filters input,
+.schedule-filters select {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.schedule-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.schedule-card {
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.schedule-banner {
+  width: 100%;
+  aspect-ratio: 16 / 6;
+  background: var(--surface-sub);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.schedule-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.schedule-card-body {
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.schedule-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.schedule-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.schedule-card-time {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-rerun {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+:root[data-theme="dark"] .tag-rerun {
+  color: #fbbf24;
+}
+
+.schedule-table-wrap {
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.schedule-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.schedule-table th,
+.schedule-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.schedule-table th {
+  background: var(--surface-sub);
+  color: var(--ink-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sch-name-cell {
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 160px;
+}
+
+.sch-time-cell,
+.sch-rem-cell {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-notice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.schedule-notice-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.schedule-notice-list em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.schedule-card.clickable,
+.schedule-table tr.clickable,
+.schedule-notice-list li.clickable {
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.1s ease;
+}
+
+.schedule-card.clickable:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.schedule-table tr.clickable:hover td {
+  background: var(--surface-sub);
+}
+
+.schedule-notice-list li.clickable:hover {
+  border-color: var(--accent);
+}
+
+.schedule-card-foot {
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.sch-link {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.schedule-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sch-tl-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.sch-tl-date {
+  min-width: 88px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  padding-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sch-tl-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sch-pill {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-sub);
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.sch-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sch-series-row.is-current {
+  background: rgba(37, 99, 235, 0.08);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
 .entry-thumb {
   width: 48px;
   height: 48px;
@@ -998,3 +1283,79 @@ body {
 
 .gap-ok { color: var(--ok); font-weight: 700; }
 .gap-miss { color: #dc2626; font-weight: 700; }
+
+.wiki-detail.schedule-detail {
+  width: min(92vw, 560px);
+}
+
+.sch-ev-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sch-ev-logo.schedule-banner {
+  width: 98px;
+  height: 38px;
+  aspect-ratio: auto;
+  border-radius: 6px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+}
+
+.sch-ev-logo.schedule-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.sch-ev-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sch-lineup-group {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 6px 8px;
+}
+
+.sch-lineup-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink);
+  list-style: none;
+}
+
+.sch-lineup-sum::-webkit-details-marker {
+  display: none;
+}
+
+.gacha-paid-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.tag-paid {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.25);
+}

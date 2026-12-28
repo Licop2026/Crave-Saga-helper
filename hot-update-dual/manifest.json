@@ -1,18 +1,17 @@
 {
   "region": "dual",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T03:22:26.508Z",
+  "publishedAt": "2026-12-28T05:24:28.656Z",
   "notes": [
-    "深度安全验收与边界封堵：1. 补齐补药/日常批量扫荡提交前战斗会话复查与 runTask 停止态保护",
-    "2. 开战迟到回包后不再擅自开启全自动战斗，保留已受理关卡供用户接管",
-    "3. 补齐登录页/入口页/退出登录运行中拦截与连接切换锁，代理变更仅作用于受影响区服，执行前账号身份读取失败严格熔断"
+    "新增分级掉线处理（基于游戏原生 ErrorHandlingType 精准区分）：1. 战斗中遇到纯网络波动重试弹窗（RETRY）时，自动限次点击游戏原生重试按钮（单场最多 3 次、间隔 ≥3 秒）无缝续战，不再误停挂机",
+    "2. 遇到认证失败/登录过期（RELOAD）、维护（MAINTENANCE）、返回标题/阻断（TITLE/BLOCK）或状态重同步弹窗时，绝不盲点重试，立即分类提示并安全停机"
   ],
   "files": {
     "package.json": {
-      "sha256": "5a5b3fdcf94f083cf48d0bf9c56fbee02662869e4caaa9eae85e69ecffd9eca8",
-      "size": 282
+      "sha256": "9f5cbcd3efbcab8bc9de91604cb6eb933ede0482d37c6b3b8886cf7435043634",
+      "size": 283
     },
     "src/asset-cache.js": {
       "sha256": "995bf09a6130657aa0537d08bd8805a165b85f1a3a2c345037c259b10f1f2753",
@@ -23,16 +22,16 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "ca615f9b107f2ec6d4cd7c91dfa4da8909ba8db6d97c29494e41ce592c19f890",
-      "size": 567788
+      "sha256": "17575124795f6cfe21af0fa5429633a2238743f04a061b2d813fcc495ae494b7",
+      "size": 653681
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "beedcdb3b56d667f6dabd2a4d570531d6039a5f113ea4494cd4d955dbff61a7a",
-      "size": 271761
+      "sha256": "1e9a2bb941ad353e9e791eb718fdcd247e3529f2030a33ab5332f13451b8b6ba",
+      "size": 280116
     },
     "src/preload.js": {
       "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
@@ -43,12 +42,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "24f35cea23f576f01bcd107d6b433fcaf4bc5027a8f52a6963a50f8e98ef4a0a",
-      "size": 174331
+      "sha256": "ae2a94ff191bb7fee71b03e164431a9b3d5278f9f5aaa25d719c47c6e4c4696d",
+      "size": 174625
     },
     "src/renderer/index.html": {
-      "sha256": "c0788d42cd6099a80b13b01d2fda1255305e28a869cff8397d583d24e09a3861",
-      "size": 114283
+      "sha256": "8e80c1989c478594e590b3f7ebb5e6819549c9b3bfc606510004e31c68da19fe",
+      "size": 114713
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
@@ -63,16 +62,16 @@
       "size": 58916
     },
     "src/renderer/wiki.css": {
-      "sha256": "f3a4c0db3c7c18d593cbcf945786815f346c076b08290afb49bfe4425d739d35",
-      "size": 20635
+      "sha256": "c94f229a9140ac32837a2574f5a0e4da0daa22260aef747e4b5ed9c2f027c2b3",
+      "size": 26895
     },
     "src/renderer/wiki.html": {
-      "sha256": "6d558f2d0fbd03a0366fb3fbe2767f831ab76dacd4354a5543801f07228f9444",
-      "size": 8306
+      "sha256": "7c5bc7bd727205e436696d69bb5d10c3398d37854e31e33c79b3a4d49e6c7cb6",
+      "size": 8471
     },
     "src/renderer/wiki.js": {
-      "sha256": "b559bcf280580d2129af4945dd54a9f9d962276d8c5271967c6f2367ca956be5",
-      "size": 81512
+      "sha256": "83b1ae2f3702515e85aa2e24a02bb473c8c34bf5e5d0382e3c974a3d711c2396",
+      "size": 130910
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
@@ -87,8 +86,8 @@
       "size": 23494
     },
     "src/wiki-preload.js": {
-      "sha256": "608f365570cceef110d7bd4e9c012c064b0c943554a3abba59a2ae30c6b37894",
-      "size": 1661
+      "sha256": "ef33d894dfa08a2a0dd4dd518adef0eaa62ff1bce8fd19c7ebd92f5af85b5b7b",
+      "size": 1969
     },
     "src/zh-convert.js": {
       "sha256": "585c3d511114a3f279e80be687d23d0aaf1a47b2d92b84a3ca4030a70e3df40a",

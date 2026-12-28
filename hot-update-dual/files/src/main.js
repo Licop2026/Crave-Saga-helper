@@ -215,6 +215,7 @@ const DEFAULT_CONFIG = {
   globalStopShortcut: 'CommandOrControl+Shift+S',
   edition: 'tw_com', // Slot 1 edition: 'tw_com' | 'tw_cloud' | 'jp_r18' | 'jp_all'
   twEntryUrl: DEFAULT_ENTRY_URL, // Optional custom EROLABS mirror URL
+  twAutoEnterGame: true, // Auto-click "开始线上游戏" on logged-in EROLABS game page
   proxyMode: 'auto', // Legacy/fallback
   proxyRules: 'http://127.0.0.1:7897',
   proxyJp: { mode: 'auto', rules: 'http://127.0.0.1:7897' },
@@ -1719,6 +1720,7 @@ function sanitizeConfigForExport() {
       theme: config.theme || 'light',
       slotCount: getSlotCount(),
       twEntryUrl: sanitizeUrlForShare(getTwConfiguredEntryUrl()),
+      twAutoEnterGame: config.twAutoEnterGame !== false,
       proxyMode: config.proxyMode || 'auto',
       proxyRules: sanitizeProxyRulesForShare(config.proxyRules || ''),
       proxyJp: {
@@ -2255,7 +2257,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.4")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.8")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -2312,6 +2314,74 @@ async function execInEngine(slotId, expression, beforeDispatch) {
   return frame.executeJavaScript(expression, true);
 }
 
+async function tryAutoEnterTwErolabsGame(slotId, view, pageUrl) {
+  const ctx = slots[slotId];
+  if (!ctx || !view || view.webContents.isDestroyed()) return;
+  if (!config || config.twAutoEnterGame === false) return;
+  if (!EROLABS_HOST_RE.test(pageUrl) || /\/(?:login|register|signup|checkout|pay|payment)/i.test(pageUrl)) return;
+
+  const now = Date.now();
+  if (ctx.twAutoEnterLastUrl !== pageUrl) {
+    ctx.twAutoEnterLastUrl = pageUrl;
+    ctx.twAutoEnterAttempts = 0;
+  }
+  if ((ctx.twAutoEnterAttempts || 0) >= 2) return;
+  if (ctx.twAutoEnterLastAt && now - ctx.twAutoEnterLastAt < 8000) return;
+  ctx.twAutoEnterLastAt = now;
+  ctx.twAutoEnterAttempts = (ctx.twAutoEnterAttempts || 0) + 1;
+
+  try {
+    const res = await view.webContents.executeJavaScript(
+      `(() => {
+        try {
+          if (document.readyState === 'loading') return { status: 'loading' };
+          // Never interfere with CAPTCHA / anti-bot gates
+          const hasCaptcha = Boolean(
+            document.querySelector('iframe[src*="challenges.cloudflare"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .cf-turnstile, .g-recaptcha, .h-captcha')
+          );
+          if (hasCaptcha) return { status: 'captcha' };
+          // Never click if a visible login form is open or header clearly shows unauthenticated Login button
+          const isVisible = (el) => {
+            if (!el) return false;
+            const st = window.getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 12 && r.height > 12;
+          };
+          const pwInputs = Array.from(document.querySelectorAll('input[type="password"]'));
+          if (pwInputs.some(isVisible)) return { status: 'login_form' };
+          const loginLinks = Array.from(document.querySelectorAll('header a, nav a, .header a, a[href*="login"]'));
+          const hasVisibleLoginCta = loginLinks.some((a) => {
+            if (!isVisible(a)) return false;
+            const txt = (a.innerText || a.textContent || '').trim();
+            return /^(?:登录|登入|登錄|login|sign\s*in)$/i.test(txt);
+          });
+          if (hasVisibleLoginCta) return { status: 'not_logged_in' };
+
+          const PLAY_RE = /(?:开始线上游戏|開始線上遊戲|开始网页游戏|開始網頁遊戲|线上开始游戏|線上開始遊戲|立即开始游戏|立即開始遊戲|^开始游戏$|^開始遊戲$|^play\s*online$|^play\s*now$)/i;
+          const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], .btn, .play-btn, div[class*="play"], div[class*="start"]'));
+          for (const el of candidates) {
+            if (!isVisible(el)) continue;
+            const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (!txt || txt.length > 24) continue;
+            if (PLAY_RE.test(txt)) {
+              el.click();
+              return { status: 'clicked', text: txt };
+            }
+          }
+          return { status: 'no_button' };
+        } catch (err) {
+          return { status: 'error', error: String(err) };
+        }
+      })()`,
+      true
+    );
+    if (res && res.status === 'clicked') {
+      addLog('info', `已检测到已登录的 EROLABS 页面，自动点击「${res.text}」进入游戏…`, slotId);
+    }
+  } catch {}
+}
+
 async function pollSingleSlotState(slotId) {
   const ctx = slots[slotId];
   const view = ctx.view;
@@ -2353,6 +2423,9 @@ async function pollSingleSlotState(slotId) {
     } else if (isErolabsPage) {
       key = 'EROLABS_ENTRY';
       label = `请在左侧登录并点击「開始遊戲」进入 ${edLabel}`;
+      if (slotRegion === 'tw' && config && config.twAutoEnterGame !== false) {
+        void tryAutoEnterTwErolabsGame(slotId, view, pageUrl);
+      }
     }
 
     ctx.engine = {
@@ -3281,6 +3354,7 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
   const startedAt = Date.now();
   const maxBattleMs = 12 * 60 * 1000;
   let lastReportTurn = 0;
+  let lastLoggedNetRetry = 0;
   let settlingSince = null;
 
   await interruptibleSleep(slotId, 1600);
@@ -3305,6 +3379,19 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
     if (poll.state === 'suspended_turn') return { outcome: 'suspended_turn', turn: poll.turn, damage: poll.damage };
     if (poll.state === 'not_in_battle' && Date.now() - startedAt > 6000) {
       return { outcome: 'not_in_battle' };
+    }
+
+    if (poll.state === 'retrying_network') {
+      const cnt = Number(poll.retryCount || 0);
+      const maxR = Number(poll.maxRetries || 3);
+      if (cnt > lastLoggedNetRetry) {
+        lastLoggedNetRetry = cnt;
+        addLog('warn', `战斗中检测到轻度网络波动，已自动点击游戏重试（第 ${cnt}/${maxR} 次）…`, slotId);
+      }
+      rs.progressText = `战斗中网络波动 · 自动重试 (${cnt}/${maxR})…`;
+      pushState();
+      await interruptibleSleep(slotId, 1500);
+      continue;
     }
 
     if (poll.state === 'settling') {
@@ -4449,7 +4536,7 @@ ipcMain.handle('helper:update-config', (_event, patch) => {
   } else if (typeof patch.cnApiKey === 'string' && patch.cnApiKey.trim()) {
     config.cnApiKey = patch.cnApiKey.trim();
   }
-  for (const k of ['proxyMode', 'proxyRules', 'assetCacheEnabled', 'pureCanvas', 'activeTab', 'theme', 'cnPatchEnabled', 'cnProvider', 'cnApiBaseUrl', 'cnApiModel', 'humanizedDelay', 'desktopNotifyEnabled', 'autoGuardEnabled', 'autoGuardIntervalMin', 'autoGuardExpedition', 'autoGuardDailyAp', 'autoGuardRaidRp']) {
+  for (const k of ['proxyMode', 'proxyRules', 'assetCacheEnabled', 'pureCanvas', 'twAutoEnterGame', 'activeTab', 'theme', 'cnPatchEnabled', 'cnProvider', 'cnApiBaseUrl', 'cnApiModel', 'humanizedDelay', 'desktopNotifyEnabled', 'autoGuardEnabled', 'autoGuardIntervalMin', 'autoGuardExpedition', 'autoGuardDailyAp', 'autoGuardRaidRp']) {
     if (k in patch) config[k] = k === 'assetCacheEnabled' ? Boolean(patch[k]) : patch[k];
   }
   if ('autoGuardEnabled' in patch || 'autoGuardIntervalMin' in patch) {
@@ -4716,6 +4803,7 @@ ipcMain.handle('helper:import-config', async () => {
     const safeBool = (k) => { if (typeof s[k] === 'boolean') nextConfig[k] = s[k]; };
     safeBool('assetCacheEnabled');
     safeBool('pureCanvas');
+    safeBool('twAutoEnterGame');
     safeBool('powerSaverMode');
     safeBool('humanizedDelay');
     safeBool('desktopNotifyEnabled');
@@ -4909,6 +4997,7 @@ ipcMain.handle('helper:export-diagnostics', async (_event, slotId) => {
     electron: process.versions.electron,
     network: {
       twEntryUrl: sanitizeUrlForShare(getTwConfiguredEntryUrl()),
+      twAutoEnterGame: config.twAutoEnterGame !== false,
       proxyMode: config.proxyMode || 'auto',
       proxyJp: config.proxyJp
         ? { mode: config.proxyJp.mode || 'auto', rules: sanitizeProxyRulesForShare(config.proxyJp.rules || '') }
@@ -6875,6 +6964,97 @@ ipcMain.handle('wiki:breakthrough-all', async (_event, slotId, list, expectedAcc
   });
 });
 
+ipcMain.handle('wiki:get-schedule', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const data = await execInEngine(target, 'window.__CS_HELPER__.getUpdateAndScheduleArchive()');
+    if (data && data.assetHostUrl) {
+      try {
+        const origin = new URL(data.assetHostUrl).origin;
+        allowedWikiAssetOrigin = origin;
+        if (slots[target]) slots[target].wikiAssetOrigin = origin;
+      } catch {}
+    }
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle('wiki:get-gacha-detail', async (_event, slotId, gachaId) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const detail = await execInEngine(
+      target,
+      `window.__CS_HELPER__.getGachaPoolDetail(${JSON.stringify(Number(gachaId) || 0)})`
+    );
+    return { ok: true, detail };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle('wiki:get-notice-detail', async (_event, slotId, noticeId, fallbackUrl) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const detail = await execInEngine(
+      target,
+      `window.__CS_HELPER__.getNoticeDetail(${JSON.stringify(Number(noticeId) || 0)})`
+    );
+    const out = detail && typeof detail === 'object' ? { ...detail } : { id: Number(noticeId) || 0, bodyText: '', detailUrl: '', images: [] };
+    const pageUrl = String(out.detailUrl || fallbackUrl || '').trim();
+    if ((!out.bodyText || out.bodyText.length < 20) && pageUrl) {
+      try {
+        const parsed = new URL(pageUrl);
+        const allowedOrigin = slots[target] && slots[target].wikiAssetOrigin;
+        const okHost =
+          (allowedOrigin && parsed.origin === allowedOrigin) ||
+          /(^|\.)(crave-saga\.[a-z0-9.-]+|cravesaga[a-z0-9.-]*|ero-labs\.[a-z0-9.-]+|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|cloudfront\.net|amazonaws\.com|akamaized\.net)$/i.test(
+            parsed.hostname
+          );
+        if (parsed.protocol === 'https:' && okHost) {
+          const rg = String(getSlotEdition(target) || '').startsWith('jp') ? 'jp' : 'tw';
+          const netSession = await getAnonymousProxySession(rg);
+          const fetchFn = netSession && typeof netSession.fetch === 'function' ? netSession.fetch.bind(netSession) : electronNet.fetch;
+          const res = await fetchFn(pageUrl, { method: 'GET', credentials: 'omit' });
+          if (res && res.ok) {
+            const html = await res.text();
+            const imgs = Array.isArray(out.images) ? [...out.images] : [];
+            const imgMatches = html.match(/<img[^>]+src=["']([^"']+)["']/gi) || [];
+            for (const m of imgMatches) {
+              const sm = m.match(/src=["']([^"']+)["']/i);
+              if (!sm || !sm[1]) continue;
+              try {
+                const abs = new URL(sm[1], pageUrl).href;
+                if (/^https:\/\//i.test(abs) && !imgs.includes(abs)) imgs.push(abs);
+              } catch {}
+            }
+            const text = html
+              .replace(/<script[\s\S]*?<\/script>/gi, '')
+              .replace(/<style[\s\S]*?<\/style>/gi, '')
+              .replace(/<br\s*\/?>/gi, '\n')
+              .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n')
+              .replace(/<[^>]+>/g, '')
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&amp;/g, '&')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/[ \t]+\n/g, '\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+            if (text.length > (out.bodyText || '').length) out.bodyText = text.slice(0, 6000);
+            out.images = imgs.slice(0, 12);
+          }
+        }
+      } catch {}
+    }
+    return { ok: true, detail: out };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
 ipcMain.handle('wiki:get-detail', async (_event, slotId, kind, id) => {
   const target = normalizeSlotId(slotId);
   try {
@@ -6980,7 +7160,7 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId) => {
   }
   const isAllowedOrigin =
     (allowedWikiAssetOrigin && parsed.origin === allowedWikiAssetOrigin) ||
-    /(^|\.)(crave-saga\.[a-z0-9.-]+|cravesaga[a-z0-9.-]*|ero-labs\.[a-z0-9.-]+|erolabsshare\.net|cloudfront\.net|amazonaws\.com|akamaized\.net)$/i.test(
+    /(^|\.)(crave-saga\.[a-z0-9.-]+|cravesaga[a-z0-9.-]*|ero-labs\.[a-z0-9.-]+|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|cloudfront\.net|amazonaws\.com|akamaized\.net)$/i.test(
       parsed.hostname
     );
   if (parsed.protocol !== 'https:' || !isAllowedOrigin) {

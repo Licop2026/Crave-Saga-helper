@@ -1964,6 +1964,9 @@ function renderState(state) {
     if ($('opt-desktopNotifyEnabled')) {
       $('opt-desktopNotifyEnabled').checked = config.desktopNotifyEnabled !== false;
     }
+    if ($('opt-twAutoEnterGame')) {
+      $('opt-twAutoEnterGame').checked = config.twAutoEnterGame !== false;
+    }
     if ($('opt-autoGuardEnabled')) {
       $('opt-autoGuardIntervalMin').value = String(config.autoGuardIntervalMin || 60);
       $('opt-autoGuardExpedition').checked = config.autoGuardExpedition !== false;
@@ -2101,6 +2104,11 @@ $('opt-humanizedDelay').addEventListener('change', (e) => {
 if ($('opt-desktopNotifyEnabled')) {
   $('opt-desktopNotifyEnabled').addEventListener('change', (e) => {
     window.helperApi.updateConfig({ desktopNotifyEnabled: e.target.checked });
+  });
+}
+if ($('opt-twAutoEnterGame')) {
+  $('opt-twAutoEnterGame').addEventListener('change', (e) => {
+    window.helperApi.updateConfig({ twAutoEnterGame: e.target.checked });
   });
 }
 

@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.4') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.6') {
     return true;
   }
 
@@ -242,23 +242,119 @@
     return walkSceneComponents(core.scene, (cname) => Boolean(cname && /Popup|NewsView|BattleEndResult/i.test(cname)));
   }
 
+  const FATAL_POPUP_TEXT_RE = /データの?不整合|タイトル(?:画面)?へ戻ります|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|再ログイン|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|其他设备登录|其他裝置登入|メンテナンス中|认证失败|認證失敗|認証失敗|認証エラー/i;
+
+  function collectNodeText(n) {
+    let text = '';
+    const walk = (cur) => {
+      if (!cur || cur.active === false || cur.activeInHierarchy === false) return;
+      for (const c of cur._components || []) {
+        if (typeof c?.string === 'string') text += c.string;
+      }
+      for (const child of cur.children || []) walk(child);
+    };
+    walk(n);
+    return text.replace(/\s+/g, '');
+  }
+
+  function getErrorPopupHandlingType(comp) {
+    try {
+      const em = comp && comp._errorInfo && comp._errorInfo.errorModel;
+      if (em && typeof em.getHandlingType === 'function') {
+        const val = Number(em.getHandlingType());
+        if (Number.isFinite(val)) return val;
+      }
+    } catch {}
+    return null;
+  }
+
   // Only inspect fatal dialogs. Clicking them may destroy the frame before the host receives the result.
   function detectFatalTitlePopup(core) {
     if (!core?.ready || !core.scene) return null;
-    const fatal = /データの?不整合|タイトル(?:画面)?へ戻ります|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|再ログイン|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|其他设备登录|其他裝置登入|メンテナンス中/i;
-    for (const { node } of countOpenPopups(core)) {
-      let text = '';
-      const collect = (n) => {
-        if (!n || n.active === false || n.activeInHierarchy === false) return;
-        for (const c of n._components || []) {
-          if (typeof c?.string === 'string') text += c.string;
+    const EHT = req('ErrorHandlingType') || {
+      NON: 0, POPUP: 1, TITLE: 2, RETRY: 3, MAINTENANCE: 4,
+      AUTO_CLOSE_POPUP: 5, RETRY_OR_RELOAD_USER_DATA: 6, RELOAD: 7,
+      DISABLE: 9, STORE: 10, GOTOPFPAGE: 100, BLOCK: 101,
+    };
+    for (const { name, node, comp } of countOpenPopups(core)) {
+      if (node && (node.active === false || node.activeInHierarchy === false)) continue;
+      if (comp && comp.enabled === false) continue;
+      const text = collectNodeText(node);
+      if (/ErrorPopup/i.test(name)) {
+        const hType = getErrorPopupHandlingType(comp);
+        if (hType !== null) {
+          if (hType === EHT.RELOAD || /认证失败|認證失敗|認証失敗|認証エラー|セッションが切れ|登录已失效|登入已失效/i.test(text)) {
+            return { kind: 'auth_reload', text: '游戏提示认证失败或需重新加载页面，已安全中止，请手动重开或重新登录' };
+          }
+          if (hType === EHT.MAINTENANCE) {
+            return { kind: 'maintenance', text: '游戏正在维护中，已安全中止后续操作' };
+          }
+          if (hType === EHT.STORE || hType === EHT.GOTOPFPAGE) {
+            return { kind: 'update', text: '游戏提示需要更新客户端或跳转平台页，已安全中止' };
+          }
+          if (hType === EHT.TITLE || hType === EHT.BLOCK || hType === EHT.DISABLE) {
+            return { kind: 'title', text: '游戏提示数据不一致或连接阻断需返回标题，请手动核实' };
+          }
+          if (hType === EHT.RETRY_OR_RELOAD_USER_DATA) {
+            return { kind: 'resync', text: '游戏提示状态需重新同步，已安全中止，请手动核实' };
+          }
+          // Pure ErrorHandlingType.RETRY (3) is handled separately during active battle polling
+          if (hType === EHT.RETRY && !FATAL_POPUP_TEXT_RE.test(text)) {
+            continue;
+          }
         }
-        for (const child of n.children || []) collect(child);
-      };
-      collect(node);
-      if (fatal.test(text.replace(/\s+/g, ''))) {
-        return { text: '游戏提示数据不一致或需要返回标题，请手动核实' };
       }
+      if (FATAL_POPUP_TEXT_RE.test(text)) {
+        if (/认证失败|認證失敗|認証失敗|認証エラー|セッションが切れ|登录已失效|登入已失效|再ログイン|重新登录|重新登入/i.test(text)) {
+          return { kind: 'auth_reload', text: '游戏提示认证失败或登录已失效，已安全中止，请手动重开或重新登录' };
+        }
+        return { kind: 'title', text: '游戏提示数据不一致或需要返回标题，请手动核实' };
+      }
+    }
+    return null;
+  }
+
+  let battleNetRetryState = { key: null, count: 0, lastAt: 0 };
+  function tryHandleBattleNetworkRetryPopup(core, pollKey) {
+    if (!core?.ready || !core.scene || stopRequested) return null;
+    const EHT = req('ErrorHandlingType') || { RETRY: 3 };
+    const retryCode = Number.isFinite(Number(EHT.RETRY)) ? Number(EHT.RETRY) : 3;
+    const popups = countOpenPopups(core).filter(({ name, node, comp }) => {
+      if (!/ErrorPopup/i.test(name)) return false;
+      if (node && (node.active === false || node.activeInHierarchy === false)) return false;
+      if (comp && comp.enabled === false) return false;
+      return getErrorPopupHandlingType(comp) === retryCode;
+    });
+    if (popups.length === 0) return null;
+
+    const { node, comp } = popups[0];
+    const text = collectNodeText(node);
+    if (FATAL_POPUP_TEXT_RE.test(text)) return null;
+
+    const key = String(pollKey ?? 'battle');
+    if (battleNetRetryState.key !== key) {
+      battleNetRetryState = { key, count: 0, lastAt: 0 };
+    }
+    const maxRetries = 3;
+    const now = Date.now();
+    if (battleNetRetryState.lastAt && now - battleNetRetryState.lastAt < 3000) {
+      return { state: 'retrying_network', waiting: true, retryCount: battleNetRetryState.count, maxRetries };
+    }
+    if (battleNetRetryState.count >= maxRetries) {
+      return {
+        state: 'desync_title',
+        reason: `战斗中网络波动自动重试已达上限（${maxRetries}次），已安全中止挂机，请检查网络或代理`,
+      };
+    }
+    if (typeof comp._onTapButtonEvent === 'function') {
+      battleNetRetryState.count += 1;
+      battleNetRetryState.lastAt = now;
+      try {
+        comp._onTapButtonEvent();
+      } catch {
+        return { state: 'desync_title', reason: '尝试点击网络重试弹窗失败，已安全中止挂机' };
+      }
+      return { state: 'retrying_network', retryCount: battleNetRetryState.count, maxRetries };
     }
     return null;
   }
@@ -1089,7 +1185,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.4',
+      bridgeVersion: '3.0.0-tw.6',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -3776,6 +3872,10 @@
     const fatalPopup = detectFatalTitlePopup(core);
     if (fatalPopup) {
       return { state: 'desync_title', reason: fatalPopup.text };
+    }
+    const netRetry = tryHandleBattleNetworkRetryPopup(core, options.raidPollId ?? options.expectedStageId ?? options.exitRoot);
+    if (netRetry) {
+      return netRetry;
     }
     if (place.onTitle) {
       return { state: 'desync_title', reason: '检测到游戏已返回标题画面' };
@@ -12797,9 +12897,1823 @@
     return { totalEntries, tables: out };
   }
 
+  /**
+   * Read-only Recent Version Updates, Official Notices, Campaigns,
+   * Event Schedule & Rerun History, and Live + Master Gacha Pool Archive.
+   * Zero write requests, zero personal/account IDs.
+   */
+  async function getUpdateAndScheduleArchive() {
+    const core = getCore();
+    if (!core.ready || !core.dao) throw new Error('游戏主表尚未加载完成，请进入游戏主页后重试');
+    const { dao, Singleton, SingletonConst, GameConst } = core;
+    const DateTimeUtils = req('DateTimeUtils');
+    const EventMasterUtils = req('EventMasterUtils');
+    const EventBoostGroupMasterUtils = req('EventBoostGroupMasterUtils');
+    const GachaMasterUtils = req('GachaMasterUtils');
+    const CharacterMasterUtils = req('CharacterMasterUtils');
+    const SummonMasterUtils = req('SummonMasterUtils');
+    const ResourceConstants = req('ResourceConstants');
+
+    let assetHostUrl = '';
+    let webLoader = null;
+    try {
+      const loader = Singleton[SingletonConst.ASSET_LOADER] || Singleton.assetLoader;
+      if (loader && typeof loader.getHostUrl === 'function') {
+        assetHostUrl = String(loader.getHostUrl() || '');
+        if (assetHostUrl && !assetHostUrl.endsWith('/')) assetHostUrl += '/';
+      }
+      webLoader = (loader && loader._loader) || loader || null;
+    } catch {}
+
+    const hasManifestApi = Boolean(
+      webLoader && webLoader._manifest && typeof webLoader._manifest.getManifestData === 'function'
+    );
+
+    // Collect manifest path keys once (if exposed internally) for accurate event/gacha banner discovery
+    let manifestKeys = null;
+    try {
+      const mf = webLoader && webLoader._manifest;
+      const rawMap =
+        (mf && (mf._data || mf._manifest || mf.manifest || mf._map || mf._files || mf.files)) || null;
+      if (rawMap instanceof Map) {
+        manifestKeys = [...rawMap.keys()].map(String);
+      } else if (rawMap && typeof rawMap === 'object') {
+        manifestKeys = Object.keys(rawMap);
+      }
+    } catch {}
+
+    const toRemoteAssetUrl = (relPath, requireManifest = true) => {
+      if (!assetHostUrl || !relPath) return '';
+      if (/^https?:\/\//i.test(String(relPath))) return String(relPath);
+      const ensureImg = (p) => (/\.(png|jpg|jpeg|webp)(\?.*)?$/i.test(p) ? p : `${p}.png`);
+      const clean = ensureImg(String(relPath).replace(/^\/+/, '').replace(assetHostUrl, ''));
+      try {
+        if (webLoader && typeof webLoader._convertToMD5Path === 'function' && typeof webLoader._makeRemoteUrl === 'function') {
+          const fullKey = assetHostUrl + clean;
+          if (requireManifest && hasManifestApi) {
+            const hit = Boolean(
+              webLoader._manifest.getManifestData(fullKey) || webLoader._manifest.getManifestData(clean)
+            );
+            if (!hit) return '';
+          }
+          const md5Path = webLoader._convertToMD5Path(fullKey);
+          const finalUrl = webLoader._makeRemoteUrl(md5Path);
+          if (finalUrl && /^https?:\/\//i.test(finalUrl)) return finalUrl;
+        } else if (!requireManifest || !hasManifestApi) {
+          return `${assetHostUrl}${clean}`;
+        }
+      } catch {}
+      return '';
+    };
+
+    const resolveScheduleAsset = (...relCandidates) => {
+      for (const rel of relCandidates) {
+        const u = toRemoteAssetUrl(rel, true);
+        if (u) return u;
+      }
+      return '';
+    };
+
+    const findBannersInManifest = (kindTokenRe, idStr, extraRelPaths = []) => {
+      const urls = [];
+      const seen = new Set();
+      const addUrl = (u) => {
+        if (u && /^https?:\/\//i.test(u) && !seen.has(u)) {
+          seen.add(u);
+          urls.push(u);
+        }
+      };
+      for (const rel of extraRelPaths) {
+        if (!rel) continue;
+        addUrl(toRemoteAssetUrl(rel, true));
+      }
+      if (manifestKeys && idStr) {
+        const idBoundaryRe = new RegExp(`(^|[/\\-_])${idStr}(?:$|\\.|_|/)`);
+        for (const k of manifestKeys) {
+          if (urls.length >= 6) break;
+          if (!/\.(png|jpg|jpeg|webp)$/i.test(k)) continue;
+          if (kindTokenRe.test(k) && idBoundaryRe.test(k)) {
+            addUrl(toRemoteAssetUrl(k, false));
+          }
+        }
+      }
+      return urls;
+    };
+
+    const parseDateMs = (raw) => {
+      if (raw === null || raw === undefined || raw === '') return 0;
+      if (raw instanceof Date) {
+        const ms = raw.getTime();
+        const y = raw.getFullYear();
+        return Number.isFinite(ms) && y > 1990 && y < 2090 ? ms : 0;
+      }
+      if (typeof raw === 'object') {
+        try {
+          if (typeof raw.toDate === 'function') return parseDateMs(raw.toDate());
+          if (typeof raw.getTime === 'function') return parseDateMs(new Date(raw.getTime()));
+          if (typeof raw.unix === 'function') return parseDateMs(raw.unix());
+          if (raw.year && raw.month && raw.day) {
+            const d = new Date(
+              Number(raw.year),
+              Number(raw.month) - 1,
+              Number(raw.day),
+              Number(raw.hour || 0),
+              Number(raw.minute || 0),
+              Number(raw.second || 0)
+            );
+            return parseDateMs(d);
+          }
+          if (typeof raw.valueOf === 'function') {
+            const v = raw.valueOf();
+            if (v !== raw) return parseDateMs(v);
+          }
+        } catch {}
+        return 0;
+      }
+      const parseCompactDigits = (digits) => {
+        if (/^\d{14}$/.test(digits)) {
+          const y = Number(digits.slice(0, 4));
+          const mo = Number(digits.slice(4, 6));
+          const da = Number(digits.slice(6, 8));
+          if (y >= 2000 && y < 2090 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+            return parseDateMs(
+              new Date(
+                y,
+                mo - 1,
+                da,
+                Number(digits.slice(8, 10)),
+                Number(digits.slice(10, 12)),
+                Number(digits.slice(12, 14))
+              )
+            );
+          }
+          return 0;
+        }
+        if (/^\d{12}$/.test(digits)) {
+          const y = Number(digits.slice(0, 4));
+          const mo = Number(digits.slice(4, 6));
+          const da = Number(digits.slice(6, 8));
+          if (y >= 2000 && y < 2090 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+            return parseDateMs(new Date(y, mo - 1, da, Number(digits.slice(8, 10)), Number(digits.slice(10, 12)), 0));
+          }
+          return 0;
+        }
+        if (/^\d{8}$/.test(digits)) {
+          const y = Number(digits.slice(0, 4));
+          const mo = Number(digits.slice(4, 6));
+          const da = Number(digits.slice(6, 8));
+          if (y >= 2000 && y < 2090 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+            return parseDateMs(new Date(y, mo - 1, da, 0, 0, 0));
+          }
+          return 0;
+        }
+        return -1;
+      };
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        if (raw <= 0) return 0;
+        const intStr = Number.isInteger(raw) ? String(raw) : '';
+        if (intStr.length === 14 || intStr.length === 12 || intStr.length === 8) {
+          const compact = parseCompactDigits(intStr);
+          if (compact >= 0) return compact;
+        }
+        const ms = raw < 1e12 ? raw * 1000 : raw;
+        const y = new Date(ms).getFullYear();
+        return y > 1990 && y < 2090 ? ms : 0;
+      }
+      const s = String(raw).trim();
+      if (!s || /^0{4}[-/]0{2}[-/]0{2}/.test(s)) return 0;
+      if (/^\d{14}$/.test(s) || /^\d{12}$/.test(s) || /^\d{8}$/.test(s)) {
+        const compact = parseCompactDigits(s);
+        if (compact >= 0) return compact;
+      }
+      if (/^\d{10,13}$/.test(s)) {
+        return parseDateMs(Number(s));
+      }
+      // Try DateTimeUtils parser if available
+      try {
+        if (DateTimeUtils && typeof DateTimeUtils.getDateFromString === 'function') {
+          const dt = DateTimeUtils.getDateFromString(s);
+          const ms = parseDateMs(dt);
+          if (ms > 0) return ms;
+        }
+      } catch {}
+      const norm = s.replace(/\//g, '-').replace(/^(\d{4}-\d{1,2}-\d{1,2})\s+(\d{1,2}:\d{2})/, '$1T$2');
+      const ms = Date.parse(norm);
+      if (!Number.isFinite(ms)) return 0;
+      const y = new Date(ms).getFullYear();
+      return y > 1990 && y < 2090 ? ms : 0;
+    };
+
+    const isPermanentSentinelDate = (raw) => {
+      if (raw === null || raw === undefined || raw === '') return false;
+      if (GameConst && GameConst.MAX_TO_DATE != null && String(raw) === String(GameConst.MAX_TO_DATE)) return true;
+      if (raw instanceof Date) return raw.getFullYear() >= 2090;
+      const s = String(raw).trim();
+      return /^(?:209\d|21\d\d|9999)/.test(s);
+    };
+
+    const fmtDate = (ms) => {
+      if (!ms || !Number.isFinite(ms)) return '';
+      const d = new Date(ms);
+      const pad = (x) => String(x).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    let nowMs = Date.now();
+    try {
+      const cur = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function' ? DateTimeUtils.getCurrentDate() : null;
+      const parsedCur = parseDateMs(cur);
+      if (parsedCur > 0) nowMs = parsedCur;
+    } catch {}
+
+    // Dynamic date range extractor: inspects prototype getters + own properties + _data + Term/Schedule tables
+    const FROM_KEY_RE = /(?:(?:from|start|open|begin|release|publish|public|hold_?start|event_?start|display_?from)(?:_?(?:date|time|datetime|at|term))?|(?:date|time|datetime|term)_?(?:from|start|open|begin))$/i;
+    const TO_KEY_RE = /(?:(?:to|end|close|finish|expire|limit|hold_?end|event_?end|display_?to)(?:_?(?:date|time|datetime|at|term))?|(?:date|time|datetime|term)_?(?:to|end|close|finish))$/i;
+    const EXCLUDE_KEY_RE = /reward|exchange|bonus|mission|shop|story|banner|notice|login|ticket|item|count|id$|type$|flag$|num$/i;
+
+    const extractDateRange = (obj) => {
+      let fromTs = 0;
+      let toTs = 0;
+      let permanentEnd = false;
+      if (!obj || typeof obj !== 'object') return { fromTs, toTs, permanentEnd };
+
+      const fastFromMethods = [
+        'getFromDate', 'getOpenDate', 'getStartDate', 'getStartDatetime', 'getFromDatetime', 'getOpenDatetime',
+        'getEventStartDate', 'getEventFromDate', 'getEventStartDatetime', 'getOpenStartDate', 'getHoldFromDate',
+        'getPeriodFromDate', 'getDisplayFromDate', 'getReleaseDate', 'getReleaseStartDate', 'getPublishDate',
+        'getStartAt', 'getOpenAt', 'getDateFrom',
+      ];
+      const fastToMethods = [
+        'getToDate', 'getCloseDate', 'getEndDate', 'getEndDatetime', 'getToDatetime', 'getCloseDatetime',
+        'getEventEndDate', 'getEventToDate', 'getEventEndDatetime', 'getOpenEndDate', 'getHoldToDate',
+        'getPeriodToDate', 'getDisplayToDate', 'getReleaseEndDate', 'getLimitDate', 'getEndAt', 'getCloseAt',
+        'getDateTo',
+      ];
+      for (const m of fastFromMethods) {
+        const val = safeCall(obj, m, null);
+        const ms = parseDateMs(val);
+        if (ms > 0) { fromTs = ms; break; }
+      }
+      for (const m of fastToMethods) {
+        const val = safeCall(obj, m, null);
+        if (isPermanentSentinelDate(val)) { permanentEnd = true; break; }
+        const ms = parseDateMs(val);
+        if (ms > 0) { toTs = ms; break; }
+      }
+
+      const inspectObj = (target) => {
+        if (!target || typeof target !== 'object') return;
+        const keys = new Set(Object.keys(target));
+        const proto = Object.getPrototypeOf(target);
+        if (proto && proto !== Object.prototype) {
+          for (const k of Object.getOwnPropertyNames(proto)) keys.add(k);
+        }
+        for (const k of keys) {
+          if (fromTs > 0 && (toTs > 0 || permanentEnd)) break;
+          if (!k || k === 'constructor' || EXCLUDE_KEY_RE.test(k)) continue;
+          const isFrom = !fromTs && FROM_KEY_RE.test(k);
+          const isTo = !toTs && !permanentEnd && TO_KEY_RE.test(k);
+          if (!isFrom && !isTo) continue;
+          let val = null;
+          try {
+            if (typeof target[k] === 'function' && target[k].length === 0) {
+              val = target[k]();
+            } else if (typeof target[k] !== 'function') {
+              val = target[k];
+            }
+          } catch {}
+          if (isTo && isPermanentSentinelDate(val)) {
+            permanentEnd = true;
+            continue;
+          }
+          const ms = parseDateMs(val);
+          if (ms > 0) {
+            if (isFrom) fromTs = ms;
+            else if (isTo) toTs = ms;
+          }
+        }
+      };
+
+      if (!fromTs || (!toTs && !permanentEnd)) inspectObj(obj);
+      if ((!fromTs || (!toTs && !permanentEnd)) && obj._data) inspectObj(obj._data);
+      if ((!fromTs || (!toTs && !permanentEnd)) && typeof obj.getMaster === 'function') {
+        try { inspectObj(obj.getMaster()); } catch {}
+      }
+      return { fromTs, toTs, permanentEnd };
+    };
+
+    const computeStatus = (fromMs, toMs, forceActive = false, permanentEnd = false) => {
+      if (forceActive) return 'active';
+      if (fromMs > 0 && nowMs < fromMs) return 'upcoming';
+      if (permanentEnd) return 'permanent';
+      if (toMs > 0 && nowMs > toMs) return 'ended';
+      if (fromMs > 0 || toMs > 0) return 'active';
+      return 'unknown';
+    };
+
+    const ICON_CONST = (ResourceConstants && ResourceConstants.ICON) || {};
+    const BANNER_CONST = (ResourceConstants && ResourceConstants.BANNER) || {};
+    const charIconPrefix = ICON_CONST.CHARACTER || 'image/character/icon/';
+    const summonIconPrefix = ICON_CONST.SUMMON || 'image/summon/icon/';
+    const equipIconPrefix = ICON_CONST.EQUIPMENT || 'image/equipment/icon/';
+
+    // Collect all dynamic banner prefixes from ResourceConstants
+    const eventBannerPrefixes = [];
+    const gachaBannerPrefixes = [];
+    try {
+      for (const [groupKey, groupObj] of Object.entries(ResourceConstants || {})) {
+        if (!groupObj || typeof groupObj !== 'object') continue;
+        for (const [k, v] of Object.entries(groupObj)) {
+          if (typeof v !== 'string' || !v) continue;
+          const combo = `${groupKey}_${k}`;
+          if (/EVENT/i.test(combo) && /BANNER|LOGO|TITLE|TOP|HEADER|ICON/i.test(combo)) {
+            eventBannerPrefixes.push(v);
+          }
+          if (/GACHA/i.test(combo) && /BANNER|TOP|LOGO|TITLE|HEADER|IMAGE/i.test(combo)) {
+            gachaBannerPrefixes.push(v);
+          }
+        }
+      }
+    } catch {}
+
+    // 1. Events Archive + Multi-Source Dates + Rerun Tracking + Rich Event Details
+    const EVENT_TYPE_MAP = {};
+    try {
+      const ET = (GameConst && GameConst.EVENT_TYPE) || {};
+      if (ET.RAID != null) EVENT_TYPE_MAP[ET.RAID] = 'RAID 活动';
+      if (ET.RAID_BOX != null) EVENT_TYPE_MAP[ET.RAID_BOX] = '箱子 RAID';
+      if (ET.NO_EXPEDITION_EVENT_RAID != null) EVENT_TYPE_MAP[ET.NO_EXPEDITION_EVENT_RAID] = '特别 RAID';
+      if (ET.STORY != null) EVENT_TYPE_MAP[ET.STORY] = '剧情活动';
+      if (ET.QUEST != null) EVENT_TYPE_MAP[ET.QUEST] = '关卡活动';
+      if (ET.BOX_GACHA != null) EVENT_TYPE_MAP[ET.BOX_GACHA] = '箱子活动';
+      if (ET.SCORE_ATTACK != null) EVENT_TYPE_MAP[ET.SCORE_ATTACK] = '个人武斗会';
+      if (ET.GUILD_SCORE_ATTACK != null) EVENT_TYPE_MAP[ET.GUILD_SCORE_ATTACK] = '公会武斗祭';
+      if (ET.GUILD_SOLO_TOWER != null) EVENT_TYPE_MAP[ET.GUILD_SOLO_TOWER] = '爬塔 / 魔塔';
+    } catch {}
+
+    const availableEventIds = new Set();
+    try {
+      const avail = (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function'
+        ? EventMasterUtils.getMainMasterAvailable()
+        : []) || [];
+      for (const a of avail) {
+        const id = Number(safeCall(a, 'getEventId', 0));
+        if (id) availableEventIds.add(id);
+      }
+    } catch {}
+
+    // Build auxiliary date & stage & exchange indexes across all DAO event tables
+    const auxDatesByEventId = new Map();
+    const auxDatesByWorldId = new Map();
+    const stagesByWorldId = new Map();
+    const stagesByEventId = new Map();
+    const recordAuxRange = (map, key, fromTs, toTs) => {
+      if (!key || (!fromTs && !toTs)) return;
+      const cur = map.get(key) || { fromTs: 0, toTs: 0 };
+      if (fromTs > 0 && (!cur.fromTs || fromTs < cur.fromTs)) cur.fromTs = fromTs;
+      if (toTs > 0 && (!cur.toTs || toTs > cur.toTs)) cur.toTs = toTs;
+      map.set(key, cur);
+    };
+
+    // Scan any Event* auxiliary tables in dao (e.g., EventScheduleMasters, EventTermMasters, EventFeatureMasters)
+    try {
+      for (const [k, arr] of Object.entries(dao || {})) {
+        if (!Array.isArray(arr) || !/^Event/i.test(k) || k === 'EventMainMasters') continue;
+        for (const row of arr) {
+          const eid = Number(safeCall(row, 'getEventId', 0) || (row && row._data && row._data.eventId) || 0);
+          const wid = Number(safeCall(row, 'getWorldId', 0) || (row && row._data && row._data.worldId) || 0);
+          const dr = extractDateRange(row);
+          if (eid) recordAuxRange(auxDatesByEventId, eid, dr.fromTs, dr.toTs);
+          if (wid) recordAuxRange(auxDatesByWorldId, wid, dr.fromTs, dr.toTs);
+        }
+      }
+    } catch {}
+
+    // Index Event Quest stages, Event RAID stages, Score Attack stages
+    const collectStageTable = (list, kindLabel) => {
+      for (const st of list || []) {
+        const sid = Number(safeCall(st, 'getStageId', 0));
+        const wid = Number(safeCall(st, 'getWorldId', 0));
+        const eid = Number(safeCall(st, 'getEventId', 0) || (st && st._data && st._data.eventId) || 0);
+        const dr = extractDateRange(st);
+        if (eid) recordAuxRange(auxDatesByEventId, eid, dr.fromTs, dr.toTs);
+        if (wid) recordAuxRange(auxDatesByWorldId, wid, dr.fromTs, dr.toTs);
+        const info = {
+          stageId: sid,
+          kind: kindLabel,
+          name: String(safeCall(st, 'getName', `关卡 #${sid}`) || ''),
+          ap: Number(safeCall(st, 'getStamina', 0) || safeCall(st, 'getBattlePoint', 0)),
+          fromDate: fmtDate(dr.fromTs),
+          toDate: fmtDate(dr.toTs),
+        };
+        if (wid) {
+          if (!stagesByWorldId.has(wid)) stagesByWorldId.set(wid, []);
+          stagesByWorldId.get(wid).push(info);
+        }
+        if (eid) {
+          if (!stagesByEventId.has(eid)) stagesByEventId.set(eid, []);
+          stagesByEventId.get(eid).push(info);
+        }
+      }
+    };
+    collectStageTable(dao.EventQuestStageMasters, '活动关卡');
+    collectStageTable(dao.EventRaidStageMasters, '活动 RAID');
+    collectStageTable(dao.ScoreAttackStageMasters, '个人武斗会');
+    collectStageTable(dao.GuildSAStageMasters, '公会武斗祭');
+
+    // Index ExchangeMainMasters for event date fallback & reward preview
+    const exchangesByNormName = new Map();
+    const exchangesByEventId = new Map();
+    const normalizeSeriesKey = (name) =>
+      String(name || '')
+        .replace(/[\[【（(][^\]】）)]*(?:復刻|复刻|リバイバル|revival|rerun)[^\]】）)]*[\]】）)]/gi, '')
+        .replace(/(?:復刻|复刻|リバイバル|revival|rerun)/gi, '')
+        .replace(/第\s*\d+\s*[回弹彈期]/g, '')
+        .replace(/[\s　・·\-_!！?？~～「」『』【】]/g, '')
+        .toLowerCase();
+
+    const ownedCharIds = new Set(
+      (dao.UserCharacters || []).map((u) => Number(safeCall(u, 'getCharacterId', 0))).filter(Boolean)
+    );
+    const ownedSummonIds = new Set(
+      (dao.UserSummons || []).map((u) => Number(safeCall(u, 'getSummonId', 0))).filter(Boolean)
+    );
+
+    const readTextFromObj = (obj, extraKeys = []) => {
+      if (!obj || typeof obj !== 'object') return '';
+      const keys = [
+        ...extraKeys,
+        'getDescription', 'getHelpText', 'getDetail', 'getOverview', 'getSummary',
+        'getNoticeText', 'getExplanation', 'getCatchCopy', 'getSubTitle', 'getCaption',
+        'getMessage', 'getBody', 'getContent', 'getText',
+        'description', 'helpText', 'detail', 'overview', 'summary', 'explanation', 'caption', 'message', 'body', 'content', 'text',
+      ];
+      const parts = [];
+      const seen = new Set();
+      const probe = (target) => {
+        if (!target || typeof target !== 'object') return;
+        for (const k of keys) {
+          let v = null;
+          try {
+            if (typeof target[k] === 'function' && target[k].length === 0) v = target[k]();
+            else if (typeof target[k] === 'string') v = target[k];
+          } catch {}
+          if (typeof v === 'string') {
+            const clean = v
+              .replace(/<br\s*\/?>/gi, '\n')
+              .replace(/<\/p>/gi, '\n')
+              .replace(/<[^>]+>/g, '')
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&amp;/g, '&')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+            if (clean && clean.length >= 2 && !seen.has(clean)) {
+              seen.add(clean);
+              parts.push(clean);
+            }
+          }
+        }
+      };
+      probe(obj);
+      if (obj._data) probe(obj._data);
+      return parts.join('\n').slice(0, 2000);
+    };
+
+    const resolveExchangeItemName = (d) => {
+      const direct = String(safeCall(d, 'getName', '') || safeCall(d, 'getItemName', '') || '').trim();
+      if (direct) return direct;
+      const t = Number(safeCall(d, 'getItemType', 0) || safeCall(d, 'getTargetType', 0) || safeCall(d, 'getRewardType', 0));
+      const id = Number(safeCall(d, 'getItemId', 0) || safeCall(d, 'getTargetId', 0) || safeCall(d, 'getRewardId', 0));
+      if (!id) return '';
+      const IT = (GameConst && GameConst.ITEM_TYPE) || {};
+      try {
+        if ((IT.CHARACTER && t === IT.CHARACTER) && CharacterMasterUtils && CharacterMasterUtils.getMainMaster) {
+          const m = CharacterMasterUtils.getMainMaster(id);
+          if (m && m.getName) return `[魂友] ${m.getName()}`;
+        }
+        if ((IT.SUMMON && t === IT.SUMMON) && SummonMasterUtils && SummonMasterUtils.getMainMaster) {
+          const m = SummonMasterUtils.getMainMaster(id);
+          if (m && m.getName) return `[神器] ${m.getName()}`;
+        }
+        const EquipmentMasterUtils = req('EquipmentMasterUtils');
+        if ((IT.EQUIPMENT && t === IT.EQUIPMENT) && EquipmentMasterUtils && EquipmentMasterUtils.getMainMaster) {
+          const m = EquipmentMasterUtils.getMainMaster(id);
+          if (m && m.getName) return `[武器] ${m.getName()}`;
+        }
+        const ItemMasterUtils = req('ItemMasterUtils');
+        if (ItemMasterUtils && typeof ItemMasterUtils.getMainMaster === 'function') {
+          const m = ItemMasterUtils.getMainMaster(t, id) || ItemMasterUtils.getMainMaster(id);
+          if (m && m.getName) return String(m.getName());
+        }
+      } catch {}
+      return '';
+    };
+
+    // Index Event Stories by worldId / eventId
+    const storiesByWorldId = new Map();
+    const storiesByEventId = new Map();
+    try {
+      for (const st of dao.StoryMainMasters || []) {
+        const sid = Number(safeCall(st, 'getStoryId', 0));
+        const wid = Number(safeCall(st, 'getWorldId', 0));
+        const eid = Number(safeCall(st, 'getEventId', 0) || (st && st._data && st._data.eventId) || 0);
+        const sname = String(safeCall(st, 'getName', '') || safeCall(st, 'getTitle', '') || '').trim();
+        if (!sid || !sname) continue;
+        const row = { storyId: sid, name: sname };
+        if (wid) {
+          if (!storiesByWorldId.has(wid)) storiesByWorldId.set(wid, []);
+          if (storiesByWorldId.get(wid).length < 20) storiesByWorldId.get(wid).push(row);
+        }
+        if (eid) {
+          if (!storiesByEventId.has(eid)) storiesByEventId.set(eid, []);
+          if (storiesByEventId.get(eid).length < 20) storiesByEventId.get(eid).push(row);
+        }
+      }
+    } catch {}
+
+    // Pre-index all characters & summons with release timestamps so events & gachas can link same-period new units
+    const buildUnitCatalog = (masters, kind, idGetter, iconPrefix, ownedSet) =>
+      (masters || [])
+        .map((m, idx) => {
+          const id = Number(safeCall(m, idGetter, 0));
+          if (!id) return null;
+          const dr = extractDateRange(m);
+          const attrCode = Number(safeCall(m, 'getAttribute', 0));
+          const rarity = Number(safeCall(m, 'getRarity', 0));
+          const statusType = kind === 'character' ? Number(safeCall(m, 'getStatusType', 0)) : 0;
+          return {
+            kind,
+            id,
+            idx,
+            name: String(safeCall(m, 'getName', `${kind} #${id}`) || ''),
+            attrCode,
+            attr: ATTR_NAMES[attrCode] || '无',
+            rarity,
+            rarityLabel: RARITY_LABELS[rarity] || '',
+            statusTypeLabel: STATUS_TYPE_LABELS[statusType] || '',
+            owned: ownedSet ? ownedSet.has(id) : false,
+            fromTs: dr.fromTs,
+            fromDate: fmtDate(dr.fromTs),
+            iconPath: toRemoteAssetUrl(`${iconPrefix}${id}.png`, false),
+          };
+        })
+        .filter(Boolean);
+
+    const allCharsCatalog = buildUnitCatalog(dao.CharacterMainMasters, 'character', 'getCharacterId', charIconPrefix, ownedCharIds);
+    const allSummonsCatalog = buildUnitCatalog(dao.SummonMainMasters, 'summon', 'getSummonId', summonIconPrefix, ownedSummonIds);
+    const allEquipsCatalog = buildUnitCatalog(dao.EquipmentMainMasters, 'equipment', 'getEquipmentId', equipIconPrefix, null);
+    const allDatedUnits = [...allCharsCatalog, ...allSummonsCatalog].filter((u) => u.fromTs > 0);
+
+    try {
+      const exDetailsById = new Map();
+      for (const d of dao.ExchangeDetailMasters || []) {
+        const exId = Number(safeCall(d, 'getExchangeId', 0));
+        if (!exId) continue;
+        if (!exDetailsById.has(exId)) exDetailsById.set(exId, []);
+        const nm = resolveExchangeItemName(d);
+        if (nm && exDetailsById.get(exId).length < 18) {
+          exDetailsById.get(exId).push({
+            name: nm,
+            limit: Number(safeCall(d, 'getLimitCount', 0) || safeCall(d, 'getExchangeLimit', 0)),
+            costCount: Number(safeCall(d, 'getCostCount', 0)),
+          });
+        }
+      }
+      for (const ex of dao.ExchangeMainMasters || []) {
+        const exId = Number(safeCall(ex, 'getExchangeId', 0));
+        const exName = String(safeCall(ex, 'getName', '') || '').trim();
+        const eid = Number(safeCall(ex, 'getEventId', 0) || (ex && ex._data && ex._data.eventId) || 0);
+        const dr = extractDateRange(ex);
+        const entry = {
+          exchangeId: exId,
+          name: exName,
+          fromTs: dr.fromTs,
+          toTs: dr.toTs,
+          fromDate: fmtDate(dr.fromTs),
+          toDate: fmtDate(dr.toTs),
+          items: exDetailsById.get(exId) || [],
+        };
+        if (eid) {
+          exchangesByEventId.set(eid, entry);
+          recordAuxRange(auxDatesByEventId, eid, dr.fromTs, dr.toTs);
+        }
+        const nk = normalizeSeriesKey(exName.replace(/交換所|交换所/g, ''));
+        if (nk && !exchangesByNormName.has(nk)) exchangesByNormName.set(nk, entry);
+      }
+    } catch {}
+
+    const rawEvents =
+      (EventMasterUtils && typeof EventMasterUtils.getEventMasters === 'function' ? EventMasterUtils.getEventMasters() : null) ||
+      dao.EventMainMasters ||
+      [];
+
+    const parsedEvents = [];
+    const seenEvIds = new Set();
+    for (const ev of rawEvents) {
+      const eventId = Number(safeCall(ev, 'getEventId', 0));
+      if (!eventId || seenEvIds.has(eventId)) continue;
+      seenEvIds.add(eventId);
+      const name = String(safeCall(ev, 'getName', `活动 #${eventId}`) || '').trim();
+      const eventType = Number(safeCall(ev, 'getEventType', 0));
+      const worldId = Number(safeCall(ev, 'getWorldId', 0));
+      const seriesKey = normalizeSeriesKey(name) || `ev-${eventId}`;
+
+      // Multi-source date resolution
+      let { fromTs, toTs, permanentEnd } = extractDateRange(ev);
+      if ((!fromTs || !toTs) && EventMasterUtils) {
+        for (const fnName of ['getFeatureMaster', 'getScheduleMaster', 'getTermMaster', 'getEventTermMaster']) {
+          if (typeof EventMasterUtils[fnName] === 'function') {
+            try {
+              const sub = EventMasterUtils[fnName](eventId);
+              const subDr = extractDateRange(sub);
+              if (!fromTs && subDr.fromTs) fromTs = subDr.fromTs;
+              if (!toTs && subDr.toTs) toTs = subDr.toTs;
+              if (subDr.permanentEnd) permanentEnd = true;
+            } catch {}
+          }
+        }
+      }
+      if (!fromTs || !toTs) {
+        const auxE = auxDatesByEventId.get(eventId);
+        if (auxE) {
+          if (!fromTs && auxE.fromTs) fromTs = auxE.fromTs;
+          if (!toTs && auxE.toTs) toTs = auxE.toTs;
+        }
+      }
+      if (!fromTs || !toTs) {
+        const auxW = worldId ? auxDatesByWorldId.get(worldId) : null;
+        if (auxW) {
+          if (!fromTs && auxW.fromTs) fromTs = auxW.fromTs;
+          if (!toTs && auxW.toTs) toTs = auxW.toTs;
+        }
+      }
+      const linkedExchange = exchangesByEventId.get(eventId) || exchangesByNormName.get(seriesKey) || null;
+      if (!fromTs && linkedExchange && linkedExchange.fromTs) fromTs = linkedExchange.fromTs;
+      if (!toTs && linkedExchange && linkedExchange.toTs) toTs = linkedExchange.toTs;
+
+      const isAvailNow = availableEventIds.has(eventId);
+      const status = computeStatus(fromTs, toTs, isAvailNow, permanentEnd);
+      const explicitRerun =
+        Boolean(safeCall(ev, 'getIsReprint', false) || safeCall(ev, 'isReprint', false) || (ev._data && ev._data.isReprint)) ||
+        /復刻|复刻|リバイバル|revival/i.test(name);
+
+      // Extract event boost units (特效魂友 & 神器)
+      const boostUnits = [];
+      try {
+        const fm = EventMasterUtils && typeof EventMasterUtils.getFeatureMaster === 'function' ? EventMasterUtils.getFeatureMaster(eventId) : null;
+        const bgId = fm && typeof fm.getBoostGroupId === 'function' ? fm.getBoostGroupId() : 0;
+        if (bgId && EventBoostGroupMasterUtils && typeof EventBoostGroupMasterUtils.getEventBoostGroupMasters === 'function') {
+          const seenBoost = new Set();
+          const groups = EventBoostGroupMasterUtils.getEventBoostGroupMasters(bgId) || [];
+          for (const g of groups) {
+            const ugs = EventBoostGroupMasterUtils.getEventBoostUnitGroupMasters
+              ? EventBoostGroupMasterUtils.getEventBoostUnitGroupMasters(g.getBoostUnitGroupId()) || []
+              : [];
+            for (const u of ugs) {
+              const tType = Number(safeCall(u, 'getTargetType', 0));
+              const tId = Number(safeCall(u, 'getTargetId', 0));
+              if (!tId) continue;
+              const bk = `${tType}:${tId}`;
+              if (seenBoost.has(bk)) continue;
+              seenBoost.add(bk);
+              if (GameConst.UNIT_TYPE && tType === GameConst.UNIT_TYPE.CHARACTER) {
+                const cm = CharacterMasterUtils && CharacterMasterUtils.getMainMaster ? CharacterMasterUtils.getMainMaster(tId) : null;
+                const ac = Number(safeCall(cm, 'getAttribute', 0));
+                boostUnits.push({
+                  kind: 'character',
+                  id: tId,
+                  name: safeCall(cm, 'getName', `魂友 #${tId}`),
+                  attrCode: ac,
+                  attr: ATTR_NAMES[ac] || '无',
+                  rarityLabel: RARITY_LABELS[safeCall(cm, 'getRarity', 0)] || '',
+                  iconPath: toRemoteAssetUrl(`${charIconPrefix}${tId}.png`, false),
+                });
+              } else if (GameConst.UNIT_TYPE && tType === GameConst.UNIT_TYPE.SUMMON) {
+                const sm = SummonMasterUtils && SummonMasterUtils.getMainMaster ? SummonMasterUtils.getMainMaster(tId) : null;
+                const ac = Number(safeCall(sm, 'getAttribute', 0));
+                boostUnits.push({
+                  kind: 'summon',
+                  id: tId,
+                  name: safeCall(sm, 'getName', `神器 #${tId}`),
+                  attrCode: ac,
+                  attr: ATTR_NAMES[ac] || '无',
+                  rarityLabel: RARITY_LABELS[safeCall(sm, 'getRarity', 0)] || '',
+                  iconPath: toRemoteAssetUrl(`${summonIconPrefix}${tId}.png`, false),
+                });
+              }
+            }
+          }
+        }
+      } catch {}
+
+      const eventBannerCands = [
+        ...eventBannerPrefixes.map((p) => `${p}${eventId}.png`),
+        BANNER_CONST.EVENT ? `${BANNER_CONST.EVENT}${eventId}.png` : '',
+        `image/banner/event/${eventId}.png`,
+        `image/event/banner/${eventId}.png`,
+        `image/event/logo/${eventId}.png`,
+        `image/event/top/${eventId}.png`,
+        `image/banner/event/event_${eventId}.png`,
+      ];
+      const banners = findBannersInManifest(/event.*(?:banner|logo|top|header|bg|title)|banner.*event/i, String(eventId), eventBannerCands);
+      const linkedStages = [
+        ...(stagesByEventId.get(eventId) || []),
+        ...((worldId ? stagesByWorldId.get(worldId) : null) || []),
+      ].slice(0, 24);
+      const linkedStories = [
+        ...(storiesByEventId.get(eventId) || []),
+        ...((worldId ? storiesByWorldId.get(worldId) : null) || []),
+      ].slice(0, 16);
+
+      // Extract event description from EventMainMaster + EventFeatureMaster
+      const descParts = [];
+      const evDesc = readTextFromObj(ev);
+      if (evDesc) descParts.push(evDesc);
+      try {
+        const fm = EventMasterUtils && typeof EventMasterUtils.getFeatureMaster === 'function' ? EventMasterUtils.getFeatureMaster(eventId) : null;
+        const fmDesc = readTextFromObj(fm);
+        if (fmDesc && !descParts.includes(fmDesc)) descParts.push(fmDesc);
+      } catch {}
+
+      // Correlate same-period newly released characters & summons (within event window)
+      const newUnits = [];
+      if (fromTs > 0) {
+        const winStart = fromTs - 2 * 86400000;
+        const winEnd = Math.min(toTs > fromTs ? toTs : fromTs + 18 * 86400000, fromTs + 21 * 86400000);
+        for (const u of allDatedUnits) {
+          if (u.fromTs >= winStart && u.fromTs <= winEnd) {
+            newUnits.push(u);
+          }
+        }
+        newUnits.sort((a, b) => b.rarity - a.rarity || a.fromTs - b.fromTs || a.id - b.id);
+      }
+
+      parsedEvents.push({
+        eventId,
+        worldId,
+        name,
+        eventType,
+        typeLabel: EVENT_TYPE_MAP[eventType] || '限时活动',
+        description: descParts.join('\n').slice(0, 1600),
+        fromTs,
+        toTs,
+        fromDate: fmtDate(fromTs),
+        toDate: fmtDate(toTs),
+        durationDays: fromTs > 0 && toTs > fromTs ? Math.max(1, Math.round((toTs - fromTs) / 86400000)) : null,
+        status,
+        seriesKey,
+        explicitRerun,
+        isRerun: explicitRerun,
+        runIndex: 1,
+        totalRuns: 1,
+        daysSincePrevRun: null,
+        daysSinceEnded: status === 'ended' && toTs > 0 ? Math.max(0, Math.floor((nowMs - toTs) / 86400000)) : null,
+        bannerUrl: banners[0] || '',
+        banners,
+        newUnits: newUnits.slice(0, 16),
+        boostUnits: boostUnits.slice(0, 20),
+        linkedGachas: [],
+        stages: linkedStages,
+        stories: linkedStories,
+        exchange: linkedExchange,
+        seriesRuns: [],
+      });
+    }
+
+    // Group by seriesKey chronologically to compute rerun history & attach full seriesRuns timeline
+    const bySeries = new Map();
+    for (const ev of parsedEvents) {
+      if (!bySeries.has(ev.seriesKey)) bySeries.set(ev.seriesKey, []);
+      bySeries.get(ev.seriesKey).push(ev);
+    }
+    for (const group of bySeries.values()) {
+      group.sort((a, b) => (a.fromTs || a.eventId) - (b.fromTs || b.eventId));
+      const total = group.length;
+      for (let i = 0; i < group.length; i++) {
+        const cur = group[i];
+        cur.totalRuns = total;
+        cur.runIndex = i + 1;
+        if (i > 0) {
+          cur.isRerun = true;
+          const prev = group[i - 1];
+          if (cur.fromTs > 0 && prev.fromTs > 0) {
+            cur.daysSincePrevRun = Math.max(0, Math.round((cur.fromTs - prev.fromTs) / 86400000));
+          }
+        }
+      }
+      const timeline = group.map((x) => ({
+        eventId: x.eventId,
+        name: x.name,
+        runIndex: x.runIndex,
+        isRerun: x.isRerun,
+        fromDate: x.fromDate,
+        toDate: x.toDate,
+        status: x.status,
+        daysSincePrevRun: x.daysSincePrevRun,
+      }));
+      for (const cur of group) cur.seriesRuns = timeline;
+    }
+
+    const statusOrder = { active: 0, upcoming: 1, ended: 2, unknown: 3, permanent: 4 };
+    parsedEvents.sort(
+      (a, b) =>
+        (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) ||
+        (a.status === 'upcoming' ? (a.fromTs || 0) - (b.fromTs || 0) : (b.fromTs || b.eventId) - (a.fromTs || a.eventId))
+    );
+
+    // 2. Gacha Pool Archive: Live gachaService.getList() + All DAO Gacha Master Tables
+    const parsedGachas = [];
+    const gachaById = new Map();
+
+    const classifyGachaType = (name, isSelectPick, isFree, isPaidOnly, status) => {
+      if (isSelectPick || /セレクト|自选|自選/i.test(name)) return '自选 PU 卡池';
+      if (/ステップ|step|阶梯|階梯/i.test(name)) return '阶梯 Step 卡池';
+      if (isFree || /無料|免费|免費/i.test(name)) return '免费卡池';
+      if (/チケット|券/i.test(name)) return '券抽卡池';
+      if (isPaidOnly || /有償|付费|付費|確定|必得/i.test(name)) return '付费 / 必得卡池';
+      if (/レアガチャ|常設|常驻|常规|プレミアム/i.test(name) || status === 'permanent') return '常驻卡池';
+      return '限定 / PU 卡池';
+    };
+
+    const upsertGacha = (entry) => {
+      if (!entry || !entry.gachaId) return;
+      const existing = gachaById.get(entry.gachaId);
+      if (existing) {
+        if (entry.status === 'active') existing.status = 'active';
+        if (!existing.fromTs && entry.fromTs) { existing.fromTs = entry.fromTs; existing.fromDate = entry.fromDate; }
+        if (!existing.toTs && entry.toTs) { existing.toTs = entry.toTs; existing.toDate = entry.toDate; }
+        if (!existing.bannerUrl && entry.bannerUrl) existing.bannerUrl = entry.bannerUrl;
+        if (entry.banners && entry.banners.length > existing.banners.length) existing.banners = entry.banners;
+        if (entry.buttons && entry.buttons.length > 0) existing.buttons = entry.buttons;
+        if (entry.pickupUnits && entry.pickupUnits.length > 0) existing.pickupUnits = entry.pickupUnits;
+        if (entry.description && !existing.description) existing.description = entry.description;
+        existing.isLive = existing.isLive || entry.isLive;
+        return;
+      }
+      gachaById.set(entry.gachaId, entry);
+      parsedGachas.push(entry);
+    };
+
+    const unwrapServicePayload = (res) => {
+      if (!res) return null;
+      if (
+        Array.isArray(res) &&
+        res.length >= 2 &&
+        (typeof res[0] === 'number' || res[0] === null || res[0] === undefined || typeof res[0] === 'boolean')
+      ) {
+        return res[1];
+      }
+      return res;
+    };
+
+    // 2a) Read LIVE open gachas from SERVICE_GACHA (read-only getList, same as opening Gacha tab)
+    try {
+      const gachaService = Singleton[SingletonConst.SERVICE_GACHA];
+      if (gachaService && typeof gachaService.getList === 'function') {
+        const rawListRes = await withTimeout(callCb(gachaService.getList, gachaService), 10000, '获取当前卡池列表').catch(() => null);
+        const listRes = unwrapServicePayload(rawListRes);
+        const liveList =
+          (Array.isArray(listRes) && listRes) ||
+          (listRes && (listRes.gachaList || listRes.list || listRes.gachas)) ||
+          [];
+        for (const g of liveList) {
+          if (!g) continue;
+          const gachaId = Number(safeCall(g, 'getGachaId', 0) || (g._data && g._data.gachaId) || g.gachaId || 0);
+          if (!gachaId) continue;
+          const name = String(safeCall(g, 'getGachaName', '') || safeCall(g, 'getName', '') || (g._data && g._data.name) || `卡池 #${gachaId}`).trim();
+          const { fromTs, toTs } = extractDateRange(g);
+          const isSelectPick = Boolean(safeCall(g, 'isSelectPick', false));
+          const rawBtns = (typeof g.getButtons === 'function' ? g.getButtons() : g.buttons) || [];
+          let hasFreeBtn = false;
+          let allPaidBtns = rawBtns.length > 0;
+          const buttons = [];
+          for (const btn of rawBtns) {
+            if (!btn) continue;
+            const costCount = Number(safeCall(btn, 'getCostCount', 0));
+            const skuId = Number(safeCall(btn, 'getSkuId', 0) || (btn._data && btn._data.skuId) || 0);
+            const drawCount = Number(safeCall(btn, 'getDrawCount', 0) || safeCall(btn, 'getCount', 0) || safeCall(btn, 'getLotteryCount', 0) || 1);
+            const remainCount = safeCall(btn, 'getRemainCount', null);
+            const costType = Number(safeCall(btn, 'getCostItemType', 0) || (btn._data && btn._data.costItemType) || 0);
+            const costItemId = Number(safeCall(btn, 'getCostItemId', 0) || (btn._data && btn._data.costItemId) || 0);
+            const isFree = costCount === 0 && skuId === 0;
+            const isPaid = Boolean(
+              skuId > 0 ||
+                (GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.PAID_GEM != null && costType === GameConst.ITEM_TYPE.PAID_GEM) ||
+                (GameConst.ITEM_ID && GameConst.ITEM_ID.PAID_GEM != null && costItemId === GameConst.ITEM_ID.PAID_GEM) ||
+                safeCall(btn, 'isPaid', false) ||
+                safeCall(btn, 'getIsPaid', false) ||
+                safeCall(btn, 'isPaidOnly', false) ||
+                safeCall(btn, 'getUsePaidGem', false) ||
+                (btn._data && (btn._data.isPaid || btn._data.paidOnly || btn._data.usePaidGem))
+            );
+            if (isFree) hasFreeBtn = true;
+            if (!isPaid) allPaidBtns = false;
+            buttons.push({
+              label: String(safeCall(btn, 'getButtonName', '') || safeCall(btn, 'getName', '') || `${drawCount}连抽`),
+              drawCount,
+              costCount,
+              isFree,
+              isPaid,
+              remainCount: remainCount !== null && remainCount !== undefined && Number.isFinite(Number(remainCount)) ? Number(remainCount) : null,
+            });
+          }
+
+          const gachaFlagPaid = Boolean(
+            safeCall(g, 'isPaid', false) ||
+              safeCall(g, 'getIsPaid', false) ||
+              safeCall(g, 'isPaidOnly', false) ||
+              (g._data && (g._data.isPaid || g._data.paidOnly))
+          );
+          const nameLooksPaid = /有償|有偿|付费|付費|paid|必中|必得|確定|确定|特别自选step|自选step\s*up/i.test(name);
+          const isPaidPool = !hasFreeBtn && (allPaidBtns || gachaFlagPaid || (buttons.length === 0 && nameLooksPaid) || (nameLooksPaid && buttons.every((b) => !b.isFree)));
+
+          const bannerCands = [
+            safeCall(g, 'getBannerPath', ''),
+            safeCall(g, 'getImagePath', ''),
+            safeCall(g, 'getBannerUrl', ''),
+            ...gachaBannerPrefixes.map((p) => `${p}${gachaId}.png`),
+            BANNER_CONST.GACHA ? `${BANNER_CONST.GACHA}${gachaId}.png` : '',
+            `image/banner/gacha/${gachaId}.png`,
+            `image/gacha/banner/${gachaId}.png`,
+            `image/gacha/top/${gachaId}.png`,
+            `image/banner/gacha/gacha_${gachaId}.png`,
+          ];
+          const banners = findBannersInManifest(/gacha.*(?:banner|top|logo|bg|img)|banner.*gacha/i, String(gachaId), bannerCands);
+          const desc = String(safeCall(g, 'getDescription', '') || safeCall(g, 'getText', '') || (g._data && g._data.description) || '').trim();
+
+          upsertGacha({
+            gachaId,
+            name,
+            typeLabel: classifyGachaType(name, isSelectPick, hasFreeBtn, isPaidPool, 'active'),
+            fromTs,
+            toTs,
+            fromDate: fmtDate(fromTs),
+            toDate: fmtDate(toTs),
+            status: 'active',
+            isLive: true,
+            isPaidPool,
+            isSelectPick,
+            hasFreeBtn,
+            bannerUrl: banners[0] || '',
+            banners,
+            buttons,
+            pickupUnits: [],
+            description: desc,
+          });
+        }
+      }
+    } catch {}
+
+    // 2b) Scan GachaMasterUtils + any DAO Gacha master tables for historical / upcoming gachas
+    const masterGachaLists = [];
+    try {
+      if (GachaMasterUtils) {
+        for (const fn of ['getMainMasters', 'getGachaMainMasters', 'getAllGachaMasters', 'getMasters']) {
+          if (typeof GachaMasterUtils[fn] === 'function') {
+            const list = GachaMasterUtils[fn]();
+            if (Array.isArray(list) && list.length > 0) masterGachaLists.push(list);
+          }
+        }
+      }
+      for (const [k, arr] of Object.entries(dao || {})) {
+        if (Array.isArray(arr) && /gacha/i.test(k) && /main|master/i.test(k) && !/detail|lineup|rate|box|event|ticket/i.test(k)) {
+          masterGachaLists.push(arr);
+        }
+      }
+    } catch {}
+
+    for (const rawList of masterGachaLists) {
+      for (const g of rawList) {
+        if (!g) continue;
+        const gachaId = Number(safeCall(g, 'getGachaId', 0) || (g._data && g._data.gachaId) || 0);
+        if (!gachaId) continue;
+        const name = String(safeCall(g, 'getName', '') || safeCall(g, 'getGachaName', '') || `卡池 #${gachaId}`).trim();
+        const { fromTs, toTs, permanentEnd } = extractDateRange(g);
+        const status = computeStatus(fromTs, toTs, false, permanentEnd);
+        const bannerCands = [
+          ...gachaBannerPrefixes.map((p) => `${p}${gachaId}.png`),
+          BANNER_CONST.GACHA ? `${BANNER_CONST.GACHA}${gachaId}.png` : '',
+          `image/banner/gacha/${gachaId}.png`,
+          `image/gacha/banner/${gachaId}.png`,
+          `image/gacha/top/${gachaId}.png`,
+        ];
+        const banners = findBannersInManifest(/gacha.*(?:banner|top|logo|bg|img)|banner.*gacha/i, String(gachaId), bannerCands);
+        const masterPaid =
+          !/無料|免费|免費/i.test(name) &&
+          /有償|有偿|付费|付費|paid|必中|必得|確定|确定|特别自选step|自选step\s*up/i.test(name);
+        upsertGacha({
+          gachaId,
+          name,
+          typeLabel: classifyGachaType(name, false, false, masterPaid, status),
+          fromTs,
+          toTs,
+          fromDate: fmtDate(fromTs),
+          toDate: fmtDate(toTs),
+          status,
+          isLive: false,
+          isPaidPool: masterPaid,
+          isSelectPick: /セレクト|自选|自選/i.test(name),
+          hasFreeBtn: /無料|免费|免費/i.test(name),
+          bannerUrl: banners[0] || '',
+          banners,
+          buttons: [],
+          pickupUnits: [],
+          description: String(safeCall(g, 'getDescription', '') || safeCall(g, 'getText', '') || '').trim(),
+        });
+      }
+    }
+
+    parsedGachas.sort(
+      (a, b) =>
+        (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) ||
+        (a.status === 'upcoming' ? (a.fromTs || 0) - (b.fromTs || 0) : (b.fromTs || b.gachaId) - (a.fromTs || a.gachaId))
+    );
+
+    // 3. Real In-Game Announcements / News (お知らせ) + Active Campaigns
+    const notices = [];
+    const seenNotices = new Set();
+    const pushNotice = (n) => {
+      if (!n || !n.title) return;
+      const k = `${n.id || ''}:${n.title}`;
+      if (seenNotices.has(k)) return;
+      seenNotices.add(k);
+      notices.push(n);
+    };
+
+    const parseNoticeItem = (raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const id = Number(
+        safeCall(raw, 'getNewsId', 0) ||
+          safeCall(raw, 'getInformationId', 0) ||
+          safeCall(raw, 'getNoticeId', 0) ||
+          safeCall(raw, 'getId', 0) ||
+          raw.newsId ||
+          raw.informationId ||
+          raw.id ||
+          (raw._data && (raw._data.newsId || raw._data.informationId || raw._data.id)) ||
+          0
+      );
+      const title = String(
+        safeCall(raw, 'getTitle', '') ||
+          safeCall(raw, 'getName', '') ||
+          safeCall(raw, 'getSubject', '') ||
+          raw.title ||
+          raw.subject ||
+          (raw._data && (raw._data.title || raw._data.subject || raw._data.name)) ||
+          ''
+      ).trim();
+      if (!title) return null;
+
+      let detailUrl = '';
+      const urlKeys = ['getUrl', 'getPageUrl', 'getDetailUrl', 'getWebUrl', 'getHtmlUrl', 'getLinkUrl', 'getNewsUrl', 'url', 'pageUrl', 'detailUrl', 'webUrl', 'htmlUrl', 'linkUrl'];
+      const probeUrls = (t) => {
+        if (!t || typeof t !== 'object') return;
+        for (const k of urlKeys) {
+          let v = null;
+          try {
+            v = typeof t[k] === 'function' && t[k].length === 0 ? t[k]() : t[k];
+          } catch {}
+          if (typeof v === 'string' && /^https?:\/\//i.test(v.trim())) {
+            detailUrl = v.trim();
+            return;
+          }
+        }
+      };
+      probeUrls(raw);
+      if (!detailUrl && raw._data) probeUrls(raw._data);
+
+      const rawHtmlCandidates = [
+        safeCall(raw, 'getBody', ''),
+        safeCall(raw, 'getHtml', ''),
+        safeCall(raw, 'getDetail', ''),
+        safeCall(raw, 'getContent', ''),
+        safeCall(raw, 'getMessage', ''),
+        safeCall(raw, 'getText', ''),
+        raw.body,
+        raw.html,
+        raw.detail,
+        raw.content,
+        raw.message,
+        raw.text,
+        raw._data && (raw._data.body || raw._data.html || raw._data.detail || raw._data.content || raw._data.message || raw._data.text),
+      ];
+      const bodyRaw = String(rawHtmlCandidates.find((x) => typeof x === 'string' && x.trim()) || '').trim();
+      const images = [];
+      const addImg = (u) => {
+        if (u && /^https?:\/\//i.test(u) && !images.includes(u)) images.push(u);
+      };
+      const imgMatches = bodyRaw.match(/<img[^>]+src=["']([^"']+)["']/gi) || [];
+      for (const m of imgMatches) {
+        const sm = m.match(/src=["']([^"']+)["']/i);
+        if (sm && sm[1]) addImg(sm[1]);
+      }
+      for (const bk of ['getBannerUrl', 'getImageUrl', 'getBannerPath', 'getImagePath', 'getThumbnailPath', 'bannerUrl', 'imageUrl', 'bannerPath', 'imagePath']) {
+        let v = null;
+        try {
+          v = typeof raw[bk] === 'function' ? raw[bk]() : (raw[bk] || (raw._data && raw._data[bk]));
+        } catch {}
+        if (typeof v === 'string' && v.trim()) {
+          addImg(toRemoteAssetUrl(v.trim(), false));
+        }
+      }
+      if (id > 0) {
+        const mfImgs = findBannersInManifest(/(?:news|notice|info|information|announce).*(?:banner|img|image|top|thumb)/i, String(id), [
+          `image/news/${id}.png`,
+          `image/banner/news/${id}.png`,
+          `image/information/${id}.png`,
+        ]);
+        for (const u of mfImgs) addImg(u);
+      }
+
+      const bodyText = (bodyRaw
+        ? bodyRaw
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/p>/gi, '\n')
+            .replace(/<[^>]+>/g, '')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim()
+        : readTextFromObj(raw));
+
+      const dr = extractDateRange(raw);
+      const category = String(safeCall(raw, 'getCategoryName', '') || safeCall(raw, 'getCategory', '') || raw.category || '官方公告');
+      return {
+        id,
+        title,
+        category,
+        ts: dr.fromTs,
+        date: fmtDate(dr.fromTs),
+        detailUrl,
+        bodyText: bodyText.slice(0, 4000),
+        images: images.slice(0, 8),
+      };
+    };
+
+    // Probe read-only News / Information service if available (parse ALL before sorting newest-first!)
+    try {
+      for (const [k, svcKey] of Object.entries(SingletonConst || {})) {
+        if (!/^SERVICE_(NEWS|INFO|INFORMATION|NOTICE|ANNOUNCEMENT)/i.test(k)) continue;
+        const svc = Singleton[svcKey];
+        if (!svc) continue;
+        const fn = svc.getList || svc.getNewsList || svc.getInformationList || svc.getData;
+        if (typeof fn !== 'function') continue;
+        const rawRes = await withTimeout(callCb(fn, svc), 6000, '读取官方公告').catch(() => null);
+        const res = unwrapServicePayload(rawRes);
+        const arr =
+          (Array.isArray(res) && res) ||
+          (res && (res.newsList || res.informationList || res.noticeList || res.list || res.items)) ||
+          [];
+        for (const item of arr) {
+          pushNotice(parseNoticeItem(item));
+        }
+      }
+    } catch {}
+
+    // Scan DAO for any News/Information/Notice tables (parse ALL before sorting newest-first!)
+    try {
+      for (const [k, arr] of Object.entries(dao || {})) {
+        if (!Array.isArray(arr) || !/(News|Notice|Information|Announce)/i.test(k)) continue;
+        for (const item of arr) {
+          pushNotice(parseNoticeItem(item));
+        }
+      }
+    } catch {}
+    notices.sort((a, b) => (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0));
+
+    // Cross-link events with same-period non-permanent gachas & matching notices
+    const isStarterOrPermanentGacha = (g) =>
+      g.status === 'permanent' ||
+      g.typeLabel === '常驻卡池' ||
+      /白金|プラチナ|武器扭蛋|武器ガチャ|新玩家|初心者|スタートダッシュ|レアガチャ/i.test(g.name || '');
+
+    for (const ev of parsedEvents) {
+      const evCore = ev.seriesKey && ev.seriesKey.length >= 3 ? ev.seriesKey : '';
+      const matchedGachas = [];
+      for (const g of parsedGachas) {
+        if (isStarterOrPermanentGacha(g)) continue;
+        const gKey = normalizeSeriesKey(g.name);
+        const nameHit = Boolean(evCore && gKey && gKey.includes(evCore));
+        const timeHit = Boolean(ev.fromTs > 0 && g.fromTs > 0 && Math.abs(g.fromTs - ev.fromTs) <= 2 * 86400000);
+        if (nameHit || timeHit) {
+          matchedGachas.push({
+            gachaId: g.gachaId,
+            name: g.name,
+            typeLabel: g.typeLabel,
+            status: g.status,
+            fromDate: g.fromDate,
+            toDate: g.toDate,
+            bannerUrl: g.bannerUrl,
+          });
+        }
+      }
+      ev.linkedGachas = matchedGachas.slice(0, 8);
+      if (!ev.description && evCore) {
+        const hitNotice = notices.find((n) => n.bodyText && normalizeSeriesKey(n.title).includes(evCore));
+        if (hitNotice) ev.description = hitNotice.bodyText.slice(0, 1200);
+      }
+    }
+
+    // Active / Upcoming Campaigns (AP半减、掉落翻倍等)
+    const campaigns = [];
+    try {
+      for (const [k, arr] of Object.entries(dao || {})) {
+        if (!Array.isArray(arr) || !/Campaign/i.test(k)) continue;
+        for (const c of arr) {
+          const dr = extractDateRange(c);
+          const st = computeStatus(dr.fromTs, dr.toTs, false, dr.permanentEnd);
+          if (st !== 'active' && st !== 'upcoming') continue;
+          const cname = String(safeCall(c, 'getName', '') || safeCall(c, 'getTitle', '') || safeCall(c, 'getDescription', '') || '').trim();
+          if (!cname) continue;
+          campaigns.push({
+            name: cname,
+            status: st,
+            fromTs: dr.fromTs,
+            toTs: dr.toTs,
+            fromDate: fmtDate(dr.fromTs),
+            toDate: fmtDate(dr.toTs),
+          });
+        }
+      }
+    } catch {}
+
+    // 4. Recent New Units (sorted by REAL release date DESC, fallback to master array insertion order DESC)
+    const selectRecentUnits = (catalog, limit) => {
+      const dated = catalog.filter((x) => x.fromTs > 0 && x.fromTs <= nowMs + 90 * 86400000);
+      if (dated.length >= 4) {
+        dated.sort((a, b) => b.fromTs - a.fromTs || b.rarity - a.rarity || b.idx - a.idx);
+        return dated.slice(0, limit);
+      }
+      const highRarity = catalog.filter((x) => x.rarity >= 3);
+      const pool = highRarity.length >= limit ? highRarity : catalog;
+      return pool.slice().sort((a, b) => b.idx - a.idx).slice(0, limit);
+    };
+
+    const recentChars = selectRecentUnits(allCharsCatalog, 18);
+    const recentSummons = selectRecentUnits(allSummonsCatalog, 12);
+    const recentEquips = selectRecentUnits(allEquipsCatalog, 12);
+
+    // 5. Build "Recent Version Updates" timeline grouped by open/release date (YYYY-MM-DD)
+    // Exclude permanent standard/starter pools so the top timeline stays focused on real version updates
+    const timelineMap = new Map();
+    const pushTimeline = (dayKey, item) => {
+      if (!dayKey) return;
+      if (!timelineMap.has(dayKey)) timelineMap.set(dayKey, { date: dayKey, events: [], gachas: [], units: [], campaigns: [] });
+      timelineMap.get(dayKey)[item.bucket].push(item.data);
+    };
+    const cutoffMs = nowMs - 45 * 86400000;
+    for (const e of parsedEvents) {
+      if (e.fromTs >= cutoffMs || e.status === 'active' || e.status === 'upcoming') {
+        const day = (e.fromDate || '').slice(0, 10) || (e.status === 'active' ? '当前进行中' : '');
+        if (day) pushTimeline(day, { bucket: 'events', data: { eventId: e.eventId, name: e.name, status: e.status, typeLabel: e.typeLabel, isRerun: e.isRerun } });
+      }
+    }
+    for (const g of parsedGachas) {
+      if (isStarterOrPermanentGacha(g)) continue;
+      if (g.fromTs >= cutoffMs || g.status === 'upcoming') {
+        const day = (g.fromDate || '').slice(0, 10);
+        if (day) pushTimeline(day, { bucket: 'gachas', data: { gachaId: g.gachaId, name: g.name, status: g.status, typeLabel: g.typeLabel } });
+      }
+    }
+    for (const u of [...recentChars, ...recentSummons]) {
+      if (u.fromTs >= cutoffMs && u.fromDate) {
+        pushTimeline(u.fromDate.slice(0, 10), { bucket: 'units', data: { kind: u.kind, id: u.id, name: u.name, rarityLabel: u.rarityLabel, attr: u.attr } });
+      }
+    }
+    for (const c of campaigns) {
+      const day = (c.fromDate || '').slice(0, 10);
+      if (day) pushTimeline(day, { bucket: 'campaigns', data: c });
+    }
+    const versionTimeline = [...timelineMap.values()]
+      .sort((a, b) => (a.date === '当前进行中' ? -1 : b.date === '当前进行中' ? 1 : b.date.localeCompare(a.date)))
+      .slice(0, 12);
+
+    return {
+      nowMs,
+      nowDate: fmtDate(nowMs),
+      assetHostUrl,
+      summary: {
+        activeEvents: parsedEvents.filter((e) => e.status === 'active').length,
+        upcomingEvents: parsedEvents.filter((e) => e.status === 'upcoming').length,
+        totalEvents: parsedEvents.length,
+        rerunEvents: parsedEvents.filter((e) => e.isRerun).length,
+        activeGachas: parsedGachas.filter((g) => g.status === 'active').length,
+        upcomingGachas: parsedGachas.filter((g) => g.status === 'upcoming').length,
+        totalGachas: parsedGachas.length,
+        noticeCount: notices.length,
+      },
+      events: parsedEvents.slice(0, 300),
+      gachas: parsedGachas.slice(0, 300),
+      recentChars,
+      recentSummons,
+      recentEquips,
+      notices: notices.slice(0, 40),
+      campaigns: campaigns.slice(0, 20),
+      versionTimeline,
+    };
+  }
+
+  /**
+   * Read-only Gacha Pool Detail: fetches UP / pickup units, pullable lineup with probabilities,
+   * owned status, Step Up details, and same-period correlated units.
+   */
+  async function getGachaPoolDetail(gachaId) {
+    const gid = Number(gachaId) || 0;
+    if (!gid) throw new Error('无效的卡池 ID');
+    const core = getCore();
+    if (!core.ready) throw new Error('游戏数据尚未就绪');
+    const { dao, Singleton, SingletonConst, GameConst } = core;
+    const CharacterMasterUtils = req('CharacterMasterUtils');
+    const SummonMasterUtils = req('SummonMasterUtils');
+    const EquipmentMasterUtils = req('EquipmentMasterUtils');
+    const ResourceConstants = req('ResourceConstants');
+
+    const ATTR_NAMES = { 1: '火', 2: '水', 3: '风', 4: '土', 5: '光', 6: '暗' };
+    const RARITY_LABELS = { 1: 'N', 2: 'R', 3: 'SR', 4: 'SSR', 5: 'UR' };
+    const ICON_CONST = (ResourceConstants && ResourceConstants.ICON) || {};
+    const charIconPrefix = ICON_CONST.CHARACTER || 'image/character/icon/';
+    const summonIconPrefix = ICON_CONST.SUMMON || 'image/summon/icon/';
+    const equipIconPrefix = ICON_CONST.EQUIPMENT || 'image/equipment/icon/';
+
+    let assetHostUrl = '';
+    let webLoader = null;
+    try {
+      const loader = Singleton[SingletonConst.ASSET_LOADER] || Singleton.assetLoader;
+      if (loader && typeof loader.getHostUrl === 'function') {
+        assetHostUrl = String(loader.getHostUrl() || '');
+        if (assetHostUrl && !assetHostUrl.endsWith('/')) assetHostUrl += '/';
+      }
+      webLoader = (loader && loader._loader) || loader || null;
+    } catch {}
+
+    const toAssetUrl = (relPath) => {
+      if (!assetHostUrl || !relPath) return '';
+      if (/^https?:\/\//i.test(String(relPath))) return String(relPath);
+      const clean = String(relPath).replace(/^\/+/, '');
+      try {
+        if (webLoader && typeof webLoader._convertToMD5Path === 'function' && typeof webLoader._makeRemoteUrl === 'function') {
+          const finalUrl = webLoader._makeRemoteUrl(webLoader._convertToMD5Path(assetHostUrl + clean));
+          if (finalUrl && /^https?:\/\//i.test(finalUrl)) return finalUrl;
+        }
+      } catch {}
+      return assetHostUrl + clean;
+    };
+
+    const unwrapPayload = (res) => {
+      if (!res) return null;
+      if (Array.isArray(res) && res.length >= 2 && (typeof res[0] === 'number' || res[0] == null || typeof res[0] === 'boolean')) {
+        return res[1];
+      }
+      return res;
+    };
+
+    const ownedCharIds = new Set((dao.UserCharacters || []).map((u) => Number(safeCall(u, 'getCharacterId', 0))).filter(Boolean));
+    const ownedSummonIds = new Set((dao.UserSummons || []).map((u) => Number(safeCall(u, 'getSummonId', 0))).filter(Boolean));
+    const ownedEquipIds = new Set((dao.UserEquipments || []).map((u) => Number(safeCall(u, 'getEquipmentId', 0))).filter(Boolean));
+
+    const charById = new Map();
+    for (const m of dao.CharacterMainMasters || []) {
+      const id = Number(safeCall(m, 'getCharacterId', 0));
+      if (id) charById.set(id, m);
+    }
+    const summonById = new Map();
+    for (const m of dao.SummonMainMasters || []) {
+      const id = Number(safeCall(m, 'getSummonId', 0));
+      if (id) summonById.set(id, m);
+    }
+    const equipById = new Map();
+    for (const m of dao.EquipmentMainMasters || []) {
+      const id = Number(safeCall(m, 'getEquipmentId', 0));
+      if (id) equipById.set(id, m);
+    }
+
+    const IT = (GameConst && GameConst.ITEM_TYPE) || {};
+    const UT = (GameConst && GameConst.UNIT_TYPE) || {};
+
+    const resolvePoolUnit = (kindHint, rawType, rawId, rateVal, isPickup) => {
+      const id = Number(rawId) || 0;
+      if (!id) return null;
+      let kind = kindHint || '';
+      const t = Number(rawType) || 0;
+      if (!kind && t > 0) {
+        if ((IT.CHARACTER && t === IT.CHARACTER) || (UT.CHARACTER && t === UT.CHARACTER)) kind = 'character';
+        else if ((IT.SUMMON && t === IT.SUMMON) || (UT.SUMMON && t === UT.SUMMON)) kind = 'summon';
+        else if ((IT.EQUIPMENT && t === IT.EQUIPMENT) || (UT.EQUIPMENT && t === UT.EQUIPMENT)) kind = 'equipment';
+      }
+      if (!kind) {
+        if (charById.has(id)) kind = 'character';
+        else if (summonById.has(id)) kind = 'summon';
+        else if (equipById.has(id)) kind = 'equipment';
+        else return null;
+      }
+      let m = null;
+      let owned = false;
+      let iconPrefix = charIconPrefix;
+      if (kind === 'character') {
+        m = (CharacterMasterUtils && CharacterMasterUtils.getMainMaster && CharacterMasterUtils.getMainMaster(id)) || charById.get(id);
+        owned = ownedCharIds.has(id);
+        iconPrefix = charIconPrefix;
+      } else if (kind === 'summon') {
+        m = (SummonMasterUtils && SummonMasterUtils.getMainMaster && SummonMasterUtils.getMainMaster(id)) || summonById.get(id);
+        owned = ownedSummonIds.has(id);
+        iconPrefix = summonIconPrefix;
+      } else if (kind === 'equipment') {
+        m = (EquipmentMasterUtils && EquipmentMasterUtils.getMainMaster && EquipmentMasterUtils.getMainMaster(id)) || equipById.get(id);
+        owned = ownedEquipIds.has(id);
+        iconPrefix = equipIconPrefix;
+      }
+      if (!m) return null;
+      const ac = Number(safeCall(m, 'getAttribute', 0));
+      const rarity = Number(safeCall(m, 'getRarity', 0));
+      const rateNum = rateVal != null && rateVal !== '' && Number.isFinite(Number(rateVal)) ? Number(rateVal) : null;
+      return {
+        kind,
+        id,
+        name: String(safeCall(m, 'getName', `${kind} #${id}`) || ''),
+        attrCode: ac,
+        attr: ATTR_NAMES[ac] || '无',
+        rarity,
+        rarityLabel: RARITY_LABELS[rarity] || '',
+        owned,
+        isPickup: Boolean(isPickup),
+        rate: rateNum,
+        iconPath: toAssetUrl(`${iconPrefix}${id}.png`),
+      };
+    };
+
+    const unitMap = new Map();
+    const recordUnit = (entry) => {
+      if (!entry) return;
+      const key = `${entry.kind}:${entry.id}`;
+      const cur = unitMap.get(key);
+      if (cur) {
+        if (entry.isPickup) cur.isPickup = true;
+        if (entry.rate != null && (cur.rate == null || entry.rate > cur.rate)) cur.rate = entry.rate;
+      } else {
+        unitMap.set(key, entry);
+      }
+    };
+
+    const descriptions = [];
+    const steps = [];
+    const seenVisited = new Set();
+
+    const readProp = (obj, names) => {
+      for (const k of names) {
+        try {
+          if (typeof obj[k] === 'function' && obj[k].length === 0) {
+            const v = obj[k]();
+            if (v !== undefined && v !== null && v !== '') return v;
+          } else if (obj[k] !== undefined && obj[k] !== null && obj[k] !== '') {
+            return obj[k];
+          }
+        } catch {}
+      }
+      if (obj._data && obj._data !== obj) {
+        for (const k of names) {
+          if (obj._data[k] !== undefined && obj._data[k] !== null && obj._data[k] !== '') return obj._data[k];
+        }
+      }
+      return null;
+    };
+
+    const harvestObject = (node, depth = 0, parentPickup = false) => {
+      if (!node || typeof node !== 'object' || depth > 6) return;
+      if (seenVisited.has(node)) return;
+      seenVisited.add(node);
+
+      if (Array.isArray(node)) {
+        for (const item of node.slice(0, 600)) harvestObject(item, depth + 1, parentPickup);
+        return;
+      }
+
+      const isPu = Boolean(
+        parentPickup ||
+          readProp(node, ['isPickup', 'isPickUp', 'getIsPickup', 'getIsPickUp', 'isFeatured', 'pickup', 'pickUp', 'isSelectPick'])
+      );
+      const rate = readProp(node, ['getRate', 'getProbability', 'getEmissionRate', 'getProvideRate', 'getRatio', 'rate', 'probability', 'emissionRate', 'provideRate', 'ratio']);
+
+      const charId = readProp(node, ['getCharacterId', 'characterId', 'charId']);
+      const summonId = readProp(node, ['getSummonId', 'summonId']);
+      const equipId = readProp(node, ['getEquipmentId', 'equipmentId', 'weaponId']);
+      if (charId) recordUnit(resolvePoolUnit('character', 0, charId, rate, isPu));
+      if (summonId) recordUnit(resolvePoolUnit('summon', 0, summonId, rate, isPu));
+      if (equipId) recordUnit(resolvePoolUnit('equipment', 0, equipId, rate, isPu));
+
+      const genericId = readProp(node, ['getItemId', 'getTargetId', 'getUnitId', 'getRewardId', 'itemId', 'targetId', 'unitId', 'rewardId']);
+      const genericType = readProp(node, ['getItemType', 'getTargetType', 'getUnitType', 'getRewardType', 'itemType', 'targetType', 'unitType', 'rewardType']);
+      if (genericId && !charId && !summonId && !equipId) {
+        recordUnit(resolvePoolUnit('', genericType, genericId, rate, isPu));
+      }
+
+      // Check step info
+      const stepNo = readProp(node, ['getStep', 'getStepNo', 'getStepNumber', 'step', 'stepNo', 'stepNumber']);
+      if (stepNo && Number(stepNo) > 0 && Number(stepNo) <= 20) {
+        const sLabel = String(readProp(node, ['getDescription', 'getName', 'getText', 'getLabel', 'description', 'name', 'text']) || `Step ${stepNo}`);
+        const sCost = Number(readProp(node, ['getCostCount', 'costCount', 'cost']) || 0);
+        const sDraw = Number(readProp(node, ['getDrawCount', 'getLotteryCount', 'drawCount', 'count']) || 0);
+        if (!steps.some((x) => x.stepNo === Number(stepNo))) {
+          steps.push({ stepNo: Number(stepNo), label: sLabel, costCount: sCost, drawCount: sDraw });
+        }
+      }
+
+      // Description text
+      const dTxt = readProp(node, ['getDescription', 'getDetailText', 'getAttention', 'getNote', 'description', 'detailText', 'attention', 'note']);
+      if (typeof dTxt === 'string' && dTxt.trim().length >= 8 && !descriptions.includes(dTxt.trim())) {
+        descriptions.push(dTxt.trim());
+      }
+
+      // Traverse children (own keys + zero-arg getter arrays/objects)
+      const keys = new Set(Object.keys(node));
+      const proto = Object.getPrototypeOf(node);
+      if (proto && proto !== Object.prototype) {
+        for (const k of Object.getOwnPropertyNames(proto)) {
+          if (/^get(Pickup|PickUp|SelectPick|Lineup|Lottery|Detail|Rate|Prob|Emission|Provide|Unit|Character|Summon|Equipment|Item|Step|Group|List|Data)/i.test(k)) {
+            keys.add(k);
+          }
+        }
+      }
+      for (const k of keys) {
+        if (k === 'constructor' || k === 'parent' || k === '_parent') continue;
+        let val = null;
+        try {
+          if (typeof node[k] === 'function' && node[k].length === 0) val = node[k]();
+          else if (typeof node[k] !== 'function') val = node[k];
+        } catch {}
+        if (!val || typeof val !== 'object') continue;
+        const nextPu = parentPickup || /pickup|pick_?up|select_?pick|featured/i.test(k);
+        if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'number') {
+          if (/char/i.test(k)) for (const id of val) recordUnit(resolvePoolUnit('character', 0, id, null, nextPu));
+          else if (/summon/i.test(k)) for (const id of val) recordUnit(resolvePoolUnit('summon', 0, id, null, nextPu));
+          else if (/equip|weapon/i.test(k)) for (const id of val) recordUnit(resolvePoolUnit('equipment', 0, id, null, nextPu));
+          else if (nextPu) for (const id of val) recordUnit(resolvePoolUnit('', 0, id, null, true));
+        } else {
+          harvestObject(val, depth + 1, nextPu);
+        }
+      }
+    };
+
+    let source = 'summary_only';
+    const gachaService = Singleton[SingletonConst.SERVICE_GACHA];
+
+    // 1) Read-only GachaService detail / rate / lineup APIs (strictly NEVER calls play/draw/buy/set!)
+    if (gachaService) {
+      const READ_ONLY_PRIORITY = [
+        'getDetail', 'getGachaDetail', 'getLotteryInfo', 'getProbability', 'getEmissionRate',
+        'getProvideRate', 'getRate', 'getLineup', 'getPickup', 'getSelectPickList', 'getInfo',
+      ];
+      const WRITE_BLOCK_RE = /play|draw|exec|buy|use|set|update|post|send|delete|reset|exchange|confirm|selectPick$|save|commit/i;
+      const proto = Object.getPrototypeOf(gachaService);
+      const discovered = new Set(READ_ONLY_PRIORITY);
+      for (const k of [...Object.keys(gachaService), ...(proto ? Object.getOwnPropertyNames(proto) : [])]) {
+        if (
+          typeof gachaService[k] === 'function' &&
+          /^(get|fetch|load)/i.test(k) &&
+          /(detail|rate|prob|lineup|lottery|emission|provide|pickup|select|step|info|item|unit)/i.test(k) &&
+          !WRITE_BLOCK_RE.test(k)
+        ) {
+          discovered.add(k);
+        }
+      }
+      for (const fnName of discovered) {
+        if (typeof gachaService[fnName] !== 'function') continue;
+        try {
+          const raw = await withTimeout(callCb(gachaService[fnName], gachaService, gid), 5000, `读取卡池详情 ${fnName}`).catch(() => null);
+          const payload = unwrapPayload(raw);
+          if (payload && typeof payload === 'object') {
+            const before = unitMap.size;
+            harvestObject(payload, 0, false);
+            if (unitMap.size > before) {
+              source = 'live_api';
+              break;
+            }
+          }
+        } catch {}
+      }
+
+      // Also inspect the live list object for this gachaId
+      if (typeof gachaService.getList === 'function') {
+        try {
+          const rawList = await withTimeout(callCb(gachaService.getList, gachaService), 6000, '读取卡池项').catch(() => null);
+          const listRes = unwrapPayload(rawList);
+          const liveList = (Array.isArray(listRes) && listRes) || (listRes && (listRes.gachaList || listRes.list)) || [];
+          const hit = liveList.find((g) => Number(safeCall(g, 'getGachaId', 0) || (g && g._data && g._data.gachaId) || 0) === gid);
+          if (hit) {
+            const before = unitMap.size;
+            harvestObject(hit, 0, false);
+            if (unitMap.size > before && source === 'summary_only') source = 'live_api';
+          }
+        } catch {}
+      }
+    }
+
+    // 2) Scan DAO *Gacha* master tables for rows belonging to gid
+    try {
+      for (const [k, arr] of Object.entries(dao || {})) {
+        if (!Array.isArray(arr) || !/gacha/i.test(k) || /user/i.test(k)) continue;
+        for (const row of arr) {
+          const rowGid = Number(readProp(row, ['getGachaId', 'gachaId', 'getGachaMainId', 'gachaMainId']) || 0);
+          if (rowGid === gid) {
+            const before = unitMap.size;
+            harvestObject(row, 0, /pickup|pick_?up|select/i.test(k));
+            if (unitMap.size > before && source === 'summary_only') source = 'dao_master';
+          }
+        }
+      }
+    } catch {}
+
+    const allUnits = [...unitMap.values()];
+    // Normalize raw lottery rates / weights (Crave Saga often returns weights or 1/10000~1/1000000 integers like 5500 instead of 0~100%)
+    const ratedUnits = allUnits.filter((u) => u.rate != null && u.rate > 0);
+    const sumRawRate = ratedUnits.reduce((acc, u) => acc + u.rate, 0);
+    let rateMode = 'percent';
+    if (sumRawRate > 105) {
+      let divisor = 0;
+      if (sumRawRate >= 9500 && sumRawRate <= 10500) divisor = 100;
+      else if (sumRawRate >= 95000 && sumRawRate <= 105000) divisor = 1000;
+      else if (sumRawRate >= 950000 && sumRawRate <= 1050000) divisor = 10000;
+      if (divisor > 0) {
+        for (const u of ratedUnits) u.rate = Number((u.rate / divisor).toFixed(4));
+      } else {
+        rateMode = 'weight_share';
+        for (const u of ratedUnits) u.rate = Number(((u.rate / sumRawRate) * 100).toFixed(3));
+      }
+    }
+    allUnits.sort((a, b) => (b.isPickup ? 1 : 0) - (a.isPickup ? 1 : 0) || b.rarity - a.rarity || (b.rate || 0) - (a.rate || 0) || a.id - b.id);
+    const pickupUnits = allUnits.filter((u) => u.isPickup);
+
+    const groupDefs = [
+      { key: 'character:4', label: 'SSR 魂友', kind: 'character', rarity: 4 },
+      { key: 'summon:4', label: 'SSR 神器', kind: 'summon', rarity: 4 },
+      { key: 'equipment:4', label: 'SSR 武器', kind: 'equipment', rarity: 4 },
+      { key: 'character:3', label: 'SR 魂友', kind: 'character', rarity: 3 },
+      { key: 'summon:3', label: 'SR 神器', kind: 'summon', rarity: 3 },
+      { key: 'equipment:3', label: 'SR 武器', kind: 'equipment', rarity: 3 },
+      { key: 'other', label: '其他可抽取（R / 武器）', kind: '', rarity: 0 },
+    ];
+    const groupBuckets = new Map(groupDefs.map((d) => [d.key, { ...d, items: [], totalRate: 0, ownedCount: 0 }]));
+    for (const u of allUnits) {
+      const k = `${u.kind}:${u.rarity}`;
+      const bucket = groupBuckets.get(k) || groupBuckets.get('other');
+      bucket.items.push(u);
+      if (u.owned) bucket.ownedCount++;
+      if (u.rate != null) bucket.totalRate += u.rate;
+    }
+    const lineupGroups = [...groupBuckets.values()]
+      .filter((b) => b.items.length > 0)
+      .map((b) => ({
+        label: b.label,
+        kind: b.kind,
+        rarity: b.rarity,
+        totalCount: b.items.length,
+        ownedCount: b.ownedCount,
+        totalRate: b.totalRate > 0 ? Number(b.totalRate.toFixed(3)) : null,
+        items: b.items.slice(0, 80),
+      }));
+
+    steps.sort((a, b) => a.stepNo - b.stepNo);
+
+    return {
+      gachaId: gid,
+      source,
+      rateMode,
+      totalPoolCount: allUnits.length,
+      ownedPoolCount: allUnits.filter((u) => u.owned).length,
+      pickupUnits: pickupUnits.slice(0, 30),
+      lineupGroups,
+      steps: steps.slice(0, 12),
+      description: descriptions.join('\n\n').slice(0, 2000),
+    };
+  }
+
+  /**
+   * Read-only Official Notice Detail: fetches full text, HTML link, and embedded images.
+   */
+  async function getNoticeDetail(noticeId) {
+    const nid = Number(noticeId) || 0;
+    const core = getCore();
+    if (!core.ready) throw new Error('游戏数据尚未就绪');
+    const { dao, Singleton, SingletonConst } = core;
+
+    const unwrapPayload = (res) => {
+      if (!res) return null;
+      if (Array.isArray(res) && res.length >= 2 && (typeof res[0] === 'number' || res[0] == null || typeof res[0] === 'boolean')) {
+        return res[1];
+      }
+      return res;
+    };
+
+    const images = [];
+    const addImg = (u) => {
+      if (u && /^https?:\/\//i.test(u) && !images.includes(u)) images.push(u);
+    };
+    let bodyText = '';
+    let detailUrl = '';
+
+    const extractFromRecord = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const targets = [raw, raw._data].filter((x) => x && typeof x === 'object');
+      const urlKeys = ['getUrl', 'getPageUrl', 'getDetailUrl', 'getWebUrl', 'getHtmlUrl', 'getLinkUrl', 'getNewsUrl', 'url', 'pageUrl', 'detailUrl', 'webUrl', 'htmlUrl', 'linkUrl'];
+      const textKeys = ['getBody', 'getHtml', 'getDetail', 'getContent', 'getMessage', 'getDescription', 'getText', 'body', 'html', 'detail', 'content', 'message', 'description', 'text'];
+      const imgKeys = ['getBannerUrl', 'getImageUrl', 'getBannerPath', 'getImagePath', 'bannerUrl', 'imageUrl', 'bannerPath', 'imagePath'];
+      for (const t of targets) {
+        if (!detailUrl) {
+          for (const k of urlKeys) {
+            try {
+              const v = typeof t[k] === 'function' && t[k].length === 0 ? t[k]() : t[k];
+              if (typeof v === 'string' && /^https?:\/\//i.test(v.trim())) { detailUrl = v.trim(); break; }
+            } catch {}
+          }
+        }
+        for (const k of imgKeys) {
+          try {
+            const v = typeof t[k] === 'function' && t[k].length === 0 ? t[k]() : t[k];
+            if (typeof v === 'string' && /^https?:\/\//i.test(v.trim())) addImg(v.trim());
+          } catch {}
+        }
+        for (const k of textKeys) {
+          try {
+            const v = typeof t[k] === 'function' && t[k].length === 0 ? t[k]() : t[k];
+            if (typeof v === 'string' && v.trim()) {
+              const imgMatches = v.match(/<img[^>]+src=["']([^"']+)["']/gi) || [];
+              for (const m of imgMatches) {
+                const sm = m.match(/src=["']([^"']+)["']/i);
+                if (sm && sm[1]) addImg(sm[1]);
+              }
+              const cleaned = v
+                .replace(/<br\s*\/?>/gi, '\n')
+                .replace(/<\/p>/gi, '\n')
+                .replace(/<[^>]+>/g, '')
+                .replace(/&nbsp;/g, ' ')
+                .replace(/&amp;/g, '&')
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+              if (cleaned.length > bodyText.length) bodyText = cleaned;
+            }
+          } catch {}
+        }
+      }
+    };
+
+    // 1) Probe read-only news service detail methods
+    if (nid > 0) {
+      try {
+        for (const [k, svcKey] of Object.entries(SingletonConst || {})) {
+          if (!/^SERVICE_(NEWS|INFO|INFORMATION|NOTICE|ANNOUNCEMENT)/i.test(k)) continue;
+          const svc = Singleton[svcKey];
+          if (!svc) continue;
+          for (const fnName of ['getDetail', 'getNewsDetail', 'getInformationDetail', 'getNoticeDetail', 'getData']) {
+            if (typeof svc[fnName] !== 'function') continue;
+            const raw = await withTimeout(callCb(svc[fnName], svc, nid), 5000, '读取公告正文').catch(() => null);
+            const payload = unwrapPayload(raw);
+            if (payload && typeof payload === 'object') {
+              extractFromRecord(payload);
+              if (payload.news) extractFromRecord(payload.news);
+              if (payload.information) extractFromRecord(payload.information);
+              if (payload.notice) extractFromRecord(payload.notice);
+              if (bodyText || detailUrl) break;
+            }
+          }
+        }
+      } catch {}
+
+      // 2) Inspect DAO record for this noticeId
+      try {
+        for (const [k, arr] of Object.entries(dao || {})) {
+          if (!Array.isArray(arr) || !/(News|Notice|Information|Announce)/i.test(k)) continue;
+          const hit = arr.find((r) => {
+            const id = Number(
+              safeCall(r, 'getNewsId', 0) ||
+                safeCall(r, 'getInformationId', 0) ||
+                safeCall(r, 'getNoticeId', 0) ||
+                safeCall(r, 'getId', 0) ||
+                (r && r._data && (r._data.newsId || r._data.informationId || r._data.id)) ||
+                0
+            );
+            return id === nid;
+          });
+          if (hit) extractFromRecord(hit);
+        }
+      } catch {}
+    }
+
+    return {
+      id: nid,
+      bodyText: bodyText.slice(0, 6000),
+      detailUrl,
+      images: images.slice(0, 10),
+    };
+  }
+
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.4',
+      version: '3.0.0-tw.8',
     getSnapshot,
     requestStop,
     clearStop,
@@ -12856,6 +14770,9 @@
     getWeaponQuestOverview,
     runWeaponQuestFarm,
     exportMasterTextById,
+    getUpdateAndScheduleArchive,
+    getGachaPoolDetail,
+    getNoticeDetail,
     },
     writable: true,
     configurable: true,
