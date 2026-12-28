@@ -1522,7 +1522,208 @@ function renderGuardPauses(slots) {
   box.hidden = !box.childElementCount;
 }
 
+function showToast(message, tone = 'info', durationMs = 2600) {
+  const stack = $('app-toast-stack');
+  if (!stack || !message) return;
+  const el = document.createElement('div');
+  el.className = 'app-toast';
+  el.dataset.tone = tone;
+  el.textContent = String(message);
+  stack.appendChild(el);
+  while (stack.children.length > 4) stack.removeChild(stack.firstChild);
+  setTimeout(() => {
+    try { el.remove(); } catch {}
+  }, Math.max(1200, durationMs));
+  return el;
+}
+
+function openLocalConfirmModal({ title = '确认执行', lines = [], warning = '' } = {}) {
+  const modal = $('preview-modal');
+  if (!modal || !$('btn-preview-cancel') || !$('btn-preview-confirm') || actionModalBusy || previewModalResolver) return Promise.resolve(false);
+  $('btn-preview-confirm').textContent = '确认启动';
+  actionModalBusy = true;
+  if ($('preview-modal-title')) $('preview-modal-title').textContent = title;
+  if ($('preview-modal-lines')) {
+    $('preview-modal-lines').replaceChildren(
+      ...lines.map((txt) => {
+        const li = document.createElement('li');
+        li.textContent = String(txt);
+        return li;
+      })
+    );
+  }
+  if ($('preview-modal-warn')) {
+    $('preview-modal-warn').textContent = warning || '';
+    $('preview-modal-warn').hidden = !warning;
+  }
+  return presentPreviewModal(modal);
+}
+
+function presentPreviewModal(modal) {
+  const previous = document.activeElement;
+  modal.hidden = false;
+  return new Promise(resolve => {
+    previewModalResolver = confirmed => {
+      previous?.focus?.({ preventScroll: true });
+      resolve(Boolean(confirmed));
+    };
+    $('btn-preview-cancel')?.focus({ preventScroll: true });
+  });
+}
+
+let reportDetailExpanded = false;
+
+function formatDurationShort(ms) {
+  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    return `${h}小时${m % 60}分`;
+  }
+  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
+}
+
+function applyRunningSettingsLock(busy) {
+  const lockBanner = $('running-lock-banner');
+  if (lockBanner) lockBanner.hidden = !busy;
+  const panelIds = ['panel-daily', 'panel-push', 'panel-raid', 'panel-events', 'panel-ring'];
+  for (const pid of panelIds) {
+    const panel = $(pid);
+    if (!panel) continue;
+    panel.dataset.locked = String(Boolean(busy));
+    const controls = panel.querySelectorAll('input, select, .pill-toggle, .boss-choice, #btn-raid-boss-bind');
+    for (const ctrl of controls) {
+      if (!ctrl || ctrl.id === 'btn-stop') continue;
+      if (busy) {
+        if (!ctrl.dataset.wasDisabledBeforeRun) {
+          ctrl.dataset.wasDisabledBeforeRun = ctrl.disabled ? '1' : '0';
+        }
+        ctrl.disabled = true;
+      } else if (ctrl.dataset.wasDisabledBeforeRun !== undefined) {
+        ctrl.disabled = ctrl.dataset.wasDisabledBeforeRun === '1';
+        delete ctrl.dataset.wasDisabledBeforeRun;
+      }
+    }
+  }
+}
+
+function renderDailyAndRaidReport(state) {
+  const locked = state.runningState?.running && state.runningState.mode === 'raid';
+  for (const id of ['btn-reset-raid-report', 'btn-clear-reconnect-log']) {
+    const button = $(id);
+    if (!button) continue;
+    button.disabled = Boolean(locked);
+    button.title = locked ? '请先停止 RAID 挂机' : id === 'btn-reset-raid-report' ? '清零本次 RAID 战报' : '清空本次战报与重连记录';
+  }
+  const rep = state.dailyReport;
+  const sess = state.raidSessionReport || null;
+  const recList = Array.isArray(state.reconnectHistory) ? state.reconnectHistory : [];
+  const wrap = $('daily-report-wrap');
+  const repBar = $('daily-report-bar');
+  const repItems = $('daily-report-items');
+  const detail = $('daily-report-detail');
+  const caret = $('report-detail-caret');
+  if (!repBar || !repItems) return;
+
+  const chunks = [];
+  if (rep) {
+    if (rep.gemsMined > 0) chunks.push(`<span>挖矿 <strong>+${formatNumber(rep.gemsMined)}石</strong></span>`);
+    if (rep.dailyTasksDone > 0) chunks.push(`<span>日常 <strong>${rep.dailyTasksDone}</strong>项</span>`);
+    if (rep.raidBattles > 0) chunks.push(`<span>RAID <strong>${rep.raidBattles}</strong>场</span>`);
+    if (rep.raidMvp > 0) chunks.push(`<span>MVP <strong>${rep.raidMvp}</strong></span>`);
+    if (rep.raidSemiMvp > 0) chunks.push(`<span>准MVP <strong>${rep.raidSemiMvp}</strong></span>`);
+    if (rep.reconnects > 0) chunks.push(`<span>重连 <strong>${rep.reconnects}</strong>次</span>`);
+    if (rep.ringDraws > 0) chunks.push(`<span>洗练 <strong>${rep.ringDraws}</strong>抽</span>`);
+    if ((rep.unitsUpgraded || 0) + (rep.unitsBroken || 0) > 0) {
+      chunks.push(`<span>养成 <strong>${(rep.unitsUpgraded || 0) + (rep.unitsBroken || 0)}</strong>次</span>`);
+    }
+  }
+  const hasAny = chunks.length > 0 || Boolean(sess) || recList.length > 0;
+  if (wrap) wrap.hidden = !hasAny;
+  repBar.hidden = !hasAny;
+  if (!hasAny) return;
+
+  repItems.innerHTML = chunks.length > 0
+    ? chunks.join('<span style="opacity:.4">·</span>')
+    : '<span>点击查看本次 RAID 汇总与重连记录</span>';
+
+  if (caret) caret.textContent = reportDetailExpanded ? '收起 ▴' : '详情 ▾';
+  if (detail) {
+    detail.hidden = !reportDetailExpanded;
+    if (reportDetailExpanded) {
+      const sumEl = $('raid-session-summary');
+      if (sumEl) {
+        if (!sess) {
+          sumEl.innerHTML = '<div class="report-stat-cell wide"><span>尚无本次 RAID 挂机记录（启动 RAID 挂机后自动累计）</span></div>';
+        } else {
+          const denom = sess.rankedCount > 0 ? sess.rankedCount : (sess.claimedResults > 0 ? sess.claimedResults : 0);
+          const mvpRate = denom > 0 ? `${Math.round((sess.mvpCount / denom) * 100)}%` : '--';
+          const semiRate = denom > 0 ? `${Math.round((sess.semiMvpCount / denom) * 100)}%` : '--';
+          const durMs = (sess.elapsedMs || 0) + (sess.active ? Math.max(0, Date.now() - sess.startedAt) : 0);
+          const statusStr = sess.active ? '挂机运行中' : (sess.stopReason || '已停止');
+          sumEl.innerHTML = `
+            <div class="report-stat-cell"><span>参战 / 结算</span><strong>${sess.battles || 0} / ${sess.claimedResults || 0} 场</strong></div>
+            <div class="report-stat-cell"><span>累计耗时</span><strong>${formatDurationShort(durMs)}</strong></div>
+            <div class="report-stat-cell"><span>MVP 次数/率</span><strong>${sess.mvpCount || 0} 次 (${mvpRate})</strong></div>
+            <div class="report-stat-cell"><span>准MVP 次数/率</span><strong>${sess.semiMvpCount || 0} 次 (${semiRate})</strong></div>
+            <div class="report-stat-cell"><span>消耗药水</span><strong>RP×${sess.rpPotions || 0} / AP×${sess.apPotions || 0}</strong></div>
+            <div class="report-stat-cell"><span>本次重连</span><strong>${sess.reconnectCount || 0} 次</strong></div>
+            <div class="report-stat-cell wide"><span>状态 / 停手原因</span><strong class="session-status"></strong></div>
+          `;
+          sumEl.querySelector('.session-status').textContent = statusStr;
+        }
+      }
+      const recEl = $('raid-reconnect-list');
+      if (recEl) {
+        if (recList.length === 0) {
+          recEl.innerHTML = '<li>暂无掉线重连记录（网络稳定）</li>';
+        } else {
+          recEl.replaceChildren(
+            ...recList.map((r) => {
+              const li = document.createElement('li');
+              li.className = r.ok ? 'is-ok' : 'is-fail';
+              li.textContent = `[${r.timeStr || '--'}] ${r.reason || '掉线'} → ${r.outcome || ''}`;
+              return li;
+            })
+          );
+        }
+      }
+    }
+  }
+}
+
+// Use per-slot state transitions so hotkeys and global stops also get feedback.
+const stoppingRuns = new Map();
+function renderStopFeedback(state) {
+  for (const [id, slot] of Object.entries(state.slots || {})) {
+    const rs = slot.runningState;
+    const pending = stoppingRuns.get(id);
+    if (pending && (!rs?.running || rs.runToken !== pending.token)) {
+      pending.toast?.remove();
+      stoppingRuns.delete(id);
+      showToast(`账号 ${id} 已停止`, 'success');
+    }
+    if (rs?.running && rs.stopping && !stoppingRuns.has(id)) {
+      stoppingRuns.set(id, { token: rs.runToken, toast: showToast(`账号 ${id} 正在安全停止…`) });
+    }
+  }
+}
+
+async function requestRunStop(all = false) {
+  try {
+    const sid = getActiveSlotFromConfig(latestState.config);
+    const hasTask = Object.values(latestState.slots || {}).some(s => s.runningState?.running);
+    const ok = await (all ? window.helperApi.stopAllRuns() : window.helperApi.stopRun(sid));
+    if (!ok || ok.ok === false) throw new Error(ok?.error || '未收到停止确认');
+    if (all && !hasTask) showToast('当前没有正在运行的任务');
+  } catch (err) {
+    showToast('停止失败：' + (err.message || err), 'warn');
+  }
+}
+
 function renderState(state) {
+  renderStopFeedback(state);
   const firstLoad = !latestState;
   latestState = state;
   const { config, runningState, engine } = state;
@@ -1553,25 +1754,7 @@ function renderState(state) {
     $('btn-power-saver').dataset.active = String(Boolean(config.powerSaverMode));
     $('power-saver-label').textContent = config.powerSaverMode ? '15fps' : '省电';
   }
-  const rep = state.dailyReport;
-  const repBar = $('daily-report-bar');
-  const repItems = $('daily-report-items');
-  if (rep && repBar && repItems) {
-    const chunks = [];
-    if (rep.gemsMined > 0) chunks.push(`<span>挖矿 <strong>+${formatNumber(rep.gemsMined)}石</strong></span>`);
-    if (rep.dailyTasksDone > 0) chunks.push(`<span>日常 <strong>${rep.dailyTasksDone}</strong>项</span>`);
-    if (rep.raidBattles > 0) chunks.push(`<span>RAID <strong>${rep.raidBattles}</strong>场</span>`);
-    if (rep.ringDraws > 0) chunks.push(`<span>洗练 <strong>${rep.ringDraws}</strong>抽</span>`);
-    if ((rep.unitsUpgraded || 0) + (rep.unitsBroken || 0) > 0) {
-      chunks.push(`<span>养成 <strong>${(rep.unitsUpgraded || 0) + (rep.unitsBroken || 0)}</strong>次</span>`);
-    }
-    if (chunks.length > 0) {
-      repBar.hidden = false;
-      repItems.innerHTML = chunks.join('<span style="opacity:.4">·</span>');
-    } else {
-      repBar.hidden = true;
-    }
-  }
+  renderDailyAndRaidReport(state);
   if ($('btn-cn-patch')) {
     const isJpActive = (state.activeRegion || 'tw') === 'jp';
     $('btn-cn-patch').hidden = !isJpActive;
@@ -1851,6 +2034,7 @@ function renderState(state) {
   setValIfIdle('opt-equipSaleMaxRarity', opts.equipSaleMaxRarity ?? 2);
   $('opt-onlyZeroAp').checked = Boolean(opts.onlyZeroAp);
   $('opt-dailyUseApPotion').checked = Boolean(opts.dailyUseApPotion);
+  if ($('opt-dailyApLimitedOnly')) $('opt-dailyApLimitedOnly').checked = opts.dailyApLimitedOnly !== false;
   setValIfIdle('opt-maxApPotions', opts.maxApPotions ?? 5);
   $('opt-harvestAutoReceive').checked = opts.harvestAutoReceive !== false;
   $('opt-claimEventMissions').checked = opts.claimEventMissions === true;
@@ -1862,7 +2046,8 @@ function renderState(state) {
   setValIfIdle('opt-pushMaxStages', opts.pushMaxStages ?? 15);
   setValIfIdle('opt-pushFriendAttr', opts.pushFriendAttr ?? 0);
   setValIfIdle('opt-pushMaxApPotions', opts.pushMaxApPotions ?? 5);
-  $('opt-pushUseApPotion').checked = opts.pushUseApPotion !== false;
+  $('opt-pushUseApPotion').checked = Boolean(opts.pushUseApPotion);
+  if ($('opt-pushApLimitedOnly')) $('opt-pushApLimitedOnly').checked = opts.pushApLimitedOnly !== false;
   $('wrap-pushEventId').hidden = (opts.pushTarget || 'main_normal') !== 'event';
   $('wrap-pushDeckId').hidden = (opts.pushDeckStrategy || 'counter') !== 'fixed';
 
@@ -1886,8 +2071,11 @@ function renderState(state) {
   setValIfIdle('opt-raidFriendAttr', opts.raidFriendAttr ?? 0);
   setValIfIdle('opt-raidMaxBpPotions', opts.raidMaxBpPotions ?? 5);
   setValIfIdle('opt-raidMaxApPotions', opts.raidMaxApPotions ?? 3);
-  $('opt-raidUseBpPotion').checked = opts.raidUseBpPotion !== false;
-  $('opt-raidUseApPotion').checked = opts.raidUseApPotion !== false;
+  if ($('opt-raidFollowGameBossFilter')) $('opt-raidFollowGameBossFilter').checked = opts.raidFollowGameBossFilter !== false;
+  $('opt-raidUseBpPotion').checked = Boolean(opts.raidUseBpPotion);
+  if ($('opt-raidBpLimitedOnly')) $('opt-raidBpLimitedOnly').checked = opts.raidBpLimitedOnly !== false;
+  $('opt-raidUseApPotion').checked = Boolean(opts.raidUseApPotion);
+  if ($('opt-raidApLimitedOnly')) $('opt-raidApLimitedOnly').checked = opts.raidApLimitedOnly !== false;
   $('opt-raidAutoRescue').checked = opts.raidAutoRescue !== false;
   $('wrap-raidHostAttr').style.opacity = raidCat !== 'event' ? '1' : '0.45';
   $('opt-raidDeckId').disabled = (opts.raidDeckStrategy || 'last') !== 'fixed';
@@ -1898,6 +2086,9 @@ function renderState(state) {
   for (const btn of document.querySelectorAll('#raid-diff-group .pill-toggle')) {
     btn.dataset.on = String(selectedDiffs.includes(Number(btn.dataset.diff)));
   }
+
+  // Lock task settings while running to prevent accidental misclicks during AFK
+  applyRunningSettingsLock(busy);
 
   // Sync Mining inputs
   setValIfIdle('opt-miningLimit', opts.miningLimit ?? 25);
@@ -2372,14 +2563,61 @@ $('btn-run-all').addEventListener('click', () => {
   window.helperApi.runDailyAll(ctx.slotId, ctx.accountKey || undefined);
 });
 $('btn-run-dual-daily').addEventListener('click', () => window.helperApi.runDualDailyAll());
-$('btn-run-push').addEventListener('click', () => {
+let launchPending = false;
+function selectedLaunchEvent(slotId) {
+  return Number(evSelectedBySlot[slotId]) || Number(latestState.engine?.badges?.activeEvents?.[0]?.eventId) || 0;
+}
+
+async function launchTask(kind, events = false) {
+  if (launchPending || actionModalBusy || previewModalResolver || latestState?.runningState?.running) return;
   const ctx = captureActiveDeckTargetContext();
-  window.helperApi.runQuestPush(ctx.slotId, undefined, undefined, ctx.accountKey || undefined);
-});
-$('btn-run-raid').addEventListener('click', () => {
-  const ctx = captureActiveDeckTargetContext();
-  window.helperApi.runRaidFarm(ctx.slotId, undefined, undefined, ctx.accountKey || undefined);
-});
+  const plan = latestState?.launchPlans?.[kind];
+  if (!plan) return showToast('启动配置尚未同步，请稍后重试', 'warn');
+  const snapshot = JSON.stringify(plan);
+  const eventId = events ? selectedLaunchEvent(ctx.slotId) : 0;
+  const raid = kind === 'raid';
+  const label = (events ? '活动' : '') + (raid ? 'RAID 挂机' : '自动推图');
+  const permanent = plan.potions.filter(p => !p.limited);
+  const hint = plan.potions.map(p => p.resource + (p.limited ? ' 仅限时/活动' : ' 允许常驻')).join('、') || '不自动喝药';
+  launchPending = true;
+  let waiting;
+  try {
+    if (permanent.length) {
+      const confirmed = await openLocalConfirmModal({
+        title: `确认启动${label}（允许消耗常驻药水）`,
+        lines: [
+          `账号 ${ctx.slotId} · 最多 ${plan.max} ${raid ? '场' : '关'}`,
+          ...plan.potions.map(p => `${p.resource}：${p.limited ? '仅限时/活动' : '允许消耗常驻药'}，上限 ${p.limit} 瓶`),
+          raid && (plan.followBoss ? 'Boss 筛选：跟随游戏内勾选' : 'Boss 筛选：不限 Boss（按难度/属性）'),
+        ].filter(Boolean),
+        warning: '如需保护常驻药，请取消后勾选「仅喝限时 / 活动水」。',
+      });
+      if (!confirmed) return;
+    }
+    const now = captureActiveDeckTargetContext();
+    if (ctx.slotId !== now.slotId || ctx.accountKey !== now.accountKey || ctx.edition !== now.edition ||
+        snapshot !== JSON.stringify(latestState.launchPlans?.[kind]) || latestState.runningState.running ||
+        (events && (!eventId || eventId !== selectedLaunchEvent(ctx.slotId)))) {
+      showToast('账号、活动或任务设置已变化，请重新启动', 'warn');
+      return;
+    }
+    waiting = showToast(`正在启动${label}…`);
+    const run = raid ? window.helperApi.runRaidFarm : window.helperApi.runQuestPush;
+    const result = await run(ctx.slotId, events ? 'events' : undefined,
+      { eventId, plan: snapshot, confirmed: permanent.length > 0 }, ctx.accountKey || undefined);
+    if (!result?.ok) throw new Error(result?.error || '未收到启动确认');
+    showToast(`已启动${label}（${hint} · 运行中已锁定参数）`, 'success');
+  } catch (err) {
+    showToast(`${label}启动失败：${err.message || err}`, 'warn');
+  } finally {
+    waiting?.remove();
+    launchPending = false;
+  }
+}
+$('btn-run-push').addEventListener('click', () => launchTask('push'));
+$('btn-run-raid').addEventListener('click', () => launchTask('raid'));
+$('btn-ev-push')?.addEventListener('click', () => launchTask('push', true));
+$('btn-ev-raid')?.addEventListener('click', () => launchTask('raid', true));
 $('btn-run-mining').addEventListener('click', () => {
   const ctx = captureActiveDeckTargetContext();
   window.helperApi.runStoryMining(ctx.slotId, ctx.accountKey || undefined);
@@ -2420,7 +2658,7 @@ $('btn-scan-ring').addEventListener('click', () => {
   const unitType = $('opt-ringUnitType') ? $('opt-ringUnitType').value : 'character';
   window.helperApi.scanRing(unitType);
 });
-$('btn-banner-stop').addEventListener('click', () => window.helperApi.stopRun());
+$('btn-banner-stop').addEventListener('click', () => requestRunStop());
 
 $('opt-ringUnitType').addEventListener('change', () => {
   const nextType = $('opt-ringUnitType').value === 'summon' ? 'summon' : 'character';
@@ -3118,16 +3356,6 @@ for (const [id, field, min, max] of [
   });
 }
 
-if ($('btn-ev-push')) {
-  $('btn-ev-push').addEventListener('click', async () => {
-    const slot = latestState?.config?.activeSlot;
-    if (!slot) return;
-    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
-    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
-    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
-    await window.helperApi.runQuestPush(slot, 'events', eventId > 0 ? { eventId } : undefined);
-  });
-}
 if ($('btn-ev-daily')) {
   $('btn-ev-daily').addEventListener('click', async () => {
     const slot = latestState?.config?.activeSlot;
@@ -3178,16 +3406,6 @@ if ($('btn-ev-box')) {
       expectedAccountKey: ctx.accountKey || undefined,
     };
     await window.helperApi.runSingleTask('eventBoxGacha', slot, taskOpts, ctx.accountKey || undefined);
-  });
-}
-if ($('btn-ev-raid')) {
-  $('btn-ev-raid').addEventListener('click', async () => {
-    const slot = latestState?.config?.activeSlot;
-    if (!slot) return;
-    const activeEvs = latestState?.engine?.badges?.activeEvents || [];
-    const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
-    const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
-    await window.helperApi.runRaidFarm(slot, 'events', eventId > 0 ? { eventId } : undefined);
   });
 }
 if ($('btn-ev-boost-deck')) {
@@ -3423,6 +3641,7 @@ const OPTION_PATCH_READERS = {
   'opt-equipSaleMaxRarity': () => ({ equipSaleMaxRarity: Math.max(1, Math.min(3, Number($('opt-equipSaleMaxRarity').value) || 2)) }),
   'opt-onlyZeroAp': () => ({ onlyZeroAp: $('opt-onlyZeroAp').checked }),
   'opt-dailyUseApPotion': () => ({ dailyUseApPotion: $('opt-dailyUseApPotion').checked }),
+  'opt-dailyApLimitedOnly': () => ({ dailyApLimitedOnly: $('opt-dailyApLimitedOnly').checked }),
   'opt-maxApPotions': () => ({ maxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-maxApPotions').value) ?? 5))) }),
   'opt-harvestAutoReceive': () => ({
     harvestAutoReceive: $('opt-harvestAutoReceive').checked,
@@ -3438,6 +3657,7 @@ const OPTION_PATCH_READERS = {
   'opt-pushMaxStages': () => ({ pushMaxStages: Math.max(1, Math.min(100, Number($('opt-pushMaxStages').value) || 15)) }),
   'opt-pushFriendAttr': () => ({ pushFriendAttr: Math.max(0, Math.min(6, Number($('opt-pushFriendAttr').value) || 0)) }),
   'opt-pushUseApPotion': () => ({ pushUseApPotion: $('opt-pushUseApPotion').checked }),
+  'opt-pushApLimitedOnly': () => ({ pushApLimitedOnly: $('opt-pushApLimitedOnly').checked }),
   'opt-pushMaxApPotions': () => ({ pushMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-pushMaxApPotions').value) ?? 5))) }),
 
   'opt-raidCategory': () => ({ raidCategory: $('opt-raidCategory').value }),
@@ -3456,9 +3676,12 @@ const OPTION_PATCH_READERS = {
   'opt-raidDeckStrategy': () => ({ raidDeckStrategy: $('opt-raidDeckStrategy').value }),
   'opt-raidDeckId': () => ({ raidDeckId: Number($('opt-raidDeckId').value) || 0 }),
   'opt-raidFriendAttr': () => ({ raidFriendAttr: Math.max(0, Math.min(6, Number($('opt-raidFriendAttr').value) || 0)) }),
+  'opt-raidFollowGameBossFilter': () => ({ raidFollowGameBossFilter: $('opt-raidFollowGameBossFilter').checked }),
   'opt-raidUseBpPotion': () => ({ raidUseBpPotion: $('opt-raidUseBpPotion').checked }),
+  'opt-raidBpLimitedOnly': () => ({ raidBpLimitedOnly: $('opt-raidBpLimitedOnly').checked }),
   'opt-raidMaxBpPotions': () => ({ raidMaxBpPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-raidMaxBpPotions').value) ?? 5))) }),
   'opt-raidUseApPotion': () => ({ raidUseApPotion: $('opt-raidUseApPotion').checked }),
+  'opt-raidApLimitedOnly': () => ({ raidApLimitedOnly: $('opt-raidApLimitedOnly').checked }),
   'opt-raidMaxApPotions': () => ({ raidMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-raidMaxApPotions').value) ?? 3))) }),
   'opt-raidAutoRescue': () => ({ raidAutoRescue: $('opt-raidAutoRescue').checked }),
 
@@ -3500,6 +3723,7 @@ const OPTION_INPUT_IDS = [
   'opt-equipSaleMaxRarity',
   'opt-onlyZeroAp',
   'opt-dailyUseApPotion',
+  'opt-dailyApLimitedOnly',
   'opt-maxApPotions',
   'opt-harvestAutoReceive',
   'opt-claimEventMissions',
@@ -3511,10 +3735,12 @@ const OPTION_INPUT_IDS = [
   'opt-pushMaxStages',
   'opt-pushFriendAttr',
   'opt-pushUseApPotion',
+  'opt-pushApLimitedOnly',
   'opt-pushMaxApPotions',
   'opt-raidCategory',
   'opt-raidMode',
   'opt-raidRescueSource',
+  'opt-raidFollowGameBossFilter',
   'opt-raidMaxEntryCount',
   'opt-raidMinBossHpPct',
   'opt-raidMaxBattles',
@@ -3529,8 +3755,10 @@ const OPTION_INPUT_IDS = [
   'opt-raidDeckId',
   'opt-raidFriendAttr',
   'opt-raidUseBpPotion',
+  'opt-raidBpLimitedOnly',
   'opt-raidMaxBpPotions',
   'opt-raidUseApPotion',
+  'opt-raidApLimitedOnly',
   'opt-raidMaxApPotions',
   'opt-raidAutoRescue',
   'opt-miningLimit',
@@ -3546,8 +3774,39 @@ const OPTION_INPUT_IDS = [
 
 for (const id of OPTION_INPUT_IDS) {
   const el = $(id);
-  if (el) el.addEventListener('change', pushOptionsPatch);
+  if (el) el.addEventListener('change', (ev) => {
+    pushOptionsPatch(ev);
+    if (id === 'opt-raidBpLimitedOnly') {
+      showToast(el.checked ? '已开启：仅喝限时 / 活动 RP 水（常驻水已保护）' : '已允许消耗常驻 RP 水，请注意上限', el.checked ? 'success' : 'warn');
+    } else if (id === 'opt-raidApLimitedOnly' || id === 'opt-pushApLimitedOnly' || id === 'opt-dailyApLimitedOnly') {
+      showToast(el.checked ? '已开启：仅喝限时 / 活动 AP 药（常驻药已保护）' : '已允许消耗常驻 AP 药，请注意上限', el.checked ? 'success' : 'warn');
+    } else if (id === 'opt-raidFollowGameBossFilter') {
+      showToast(el.checked ? '已开启：跟随游戏内勾选的指定 Boss' : '已关闭：按难度/属性不限 Boss 抢车', 'info');
+    } else if (id === 'opt-raidUseBpPotion' || id === 'opt-raidUseApPotion' || id === 'opt-pushUseApPotion' || id === 'opt-dailyUseApPotion') {
+      const limited = $(id.replace('UseApPotion', 'ApLimitedOnly').replace('UseBpPotion', 'BpLimitedOnly'))?.checked;
+      showToast(!el.checked ? '已关闭自动喝药' : limited ? '已开启自动喝药（仅限活动/限时水）' : '已开启自动喝药（允许消耗常驻药）', el.checked && !limited ? 'warn' : 'info');
+    }
+  });
 }
+
+if ($('daily-report-bar')) {
+  $('daily-report-bar').addEventListener('click', () => {
+    reportDetailExpanded = !reportDetailExpanded;
+    if (latestState) renderDailyAndRaidReport(latestState);
+  });
+}
+async function clearRaidReport(includeReconnects) {
+  const sid = getActiveSlotFromConfig(latestState.config);
+  try {
+    const result = await window.helperApi.resetRaidReport(sid, includeReconnects);
+    if (!result?.ok) throw new Error(result?.error || '未收到清零确认');
+    showToast(includeReconnects ? '战报与掉线重连记录已清空' : '本次 RAID 挂机战报已清零', 'success');
+  } catch (err) {
+    showToast('清零失败：' + (err.message || err), 'warn');
+  }
+}
+$('btn-reset-raid-report')?.addEventListener('click', () => clearRaidReport(false));
+$('btn-clear-reconnect-log')?.addEventListener('click', () => clearRaidReport(true));
 
 function renderUpdater(u) {
   if (!u) return;
@@ -3779,10 +4038,7 @@ async function openActionPreviewModal(kind, params = {}, guardContext = null) {
   if ($('btn-preview-confirm')) {
     $('btn-preview-confirm').textContent = preview.confirmLabel || '确认执行';
   }
-  modal.hidden = false;
-  const confirmed = await new Promise((resolve) => {
-    previewModalResolver = resolve;
-  });
+  const confirmed = await presentPreviewModal(modal);
   if (!confirmed) return false;
 
   // Abort if active slot, region, account, or target changed while modal was open
@@ -3826,6 +4082,12 @@ if ($('preview-modal')) {
   });
 }
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && previewModalResolver) {
+    e.preventDefault();
+    const cancel = $('btn-preview-cancel');
+    (document.activeElement === cancel ? $('btn-preview-confirm') : cancel)?.focus();
+    return;
+  }
   if (e.key === 'Escape' && $('preview-modal') && !$('preview-modal').hidden) {
     closeActionPreviewModal(false);
   }
@@ -3997,7 +4259,7 @@ if ($('btn-mini-mode')) {
 
 if ($('btn-stop-all')) {
   $('btn-stop-all').addEventListener('click', () => {
-    window.helperApi.stopAllRuns();
+    requestRunStop(true);
   });
 }
 

@@ -1,17 +1,18 @@
 {
   "region": "dual",
-  "version": "1.1.13",
+  "version": "1.1.14",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T08:15:50.723Z",
+  "publishedAt": "2026-12-28T09:02:38.435Z",
   "notes": [
-    "内置 6,185 条国际/台服官方简中词库，日服玩家无需登录台服即可直接生效官译，并自动覆盖旧机翻缓存（如 ダールリア→达利亚）",
-    "RAID Boss 专属编队列表新增对应 Boss 头像显示，并将日服 Boss 名称自动对照官译汉化（如王者之剑降临、须左之里降临、凯利凯翁降临等）",
-    "同步扩展主表对齐导出范围，新增常驻/活动 RAID 关卡与敌人表"
+    "自动喝药（RP/AP）全部改为默认关闭，并新增「仅喝限时 / 活动水（不动常驻药）」保护开关（默认开启）",
+    "RAID 新增「跟随游戏内 Boss 筛选」开关（默认开启，不再清空游戏内勾选的指定 Boss）并补全难度筛选说明",
+    "挂机运行期间自动锁定当前账号任务参数防止误触，并新增全局 Toast 即时提示与允许喝常驻药前的确认弹窗",
+    "顶部「今日战报」升级为可点击展开汇总，新增本次 RAID 挂机战报（参战/结算/MVP与准MVP获取率/用药/支持手动清零）与掉线重连时间线记录"
   ],
   "files": {
     "package.json": {
-      "sha256": "1d15f7942a6c6642dee808eb4a14f4194612a67cf3f8e2fed5bae6a724dd42cd",
+      "sha256": "4d684aa023b55eb69ba14a9ec18ee234c1ac3e4e361e53e1f09a34cefae2bf46",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -23,24 +24,24 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "a1e366fce01b4942eb63243366b915464092deabb3719141b75dac23208f74fc",
-      "size": 669533
+      "sha256": "9a91b4c97cfd50fd7fb445ccb3dd01819f77acb56a55d0c6fc92cbe20e0bacf3",
+      "size": 673910
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "76951b4d1b286f3257cc021303677ff99dd5ce1d6d3c201c168a6d4ee8afb333",
-      "size": 293936
+      "sha256": "14aa00126df89e536d2b76108395081c9844286c17f828901e7ec4170d399cc2",
+      "size": 301047
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
-      "size": 8018
+      "sha256": "50aac94da62c4b3d25331632bb91bc16957c111bbfc8e92fa45a39d7a841f7e6",
+      "size": 8143
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -51,12 +52,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "6facbcd047f13032fc391b7be372c31313a4d92d7ffcce8fee5f445d19311b14",
-      "size": 174914
+      "sha256": "cc2fdccf4775fb1212eb97f3978264bd2c184116eda64276f34deddd90ca41aa",
+      "size": 188023
     },
     "src/renderer/index.html": {
-      "sha256": "8d1b43a58a30ac5d3c0571a953eb8dec09e98fbfb6968a5425b2f05d788e3308",
-      "size": 115164
+      "sha256": "e582d0a2cf8d049ab7aa61271773885ec9f2480ba875d439f53527a846494f27",
+      "size": 118490
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
@@ -67,8 +68,8 @@
       "size": 4649
     },
     "src/renderer/styles.css": {
-      "sha256": "e6789f6c9e55b89fbf3134d978e8b36c2b42f32c2628248ca938218984069a07",
-      "size": 58916
+      "sha256": "bb08769c83c8c152efa91c498617850255fcd09b7616a75630eb9973b89c7eb2",
+      "size": 62220
     },
     "src/renderer/wiki.css": {
       "sha256": "c94f229a9140ac32837a2574f5a0e4da0daa22260aef747e4b5ed9c2f027c2b3",

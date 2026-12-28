@@ -2969,3 +2969,154 @@ body.mini-mode .sidebar {
 #raid-boss-note { color: var(--ink-secondary); font-size: 11px; line-height: 1.55; margin-top: 6px; }
 #raid-boss-deck-list { margin: 0; padding: 0; list-style: none; max-height: 174px; overflow-y: auto; }
 #raid-boss-deck-list li { padding-top: 7px; margin-top: 7px; border-top: 1px solid var(--border); }
+
+/* Expandable Daily + RAID Session Report & Reconnect History */
+.daily-report-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.daily-report-wrap .daily-report-bar {
+  cursor: pointer;
+  user-select: none;
+}
+.report-caret {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.report-detail-drawer {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.report-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.report-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.report-detail-head strong {
+  font-size: 11.8px;
+  color: var(--ink);
+}
+.mini-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 10.8px;
+}
+.report-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.report-stat-cell {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+.report-stat-cell strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.report-stat-cell.wide {
+  grid-column: 1 / -1;
+}
+.report-reconnect-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.report-reconnect-list li {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  line-height: 1.45;
+}
+.report-reconnect-list li.is-ok { border-left: 3px solid var(--ok, #16a34a); }
+.report-reconnect-list li.is-fail { border-left: 3px solid var(--danger, #dc2626); }
+
+/* Running Settings Lock Banner & Hint Note */
+.running-lock-banner {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: var(--ink);
+  font-size: 11.2px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.field-hint-note {
+  margin-top: 4px;
+  font-size: 10.6px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+.module-panel[data-locked="true"] .field-grid,
+.module-panel[data-locked="true"] .task-list,
+.module-panel[data-locked="true"] .boss-deck-box {
+  opacity: 0.72;
+}
+
+/* Global Lightweight Toast Stack */
+.app-toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: 340px;
+}
+.app-toast {
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  animation: toastIn 160ms ease-out;
+}
+.app-toast[data-tone="success"] {
+  border-left: 3px solid #22c55e;
+}
+.app-toast[data-tone="warn"] {
+  border-left: 3px solid #f59e0b;
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}

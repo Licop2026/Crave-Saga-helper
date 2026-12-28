@@ -578,10 +578,34 @@
         <button type="button" class="ghost-btn feedback-copy-btn" id="btn-copy-qq" title="一键复制 QQ 群号">复制</button>
       </div>
 
-      <!-- Compact Today's Harvest / Automation Summary Strip -->
-      <div class="daily-report-bar" id="daily-report-bar" hidden>
-        <span class="report-badge">今日战报</span>
-        <div class="report-items" id="daily-report-items"></div>
+      <!-- Compact Today's Harvest / Automation Summary Strip (Expandable with RAID Session & Reconnect Log) -->
+      <div class="daily-report-wrap" id="daily-report-wrap" hidden>
+        <div class="daily-report-bar" id="daily-report-bar" role="button" tabindex="0" title="点击展开本次 RAID 挂机汇总与掉线重连记录">
+          <span class="report-badge">今日战报</span>
+          <div class="report-items" id="daily-report-items"></div>
+          <span class="report-caret" id="report-detail-caret">详情 ▾</span>
+        </div>
+        <div class="report-detail-drawer" id="daily-report-detail" hidden>
+          <div class="report-detail-section" id="raid-session-section">
+            <div class="report-detail-head">
+              <strong>本次 RAID 挂机汇总</strong>
+              <button type="button" class="ghost-btn mini-btn" id="btn-reset-raid-report" title="手动清零本次 RAID 战报统计">清零</button>
+            </div>
+            <div class="report-stat-grid" id="raid-session-summary"></div>
+          </div>
+          <div class="report-detail-section" id="raid-reconnect-section">
+            <div class="report-detail-head">
+              <strong>掉线与重连记录</strong>
+              <button type="button" class="ghost-btn mini-btn" id="btn-clear-reconnect-log" title="清空掉线重连记录">清空</button>
+            </div>
+            <ul class="report-reconnect-list" id="raid-reconnect-list"></ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Running Lock Notice (prevents accidental setting edits while AFK running) -->
+      <div class="running-lock-banner" id="running-lock-banner" hidden>
+        <span>🔒 挂机运行中 · 任务参数已自动锁定防误触，停止后可修改</span>
       </div>
 
       <!-- Multi-Account Compact Status Overview Bar (visible in 2/3-open Mode) -->
@@ -865,6 +889,10 @@
                 <span>AP 药累计上限（瓶）</span>
                 <input id="opt-maxApPotions" type="number" min="0" max="999" value="5">
               </label>
+              <label class="check-line wide" title="开启后只消耗带有效期的限时/活动 AP 药，绝对不动常驻 AP 药">
+                <input type="checkbox" id="opt-dailyApLimitedOnly" checked>
+                <span>仅喝限时 / 活动 AP 药（不动常驻药）</span>
+              </label>
               <label class="check-line wide">
                 <input type="checkbox" id="opt-harvestAutoReceive" checked>
                 <span>欧特满级自动收获并在次日续种原道具</span>
@@ -954,13 +982,18 @@
             </label>
 
             <label class="check-line">
-              <input type="checkbox" id="opt-pushUseApPotion" checked>
+              <input type="checkbox" id="opt-pushUseApPotion">
               <span>自动补充 AP 药</span>
             </label>
 
             <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
               <span>AP 药累计上限（瓶）</span>
               <input id="opt-pushMaxApPotions" type="number" min="0" max="999" value="5">
+            </label>
+
+            <label class="check-line wide" title="开启后只消耗带有效期的限时/活动 AP 药，绝对不动常驻 AP 药">
+              <input type="checkbox" id="opt-pushApLimitedOnly" checked>
+              <span>仅喝限时 / 活动 AP 药（不动常驻药）</span>
             </label>
           </div>
 
@@ -1130,7 +1163,13 @@
                 <button type="button" class="pill-toggle" data-diff="50">HELL</button>
                 <button type="button" class="pill-toggle" data-diff="60">ULTRA</button>
               </div>
+              <div class="field-hint-note">挂机按此处难度直接向服务器拉取救援（不受游戏内难度勾选项限制）</div>
             </div>
+
+            <label class="check-line wide" title="开启后保留你在游戏内救援筛选中勾选的指定 Boss（如只打老火表），不再自动清空">
+              <input type="checkbox" id="opt-raidFollowGameBossFilter" checked>
+              <span>跟随游戏内 Boss 筛选（保留游戏内勾选的指定 Boss）</span>
+            </label>
 
             <label>
               <span>救援来源</span>
@@ -1241,21 +1280,29 @@
             </label>
 
             <label class="check-line">
-              <input type="checkbox" id="opt-raidUseBpPotion" checked>
+              <input type="checkbox" id="opt-raidUseBpPotion">
               <span>自动喝 RP 救援药</span>
             </label>
             <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
               <span>RP 药累计上限（瓶）</span>
               <input id="opt-raidMaxBpPotions" type="number" min="0" max="999" value="5">
             </label>
+            <label class="check-line wide" title="开启后仅消耗带有效期的限时/活动 RP 水，绝不动你的常驻 RP 水">
+              <input type="checkbox" id="opt-raidBpLimitedOnly" checked>
+              <span>仅喝限时 / 活动 RP 水（不动常驻水）</span>
+            </label>
 
             <label class="check-line">
-              <input type="checkbox" id="opt-raidUseApPotion" checked>
+              <input type="checkbox" id="opt-raidUseApPotion">
               <span>自发自动喝 AP 药</span>
             </label>
             <label title="本次挂机全程累计最多消耗此瓶数（0=不喝药，绝不碎石）">
               <span>AP 药累计上限（瓶）</span>
               <input id="opt-raidMaxApPotions" type="number" min="0" max="999" value="3">
+            </label>
+            <label class="check-line wide" title="开启后仅消耗带有效期的限时/活动 AP 药，绝不动你的常驻 AP 药">
+              <input type="checkbox" id="opt-raidApLimitedOnly" checked>
+              <span>仅喝限时 / 活动 AP 药（不动常驻药）</span>
             </label>
 
             <label class="check-line wide">
@@ -1774,6 +1821,8 @@
       </div>
     </div>
   </div>
+
+  <div class="app-toast-stack" id="app-toast-stack" aria-live="polite"></div>
 
   <script src="./app.js"></script>
 </body>

@@ -141,6 +141,7 @@ const DEFAULT_OPTIONS = {
   onlyZeroAp: false,
   apReserve: 0,
   dailyUseApPotion: false,
+  dailyApLimitedOnly: true,
   maxApPotions: 5,
   deckId: 0,
   allowSkipTickets: false,
@@ -161,7 +162,8 @@ const DEFAULT_OPTIONS = {
   pushDeckStrategy: 'counter', // 'counter' | 'last' | 'fixed'
   pushDeckId: 0,
   pushFriendAttr: 0, // 0 = auto match deck attr; 1..6 = Fire/Water/Wind/Earth/Light/Dark
-  pushUseApPotion: true,
+  pushUseApPotion: false,
+  pushApLimitedOnly: true,
   pushMaxApPotions: 5,
 
   // RAID auto-farm options
@@ -179,9 +181,12 @@ const DEFAULT_OPTIONS = {
   raidDeckStrategy: 'last', // 'last' | 'counter' | 'fixed'
   raidDeckId: 0,
   raidFriendAttr: 0, // 0 = auto match deck attr; 1..6 = Fire/Water/Wind/Earth/Light/Dark
-  raidUseBpPotion: true,
+  raidFollowGameBossFilter: true, // Preserve in-game Boss enemyIds filter instead of clearing it
+  raidUseBpPotion: false,
+  raidBpLimitedOnly: true,
   raidMaxBpPotions: 5,
-  raidUseApPotion: true,
+  raidUseApPotion: false,
+  raidApLimitedOnly: true,
   raidMaxApPotions: 3,
   raidMaxDurationMin: 0, // 0 = unlimited; stop RAID loop after N minutes
   raidMaxConsecutiveLosses: 0, // 0 = unlimited; stop RAID loop after N consecutive losses/wipes
@@ -1410,10 +1415,39 @@ function makeEmptyDailyReport(dateStr = getTodayDateStr()) {
     gemsMined: 0,
     dailyTasksDone: 0,
     raidBattles: 0,
+    raidMvp: 0,
+    raidSemiMvp: 0,
+    raidRanked: 0,
+    reconnects: 0,
     ringDraws: 0,
     unitsUpgraded: 0,
     unitsBroken: 0,
   };
+}
+
+function recordReconnectEvent(slotId, reason, outcome, ok = true) {
+  const sid = normalizeSlotId(slotId);
+  const ctx = slots[sid];
+  if (!ctx) return;
+  if (!Array.isArray(ctx.reconnectHistory)) ctx.reconnectHistory = [];
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const timeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  ctx.reconnectHistory.unshift({
+    at: d.getTime(),
+    timeStr,
+    reason: String(reason || '网络波动'),
+    outcome: String(outcome || (ok ? '重连成功' : '已安全暂停')),
+    ok: Boolean(ok),
+  });
+  if (ctx.reconnectHistory.length > 12) ctx.reconnectHistory.length = 12;
+  if (ok) {
+    recordDailyStat({ reconnects: 1 });
+    if (ctx.raidSessionReport && ctx.raidSessionReport.active) {
+      ctx.raidSessionReport.reconnectCount = (ctx.raidSessionReport.reconnectCount || 0) + 1;
+    }
+  }
+  pushState();
 }
 
 let dailyReport = null;
@@ -1565,6 +1599,32 @@ function commitSlotModuleCache(token, value) {
   return true;
 }
 
+// The renderer displays this exact plan. Recompute it at dispatch so stale UI
+// (including a pending configuration write) cannot authorize a different cost.
+function buildLaunchPlan(kind, slotId) {
+  const o = getSlotProfile(slotId).options;
+  const raid = kind === 'raid';
+  const mode = raid ? o.raidMode || 'rescue' : o.pushTarget;
+  const potions = [];
+  const caps = raid ? createRunBudget(o).caps : null;
+  function add(resource, enabled, limited, cap) {
+    const runCap = resource === 'RP' ? caps?.bpPotions : caps?.apPotions;
+    const limit = Math.min(runCap || Infinity, Math.max(0, Math.floor(Number(cap) || 0)));
+    if (enabled !== false && limit) potions.push({ resource, limited: Boolean(limited), limit });
+  }
+  if (!raid) add('AP', o.pushUseApPotion, o.pushApLimitedOnly, o.pushMaxApPotions ?? 5);
+  else {
+    if (mode !== 'host') add('RP', o.raidUseBpPotion, o.raidBpLimitedOnly, o.raidMaxBpPotions ?? 5);
+    if (mode === 'host' || mode === 'both') add('AP', o.raidUseApPotion, o.raidApLimitedOnly, o.raidMaxApPotions ?? 3);
+  }
+  return {
+    kind, slotId, edition: getSlotEdition(slotId), mode, potions,
+    max: raid ? o.raidMaxBattles || 20 : o.pushMaxStages || 15,
+    followBoss: raid && o.raidFollowGameBossFilter !== false,
+    category: raid ? o.raidCategory : o.pushEventId,
+  };
+}
+
 function buildPublicState() {
   const slotCount = getSlotCount();
   const activeSlot = normalizeSlotId(config.activeSlot);
@@ -1622,6 +1682,7 @@ function buildPublicState() {
       tasks: activeProfile.tasks,
       options: activeProfile.options,
     },
+    launchPlans: { raid: buildLaunchPlan('raid', activeSlot), push: buildLaunchPlan('push', activeSlot) },
     runningState: activeCtx.runningState,
     engine: activeCtx.engine,
     storyScan: activeCtx.storyScan,
@@ -1638,6 +1699,8 @@ function buildPublicState() {
     },
     autoGuardNextAt,
     dailyReport: ensureDailyReport(),
+    raidSessionReport: activeCtx.raidSessionReport || null,
+    reconnectHistory: Array.isArray(activeCtx.reconnectHistory) ? activeCtx.reconnectHistory : [],
     updater: updater ? updater.getPublicState() : null,
     assetCache: assetCache ? assetCache.getPublicState() : null,
     slots: slotsMap,
@@ -2278,7 +2341,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.13")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -3489,9 +3552,17 @@ async function reconnectRaid(slotId, reason, prior, deadline) {
       'window.__CS_HELPER__.reconcileRaid(' + JSON.stringify(fp) + ',' + JSON.stringify(prior) + ',' + expiresAt + ')', check),
   }).catch(err => {
     recordRecovery(slotId, rs.stopping ? 'stopped' : 'failed');
+    recordReconnectEvent(slotId, reason, rs.stopping ? '已手动停止重连' : ((err && err.message) || '重连失败，已安全暂停'), false);
     throw err;
   });
   recordRecovery(slotId, result);
+  const okOutcome =
+    result === 'resumed'
+      ? '重连成功（已回到原房间继续）'
+      : result === 'ended'
+        ? '重连成功（原房间已结束，等待结算）'
+        : '重连成功（已核实账号，继续救援扫描）';
+  recordReconnectEvent(slotId, reason, okOutcome, true);
   addLog('info', result === 'resumed' ? '已恢复原 RAID，继续监控' :
     result === 'ended' ? '原房间战历已确认，等待结算' : '账号已核实，继续原救援扫描', slotId);
   return result;
@@ -3669,6 +3740,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         ...opts,
         ...liveOpts,
         ...eventOverrides,
+        pushApLimitedOnly: Boolean(opts.pushApLimitedOnly || liveOpts.pushApLimitedOnly),
         pushUseApPotion: weapon ? weapon.useApPotion : Boolean(opts.pushUseApPotion !== false && liveOpts.pushUseApPotion !== false),
         pushMaxApPotions: weapon ? weapon.maxApPotions : Math.min(
           Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
@@ -3815,6 +3887,39 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         : '自动抢救援车';
 
   const runToken = beginSlotRun(slotId, 'raid', `准备启动 ${catLabel} · ${modeLabel}…`);
+  const prevRep = slots[slotId].raidSessionReport;
+  const sessionRep = prevRep && typeof prevRep === 'object'
+    ? {
+        ...prevRep,
+        active: true,
+        endedAt: 0,
+        catLabel,
+        modeLabel,
+        stopReason: '',
+        startedAt: Date.now(),
+      }
+    : {
+        elapsedMs: 0,
+        startedAt: Date.now(),
+        endedAt: 0,
+        active: true,
+        catLabel,
+        modeLabel,
+        battles: 0,
+        claimedResults: 0,
+        mvpCount: 0,
+        semiMvpCount: 0,
+        rankedCount: 0,
+        rpPotions: 0,
+        apPotions: 0,
+        reconnectCount: 0,
+        stopReason: '',
+      };
+  const baseBattles = sessionRep.battles || 0;
+  const baseRpPotions = sessionRep.rpPotions || 0;
+  const baseApPotions = sessionRep.apPotions || 0;
+  slots[slotId].raidSessionReport = sessionRep;
+  pushState();
 
   // Keep waiting for an in-flight spending receipt on manual stop. A dead renderer
   // cannot deliver one, and an unknown result must never be replayed.
@@ -3860,8 +3965,8 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
       const liveOpts = getSlotProfile(slotId).options || {};
       const rawApCap = Math.min(
-        Math.max(0, Math.floor(Number(opts.raidMaxApPotions ?? 5) || 0)),
-        Math.max(0, Math.floor(Number(liveOpts.raidMaxApPotions ?? 5) || 0))
+        Math.max(0, Math.floor(Number(opts.raidMaxApPotions ?? 3) || 0)),
+        Math.max(0, Math.floor(Number(liveOpts.raidMaxApPotions ?? 3) || 0))
       );
       const rawBpCap = Math.min(
         Math.max(0, Math.floor(Number(opts.raidMaxBpPotions ?? 5) || 0)),
@@ -3873,6 +3978,9 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ...guardOverrides,
         ...eventOverrides,
         recoverRead: config.raidReconnect === true,
+        raidMode: opts.raidMode,
+        raidApLimitedOnly: Boolean(opts.raidApLimitedOnly || liveOpts.raidApLimitedOnly),
+        raidBpLimitedOnly: Boolean(opts.raidBpLimitedOnly || liveOpts.raidBpLimitedOnly),
         raidUseApPotion: Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
         raidUseBpPotion: Boolean(opts.raidUseBpPotion !== false && liveOpts.raidUseBpPotion !== false),
         raidMaxApPotions: runBudget.caps.apPotions > 0 ? Math.min(rawApCap, runBudget.caps.apPotions) : rawApCap,
@@ -3893,6 +4001,8 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0) {
         budgetState.bpPotionsUsed += step.bpPotionsUsed || 0;
         budgetState.apPotionsUsed += step.apPotionsUsed || 0;
+        sessionRep.rpPotions = baseRpPotions + budgetState.bpPotionsUsed;
+        sessionRep.apPotions = baseApPotions + budgetState.apPotionsUsed;
         if (step.apPotionsUsed > 0) runBudget.consume('apPotions', step.apPotionsUsed);
         if (step.bpPotionsUsed > 0) runBudget.consume('bpPotions', step.bpPotionsUsed);
         if (step.potionItems && step.potionItems.length > 0) {
@@ -3901,7 +4011,15 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       }
 
       if (step.action === 'stopped' || rs.stopping) {
-        if (step.claimedCount > 0) resultsClaimed += step.claimedCount;
+        if (step.claimedCount > 0) {
+          resultsClaimed += step.claimedCount;
+          sessionRep.claimedResults += step.claimedCount;
+          sessionRep.mvpCount += step.mvpCount || 0;
+          sessionRep.semiMvpCount += step.semiMvpCount || 0;
+          sessionRep.rankedCount += step.rankedCount || 0;
+          recordDailyStat({ raidMvp: step.mvpCount || 0, raidSemiMvp: step.semiMvpCount || 0, raidRanked: step.rankedCount || 0 });
+        }
+        sessionRep.stopReason = '手动停止';
         const lateHint = step.lateAccepted || step.action === 'battle_started'
           ? '（停止期间收到在途开战回执，已阻止切入监控，请在游戏内核对战况）'
           : '';
@@ -3915,12 +4033,18 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       }
 
       if (step.action === 'blocked') {
+        sessionRep.stopReason = step.summary || '条件不满足停手';
         addLog('warn', step.summary || 'RAID 条件不满足，已停止挂机', slotId);
         break;
       }
 
       if (step.action === 'claimed_results') {
         resultsClaimed += step.claimedCount || 0;
+        sessionRep.claimedResults += step.claimedCount || 0;
+        sessionRep.mvpCount += step.mvpCount || 0;
+        sessionRep.semiMvpCount += step.semiMvpCount || 0;
+        sessionRep.rankedCount += step.rankedCount || 0;
+        recordDailyStat({ raidMvp: step.mvpCount || 0, raidSemiMvp: step.semiMvpCount || 0, raidRanked: step.rankedCount || 0 });
         addLog('success', `🎁 ${step.summary}`, slotId);
         await reconnect.bounded(() => pollSingleSlotState(slotId), 15000, slots[slotId].runAbort.signal, '同步 RAID 状态');
         pushState();
@@ -3979,6 +4103,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       }
 
       battlesDone++;
+      sessionRep.battles = baseBattles + battlesDone;
       recordDailyStat({ raidBattles: 1 });
 
       if (battleOutcome.outcome === 'ended') {
@@ -4018,10 +4143,23 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       if (rs.stopping || finalSweep?.action === 'stopped') return;
       if (finalSweep?.action === 'claimed_results') {
         resultsClaimed += finalSweep.claimedCount || 0;
+        sessionRep.claimedResults += finalSweep.claimedCount || 0;
+        sessionRep.mvpCount += finalSweep.mvpCount || 0;
+        sessionRep.semiMvpCount += finalSweep.semiMvpCount || 0;
+        sessionRep.rankedCount += finalSweep.rankedCount || 0;
+        recordDailyStat({ raidMvp: finalSweep.mvpCount || 0, raidSemiMvp: finalSweep.semiMvpCount || 0, raidRanked: finalSweep.rankedCount || 0 });
         addLog('success', '收尾结算：' + finalSweep.summary, slotId);
       } else if (finalSweep?.action !== 'none') {
         throw new Error('未确认 RAID 收尾结算结果');
       }
+    }
+
+    if (!sessionRep.stopReason) {
+      sessionRep.stopReason = rs.stopping
+        ? '手动停止'
+        : battlesDone >= maxBattles
+          ? `已完成设定 ${maxBattles} 场`
+          : '挂机结束';
     }
 
     const raidSummary = `共参战 ${battlesDone} 场，自动领取结算 ${resultsClaimed} 场（用药：BP×${budgetState.bpPotionsUsed} / AP×${budgetState.apPotionsUsed}）`;
@@ -4045,10 +4183,17 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     const lost = /JavaScriptExecuteRequestForTestsHandler|destroyed without running the callback|execution context was destroyed|render frame was disposed/i.test(errMsg);
     const reason = lost ? '游戏页面回调丢失，操作结果未知' : sanitizeLogText(errMsg);
     const message = 'RAID 挂机异常中止（' + phase + '）：' + reason;
+    sessionRep.stopReason = message;
     stopSlotRunInternal(slotId, message);
     addLog('error', message + '。本账号托管已暂停，请手动核对战况、消耗和结算。', slotId);
     sendDesktopNotice('RAID 异常已安全停止', message, slotId);
   } finally {
+    if (slots[slotId].raidSessionReport === sessionRep) {
+      sessionRep.active = false;
+      sessionRep.endedAt = Date.now();
+      sessionRep.elapsedMs = (sessionRep.elapsedMs || 0) + Math.max(0, sessionRep.endedAt - sessionRep.startedAt);
+      if (!sessionRep.stopReason) sessionRep.stopReason = rs.stopping ? '手动停止' : '挂机结束';
+    }
     await finishSlotRun(slotId, runToken);
   }
 }
@@ -5636,35 +5781,35 @@ ipcMain.handle('helper:run-story-mining', async (_event, slotId, expectedAccount
   return { ok: true };
 });
 
-ipcMain.handle('helper:run-quest-push', async (_event, slotId, origin, extra, expectedAccountKey) => {
-  const target = normalizeSlotId(slotId);
-  const idCheck = checkExpectedAccountMatch(target, expectedAccountKey);
-  if (!idCheck.ok) {
-    addLog('warn', idCheck.error, target);
-    return idCheck;
-  }
-  if (slots[target].runningState.running) {
-    return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
-  }
-  executeQuestPushFlow(target, origin === 'events', extra).catch((err) => addLog('warn', (err && err.message) || String(err), target));
-  return { ok: true };
-});
+function launchFromPanel(kind) {
+  return async (_event, slotId, origin, extra, expectedAccountKey) => {
+    const target = normalizeSlotId(slotId);
+    const idCheck = checkExpectedAccountMatch(target, expectedAccountKey);
+    if (!idCheck.ok) return idCheck;
+    const plan = buildLaunchPlan(kind, target);
+    if (target !== normalizeSlotId(config.activeSlot) || extra?.plan !== JSON.stringify(plan) ||
+        (plan.potions.some(p => !p.limited) && extra.confirmed !== true)) {
+      return { ok: false, error: '账号或用药设置已变化，请重新确认' };
+    }
+    const rs = slots[target].runningState;
+    if (rs.running || rs.stopping) return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
+    const events = origin === 'events';
+    const scope = events ? { eventId: extra.eventId } : null;
+    const execute = kind === 'raid' ? executeRaidFarmFlow : executeQuestPushFlow;
+    // Both flows acquire the run token synchronously before their first await.
+    const previous = rs.runToken;
+    const task = execute(target, events, scope);
+    if (rs.runToken === previous || !rs.running) {
+      try { await task; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+      return { ok: false, error: '任务未能启动' };
+    }
+    task.catch(err => addLog('warn', err.message || String(err), target));
+    return { ok: true };
+  };
+}
 
-ipcMain.handle('helper:run-raid-farm', async (_event, slotId, origin, extra, expectedAccountKey) => {
-  const target = normalizeSlotId(slotId);
-  const idCheck = checkExpectedAccountMatch(target, expectedAccountKey);
-  if (!idCheck.ok) {
-    addLog('warn', idCheck.error, target);
-    return idCheck;
-  }
-  if (slots[target].runningState.running) {
-    return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
-  }
-  // 定时托管参数仅由主进程设置。
-  const eventScope = origin === 'events' ? { eventId: extra?.eventId, maxBattles: extra?.maxBattles } : null;
-  executeRaidFarmFlow(target, origin === 'events', eventScope).catch((err) => addLog('warn', (err && err.message) || String(err), target));
-  return { ok: true };
-});
+ipcMain.handle('helper:run-quest-push', launchFromPanel('push'));
+ipcMain.handle('helper:run-raid-farm', launchFromPanel('raid'));
 
 ipcMain.handle('helper:scan-ring', async (_event, unitType, slotId) => {
   const target = normalizeSlotId(slotId);
@@ -6566,6 +6711,20 @@ function translateRaidBossTitle(rawName, dict) {
   }
   return s;
 }
+
+ipcMain.handle('helper:reset-raid-report', (_event, slotId, includeReconnects = false) => {
+  const target = normalizeSlotId(slotId);
+  const ctx = slots[target];
+  if (ctx) {
+    if (ctx.runningState.running && ctx.runningState.mode === 'raid') {
+      return { ok: false, error: '请先停止 RAID 挂机，再清空战报' };
+    }
+    ctx.raidSessionReport = null;
+    if (includeReconnects) ctx.reconnectHistory = [];
+  }
+  pushState();
+  return { ok: true };
+});
 
 ipcMain.handle('helper:scan-raid-bosses', async (_event, slotId) => {
   const target = normalizeSlotId(slotId);

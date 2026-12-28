@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.13') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14') {
     return true;
   }
 
@@ -665,7 +665,7 @@
     return true;
   }
 
-  async function recoverApIfNeeded(minApNeeded, maxPotionsAllowed = 5, onSpent = null) {
+  async function recoverApIfNeeded(minApNeeded, maxPotionsAllowed = 5, onSpent = null, limitedOnly = false) {
     const core = getCore();
     if (!core.ready || !core.basic) return { used: 0, ap: 0, items: [] };
     const { Singleton, SingletonConst, GameConst, ItemUtils, UserUtils } = core;
@@ -680,8 +680,9 @@
     }
 
     const now = DateTimeUtils.getCurrentDate();
+    const isLimitedPotion = (m) => Boolean(m && typeof m.getToDate === 'function' && m.getToDate() && GameConst.MAX_TO_DATE != null && m.getToDate() < GameConst.MAX_TO_DATE);
     const candidates = (ItemMasterUtils.getItemsByType(GameConst.ITEM_TYPE.AP_RECOVERY) || [])
-      .filter((m) => DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()))
+      .filter((m) => DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()) && (!limitedOnly || isLimitedPotion(m)))
       .slice()
       .sort((a, b) => {
         const aLim = a.getToDate() && a.getToDate() < GameConst.MAX_TO_DATE ? 0 : 1;
@@ -728,7 +729,7 @@
     return { used: usedTotal, ap: curAp, items: usedLabels };
   }
 
-  async function recoverBpIfNeeded(minBpNeeded, maxPotionsAllowed = 5, onSpent = null) {
+  async function recoverBpIfNeeded(minBpNeeded, maxPotionsAllowed = 5, onSpent = null, limitedOnly = false) {
     const core = getCore();
     if (!core.ready || !core.basic) return { used: 0, bp: 0, items: [] };
     const { Singleton, SingletonConst, GameConst, ItemUtils, UserUtils } = core;
@@ -743,8 +744,9 @@
     }
 
     const now = DateTimeUtils.getCurrentDate();
+    const isLimitedPotion = (m) => Boolean(m && typeof m.getToDate === 'function' && m.getToDate() && GameConst.MAX_TO_DATE != null && m.getToDate() < GameConst.MAX_TO_DATE);
     const candidates = (ItemMasterUtils.getItemsByType(GameConst.ITEM_TYPE.BP_RECOVERY) || [])
-      .filter((m) => DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()))
+      .filter((m) => DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()) && (!limitedOnly || isLimitedPotion(m)))
       .slice()
       .sort((a, b) => {
         const aLim = a.getToDate() && a.getToDate() < GameConst.MAX_TO_DATE ? 0 : 1;
@@ -1302,7 +1304,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.13',
+      bridgeVersion: '3.0.0-tw.14',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -2526,7 +2528,7 @@
     let apPotionsUsed = 0;
     if (fullApNeeded > 0 && Boolean(options.dailyUseApPotion)) {
       const maxDailyPotions = Math.max(0, Math.floor(Number(options.maxApPotions ?? 5) || 0));
-      const rec = await recoverApIfNeeded(fullApNeeded + apReserve, maxDailyPotions);
+      const rec = await recoverApIfNeeded(fullApNeeded + apReserve, maxDailyPotions, null, Boolean(options.dailyApLimitedOnly));
       if (rec.used > 0) {
         apPotionsUsed = rec.used;
         potionSummary = `（自动使用 ${rec.items.join('、')}）`;
@@ -4438,6 +4440,7 @@
             fixedDeckId,
             pushFriendAttr: options.pushFriendAttr,
             useApPotion,
+            apLimitedOnly: Boolean(options.pushApLimitedOnly),
             maxApPotions,
             GuestMasterUtils,
             CampaignUtils,
@@ -4569,6 +4572,7 @@
             fixedDeckId,
             pushFriendAttr: options.pushFriendAttr,
             useApPotion,
+            apLimitedOnly: Boolean(options.pushApLimitedOnly),
             maxApPotions,
             GuestMasterUtils,
             CampaignUtils,
@@ -4598,6 +4602,7 @@
     fixedDeckId,
     pushFriendAttr = 0,
     useApPotion,
+    apLimitedOnly = false,
     maxApPotions,
     GuestMasterUtils,
     CampaignUtils,
@@ -4651,7 +4656,7 @@
           await recoverApIfNeeded(required, maxApPotions, (cnt, label) => {
             apPotionsUsed += cnt;
             potionItems.push(label);
-          });
+          }, Boolean(apLimitedOnly));
         }
         if (stopRequested) {
           return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
@@ -4967,14 +4972,20 @@
     const rescueTypes = rawRescueTypes.filter((v) => v !== undefined && v !== null);
 
     const filterKey = isEventRaid ? SingletonConst.EVENT_RAID_APPEAR_FILTER : SingletonConst.REGULAR_RAID_APPEAR_FILTER;
+    const followGameBossFilter = options.raidFollowGameBossFilter !== false;
+    const prevFilter = filterKey && Singleton[filterKey] && typeof Singleton[filterKey] === 'object' ? Singleton[filterKey] : {};
+    const preservedEnemyIds =
+      followGameBossFilter && Array.isArray(prevFilter.enemyIds) && prevFilter.enemyIds.length > 0
+        ? prevFilter.enemyIds.slice()
+        : [];
     if (filterKey) {
       Singleton[filterKey] = {
-        ...(Singleton[filterKey] && typeof Singleton[filterKey] === 'object' ? Singleton[filterKey] : {}),
+        ...prevFilter,
         difficulties: effectiveDiffs,
         rescueTypes,
-        enemyIds: [],
-        sortType: 0,
-        sortOrder: 1,
+        enemyIds: preservedEnemyIds,
+        sortType: prevFilter.sortType != null ? prevFilter.sortType : 0,
+        sortOrder: prevFilter.sortOrder != null ? prevFilter.sortOrder : 1,
       };
     }
 
@@ -4998,26 +5009,39 @@
     const unreceived = listModel.unreceivedResultList || [];
     if (unreceived.length > 0) {
       let claimed = 0;
+      let mvpCount = 0;
+      let semiMvpCount = 0;
+      let rankedCount = 0;
       for (const item of unreceived) {
         if (stopRequested) {
           if (claimed > 0) refreshGlobalHeader();
           return {
             action: 'stopped',
             claimedCount: claimed,
+            mvpCount,
+            semiMvpCount,
+            rankedCount,
             isEventRaid,
             fallbackTip,
             summary: claimed > 0 ? `已按请求停止，本次已领取 ${claimed} 场已结束的 RAID 讨伐奖励` : '已按请求停止领取 RAID 奖励',
           };
         }
         assertRaidPage();
-        await withTimeout(callCb(raidService.receiveResult, raidService, item.raidCd), 12000, '领取已结束的 RAID 报酬');
+        const recvRes = await withTimeout(callCb(raidService.receiveResult, raidService, item.raidCd), 12000, '领取已结束的 RAID 报酬');
         assertRaidPage();
         claimed++;
+        const rk = extractRaidRankFromPayload(recvRes, item);
+        if (rk.ranked) rankedCount++;
+        if (rk.isMvp) mvpCount++;
+        else if (rk.isSemiMvp) semiMvpCount++;
         if (stopRequested) {
           refreshGlobalHeader();
           return {
             action: 'stopped',
             claimedCount: claimed,
+            mvpCount,
+            semiMvpCount,
+            rankedCount,
             isEventRaid,
             fallbackTip,
             summary: `已按请求停止，本次已领取 ${claimed} 场已结束的 RAID 讨伐奖励`,
@@ -5026,12 +5050,16 @@
         await sleep(220);
       }
       refreshGlobalHeader();
+      const mvpNote = mvpCount > 0 || semiMvpCount > 0 ? `（MVP ×${mvpCount} / 准MVP ×${semiMvpCount}）` : '';
       return {
         action: 'claimed_results',
         claimedCount: claimed,
+        mvpCount,
+        semiMvpCount,
+        rankedCount,
         isEventRaid,
         fallbackTip,
-        summary: `已自动领取 ${claimed} 场已结束的 RAID 讨伐奖励`,
+        summary: `已自动领取 ${claimed} 场已结束的 RAID 讨伐奖励${mvpNote}`,
       };
     }
 
@@ -5167,7 +5195,7 @@
               stepSpent.bpPotionsUsed += cnt;
               remainingBpPotions = Math.max(0, remainingBpPotions - cnt);
               stepSpent.potionItems.push(label);
-            });
+            }, Boolean(options.raidBpLimitedOnly));
             bpEnough = rUtils.isAvailableJoinBattlePoint(room.stageId, isFriendRoom, isGuildRoom);
           }
           if (stopRequested) {
@@ -5413,7 +5441,7 @@
               hostSpent.apPotionsUsed += cnt;
               hostSpent.potionItems.push(label);
             }
-          });
+          }, Boolean(options.raidApLimitedOnly));
           apPotionsUsed = Number(rec && rec.used) || 0;
           potionItems = (rec && rec.items) || [];
         }
@@ -5507,6 +5535,55 @@
     return null;
   }
 
+  function extractRaidRankFromPayload(resPayload, roomItem) {
+    let isMvp = false;
+    let isSemiMvp = false;
+    let ranked = false;
+    const probe = (obj, depth = 0) => {
+      if (!obj || typeof obj !== 'object' || depth > 3) return;
+      if (Array.isArray(obj)) {
+        for (const el of obj.slice(0, 8)) probe(el, depth + 1);
+        return;
+      }
+      const readVal = (keys) => {
+        for (const k of keys) {
+          try {
+            if (typeof obj[k] === 'function' && obj[k].length === 0) {
+              const v = obj[k]();
+              if (v !== undefined && v !== null) return v;
+            } else if (obj[k] !== undefined && obj[k] !== null) {
+              return obj[k];
+            }
+          } catch {}
+        }
+        if (obj._data && obj._data !== obj) {
+          for (const k of keys) {
+            if (obj._data[k] !== undefined && obj._data[k] !== null) return obj._data[k];
+          }
+        }
+        return null;
+      };
+      const mvpVal = readVal(['isMvp', 'getIsMvp', 'mvp', 'mvpFlag', 'isFirst']);
+      if (mvpVal === true || mvpVal === 1 || mvpVal === '1') { isMvp = true; ranked = true; }
+      const semiVal = readVal(['isSemiMvp', 'isSubMvp', 'isSecondMvp', 'getIsSemiMvp', 'getIsSubMvp', 'semiMvp', 'subMvp', 'isSecond']);
+      if (semiVal === true || semiVal === 1 || semiVal === '1') { isSemiMvp = true; ranked = true; }
+      const rankVal = readVal(['damageRank', 'getDamageRank', 'mvpRank', 'getMvpRank', 'rank', 'getRank', 'ranking', 'getRanking']);
+      const rankNum = Number(rankVal);
+      if (Number.isSafeInteger(rankNum) && rankNum >= 1 && rankNum <= 100) {
+        ranked = true;
+        if (rankNum === 1) isMvp = true;
+        else if (rankNum === 2) isSemiMvp = true;
+      }
+      for (const k of ['result', 'raidResult', 'battleResult', 'userResult', 'reward', 'data']) {
+        if (obj[k] && typeof obj[k] === 'object') probe(obj[k], depth + 1);
+      }
+    };
+    probe(resPayload, 0);
+    probe(roomItem, 0);
+    if (isMvp) isSemiMvp = false;
+    return { isMvp, isSemiMvp, ranked };
+  }
+
   async function claimRaidResultsOnly(options = {}) {
     if (stopRequested) return { action: 'stopped', claimedCount: 0 };
     const core = getCore();
@@ -5544,20 +5621,31 @@
       return { action: 'none', claimedCount: 0 };
     }
     let claimed = 0;
+    let mvpCount = 0;
+    let semiMvpCount = 0;
+    let rankedCount = 0;
     for (const item of unreceived) {
       if (stopRequested) break;
       assertRaidPage();
-      await withTimeout(callCb(raidService.receiveResult, raidService, item.raidCd), 12000, '领取已结束的 RAID 报酬');
+      const recvRes = await withTimeout(callCb(raidService.receiveResult, raidService, item.raidCd), 12000, '领取已结束的 RAID 报酬');
       assertRaidPage();
       claimed++;
+      const rk = extractRaidRankFromPayload(recvRes, item);
+      if (rk.ranked) rankedCount++;
+      if (rk.isMvp) mvpCount++;
+      else if (rk.isSemiMvp) semiMvpCount++;
       if (stopRequested) break;
       await sleep(220);
     }
     if (claimed > 0) refreshGlobalHeader();
+    const mvpNote = mvpCount > 0 || semiMvpCount > 0 ? `（MVP ×${mvpCount} / 准MVP ×${semiMvpCount}）` : '';
     return {
       action: claimed > 0 ? 'claimed_results' : 'none',
       claimedCount: claimed,
-      summary: claimed > 0 ? `已自动领取 ${claimed} 场已结束的 RAID 讨伐奖励` : '',
+      mvpCount,
+      semiMvpCount,
+      rankedCount,
+      summary: claimed > 0 ? `已自动领取 ${claimed} 场已结束的 RAID 讨伐奖励${mvpNote}` : '',
     };
   }
 
@@ -12955,7 +13043,7 @@
             const needAp = apReserve + unitAp * Math.min(runs, 5);
             await recoverApIfNeeded(needAp, maxApPotions - apPotionsUsed, (cnt) => {
               apPotionsUsed += cnt;
-            });
+            }, Boolean(options.pushApLimitedOnly || options.dailyApLimitedOnly));
             apBudget = readAP();
             if (apBudget === null) { reasons.add('无法确认补药后 AP 余额'); unconfirmedStop = true; break; }
             availAp = Math.max(0, apBudget - apReserve);
@@ -15015,7 +15103,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.13',
+      version: '3.0.0-tw.14',
     getSnapshot,
     requestStop,
     clearStop,

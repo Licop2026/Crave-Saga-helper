@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('helperApi', {
   scanStories: (slotId) => ipcRenderer.invoke('helper:scan-stories', slotId),
   runStoryMining: (slotId, expectedAccountKey) => ipcRenderer.invoke('helper:run-story-mining', slotId, expectedAccountKey),
   scanRaidBosses: (slotId) => ipcRenderer.invoke('helper:scan-raid-bosses', slotId),
+  resetRaidReport: (slotId, includeReconnects) => ipcRenderer.invoke('helper:reset-raid-report', slotId, includeReconnects),
   scanWeaponQuests: (slotId) => ipcRenderer.invoke('helper:scan-weapon-quests', slotId),
   runWeaponQuest: (payload, slotId) => ipcRenderer.invoke('helper:run-weapon-quest', payload, slotId),
   syncOfficialI18n: () => ipcRenderer.invoke('helper:sync-official-i18n'),
