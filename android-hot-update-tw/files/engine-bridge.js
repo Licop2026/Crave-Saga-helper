@@ -234,9 +234,30 @@
     return walkSceneComponents(core.scene, (cname) => Boolean(cname && /Popup|NewsView|BattleEndResult/i.test(cname)));
   }
 
+  function detectFatalTitlePopup(core) {
+    if (!core || !core.ready || !core.scene) return null;
+    const fatalRe = /データの?不整合|タイトル(?:画面)?へ戻ります|数据不一致|數據不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|工作階段已過期|再ログイン|重新登录|重新登入/i;
+    for (const { node } of countOpenPopups(core)) {
+      let text = '';
+      const collect = (n) => {
+        if (!n || n.active === false || n.activeInHierarchy === false) return;
+        for (const c of n._components || []) {
+          if (typeof (c && c.string) === 'string') text += c.string;
+        }
+        for (const child of n.children || []) collect(child);
+      };
+      collect(node);
+      if (fatalRe.test(text.replace(/\s+/g, ''))) {
+        return { text: '游戏提示数据异常或需返回标题画面，已安全停止后续请求' };
+      }
+    }
+    return null;
+  }
+
   function closeSafePopups(includeBulkConfirm = false) {
     const core = getCore();
     if (!core.ready || !core.scene) return 0;
+    if (detectFatalTitlePopup(core)) return 0;
     const ButtonUtils = req('ButtonUtils');
     const popups = countOpenPopups(core);
     let closed = 0;
@@ -2527,7 +2548,14 @@
   async function pollActiveBattle(options = {}) {
     const core = getCore();
     if (!core.ready) return { state: 'loading' };
+    const fatal = detectFatalTitlePopup(core);
+    if (fatal) {
+      return { state: 'fatal_title', reason: fatal.text };
+    }
     const place = getCurrentPlace(core);
+    if (place.onTitle || place.key === 'TITLE') {
+      return { state: 'fatal_title', reason: '游戏已返回标题画面' };
+    }
     const BattleEndResultConst = req('BattleEndResultConst');
     const BattleConst = req('BattleConst');
     const BattleMenuAction = req('BattleMenuAction');
@@ -2582,32 +2610,42 @@
           /RaidBattleEndResult/i.test(resName) ||
           settlementPopups.some((p) => /AchieveUserListPopup/i.test(p.name));
 
-        if (isRaidSettlement) {
-          try {
-            if (resComp && typeof resComp._finishCallback === 'function') {
-              const cb = resComp._finishCallback;
-              resComp._finishCallback = null;
-              cb();
-            }
-          } catch {}
-          transitionAfterRaidBattle(core, resComp && resComp._stageId, isEvRaid);
-        } else {
-          sceneMgr.transition(SceneConst.ROOT_NAME.QUEST_TOP, SceneConst.WINDOW_NO.TOP, false);
+        // Prefer official result button handlers first so Cocos tears down BattleSession cleanly
+        let nudged = false;
+        try {
+          if (isRaidSettlement && resComp && typeof resComp._onTapRaidButton === 'function') {
+            resComp._onTapRaidButton();
+            nudged = true;
+          } else if (resComp && typeof resComp._onTapNextButton === 'function') {
+            resComp._onTapNextButton();
+            nudged = true;
+          } else if (resComp && typeof resComp._onTapNextButton1 === 'function') {
+            resComp._onTapNextButton1();
+            nudged = true;
+          }
+        } catch {}
+
+        if (!nudged) {
+          if (isRaidSettlement) {
+            transitionAfterRaidBattle(core, resComp && resComp._stageId, isEvRaid);
+          } else {
+            sceneMgr.transition(SceneConst.ROOT_NAME.QUEST_TOP, SceneConst.WINDOW_NO.TOP, false);
+          }
         }
-        await sleep(520);
+        await sleep(650);
         await waitNotTransitioning();
       }
 
-      // If still on BATTLE scene (e.g. animation/popup lock), nudge official result buttons & retry next tick
+      // If still on BATTLE scene after official button tap, fallback once to transition
       const afterPlace = getCurrentPlace(getCore());
       if (afterPlace.key === 'BATTLE') {
         try {
-          if (resComp && typeof resComp._onTapRaidButton === 'function' && (options.exitRoot === 'RAID' || /Raid/i.test(resName))) {
-            resComp._onTapRaidButton();
-          } else if (resComp && typeof resComp._onTapNextButton === 'function') {
-            resComp._onTapNextButton();
-          } else if (resComp && typeof resComp._onTapNextButton1 === 'function') {
-            resComp._onTapNextButton1();
+          if (options.exitRoot === 'RAID' || /Raid/i.test(resName)) {
+            transitionAfterRaidBattle(
+              getCore(),
+              resComp && resComp._stageId,
+              /EventRaid/i.test(resName) || Boolean(options.isEventRaid)
+            );
           }
         } catch {}
         return { state: 'settling' };
@@ -3039,6 +3077,10 @@
   async function raidNextStep(options = {}, budgetState = {}) {
     await ensureInGame();
     await waitNotTransitioning();
+    const fatalBefore = detectFatalTitlePopup(getCore());
+    if (fatalBefore) {
+      return { action: 'blocked', summary: fatalBefore.text };
+    }
     closeSafePopups(true);
 
     const core = getCore();
@@ -3140,19 +3182,28 @@
     const curPlace = getCurrentPlace(core);
     const R = SceneConst.ROOT_NAME;
     const W = SceneConst.WINDOW_NO;
+    let transitionedLobby = false;
     if (isEventRaid) {
       const evId = activeRaidEvents[0].getEventId();
       if (curPlace.key !== R.EVENT && curPlace.key !== R.BATTLE) {
         await safeSceneTransition(R.EVENT, W.EVENT.RAID_RESCUE, true, { eventId: evId });
+        transitionedLobby = true;
       }
     } else if (curPlace.key !== R.RAID && curPlace.key !== R.BATTLE) {
       await safeSceneTransition(R.RAID, W.RAID.RAID_RESCUE, true);
+      transitionedLobby = true;
+    }
+    if (transitionedLobby) {
+      // Let RaidRescueWindow finish its initial onLoad getList() to avoid concurrent duplicate API calls
+      await sleep(750);
     }
 
-    // 3) Configure exact filter format matching `RaidAppearFilterPopup`
-    const difficulties = Array.isArray(options.raidDifficulties) && options.raidDifficulties.length > 0
-      ? options.raidDifficulties.map(Number)
-      : [10, 20, 30, 40, 41, 50, 60];
+    // 3) Configure exact filter format matching `RaidAppearFilterPopup` (never send invalid difficulty enum like 999)
+    const VALID_DIFFS = new Set([10, 20, 30, 40, 41, 50, 60]);
+    const cleanDiffs = Array.isArray(options.raidDifficulties)
+      ? options.raidDifficulties.map(Number).filter((d) => VALID_DIFFS.has(d))
+      : [];
+    const difficulties = cleanDiffs.length > 0 ? cleanDiffs : [10, 20, 30, 40, 41, 50, 60];
     const rescueSource = options.raidRescueSource || 'all';
     const RT = GameConst.RESCUE_TYPE;
     const rescueTypes =

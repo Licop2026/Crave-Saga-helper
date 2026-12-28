@@ -1,29 +1,29 @@
 {
   "region": "tw",
   "platform": "android",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "minAppVersion": "1.0.0",
-  "publishedAt": "2026-12-28T01:38:06.208Z",
+  "publishedAt": "2026-12-28T02:32:54.177Z",
   "notes": [
-    "神绊台服助手安卓版 v1.0.6 验收加固热更新包",
-    "任务领奖升级为按 missionGroupId 分组核实，自动保留 0/3、0/4 未同步总进度活动组，并逐条回读确认",
-    "新增急停穿透（停止后立即阻断后续请求）、礼物箱/欧特/远征回执校验、运行中锁定重载与热更按钮"
+    "神绊台服助手安卓版 v1.0.7 热更新包",
+    "修复 RAID 挂机返回标题画面：结算优先走官方按钮优雅销毁 BattleSession、切入大厅增加 750ms 防并发缓冲",
+    "新增数据异常/返回标题弹窗自动识别熔断与难度枚举白名单保护"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "41ceff427b56fe2c0ba17b1b08b0b745a3f6964eed9d1a1bf545e213e26a4a9b",
-      "size": 367324
+      "sha256": "02d4915a66b0b6dbf3522ad55f0c592bda9d68b3a552543de5dfcbbd56178993",
+      "size": 369454
     },
     "i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "android-orchestrator.js": {
-      "sha256": "b19bcd2a315b8f699cbff233a8bf6998e94940f045dae639437c5a8da2e074ab",
-      "size": 38605
+      "sha256": "727025352162f7830e718ffaee347017e697c867108a653eb75101e06ca4b515",
+      "size": 39367
     },
     "panel.html": {
-      "sha256": "49f7ea34e97f33469355fdbd3438ae481b56734c70856cabcc212df4da4d24cf",
+      "sha256": "39ea2fa3b67c23b393536892913db295a12647a0c73502cc9ad95852ddd88628",
       "size": 53185
     }
   }

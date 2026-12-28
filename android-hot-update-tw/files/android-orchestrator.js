@@ -267,6 +267,7 @@
         continue;
       }
 
+      if (poll.state === 'fatal_title') return { outcome: 'fatal_title', reason: poll.reason };
       if (poll.state === 'win') return { outcome: 'win' };
       if (poll.state === 'lose') return { outcome: 'lose' };
       if (poll.state === 'suspended_wipe') return { outcome: 'suspended_wipe', turn: poll.turn };
@@ -546,6 +547,12 @@
             raidSwitchTurn: opts.raidSwitchTurn,
           });
 
+          if (battleOutcome.outcome === 'fatal_title') {
+            addLog('error', `RAID 异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
+            postEvent('toast', { level: 'error', text: battleOutcome.reason || '游戏已返回标题画面，已安全停止' });
+            break;
+          }
+
           if (battleOutcome.outcome === 'stopped') {
             addLog('warn', `已按请求停止 RAID 挂机（当前场次「${step.stageName}」将继续在游戏内自动运行）`);
             break;
@@ -692,6 +699,11 @@
           const battleOutcome = await waitForActiveBattle(step.stageName, 'QUEST_TOP', {});
           pushSnapshot();
 
+          if (battleOutcome.outcome === 'fatal_title') {
+            addLog('error', `自动推图异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
+            postEvent('toast', { level: 'error', text: battleOutcome.reason || '游戏已返回标题画面，已安全停止' });
+            break;
+          }
           if (battleOutcome.outcome === 'stopped') {
             addLog('warn', `已按请求停止自动推图（当前关卡「${step.stageName}」已停止监控）`);
             break;
@@ -1063,6 +1075,6 @@
     } catch {}
     pushSnapshot();
     pushRunning();
-    addLog('success', '神绊台服安卓引擎 v1.0.6-tw 已就绪（分组任务核实 + 急停穿透 + 零神绊石保护已启用）');
+    addLog('success', '神绊台服安卓引擎 v1.0.7-tw 已就绪（RAID 防返回标题 + 分组任务核实 + 急停穿透已启用）');
   }, 900);
 })();
