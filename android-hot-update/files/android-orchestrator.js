@@ -247,6 +247,7 @@
         continue;
       }
 
+      if (poll.state === 'fatal_title') return { outcome: 'fatal_title', reason: poll.reason };
       if (poll.state === 'win') return { outcome: 'win' };
       if (poll.state === 'lose') return { outcome: 'lose' };
       if (poll.state === 'suspended_wipe') return { outcome: 'suspended_wipe', turn: poll.turn };
@@ -524,6 +525,12 @@
             raidSwitchTurn: opts.raidSwitchTurn,
           });
 
+          if (battleOutcome.outcome === 'fatal_title') {
+            addLog('error', `RAID 异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
+            postEvent('toast', { level: 'error', text: battleOutcome.reason || '游戏已返回标题画面，已安全停止' });
+            break;
+          }
+
           if (battleOutcome.outcome === 'stopped_by_user') {
             addLog('warn', `已按请求中止 RAID 挂机（当前战斗「${step.stageName}」保留在游戏内，可手动完成）`);
             break;
@@ -552,7 +559,7 @@
       if (!running.stopping && battlesDone > 0) {
         try {
           const finalSweep = await helper.raidNextStep(
-            { ...opts, raidMode: 'rescue', raidDifficulties: [999] },
+            { ...opts, raidMode: 'rescue', claimOnly: true },
             budgetState
           );
           if (finalSweep && finalSweep.action === 'claimed_results') {
@@ -666,6 +673,12 @@
 
           const battleOutcome = await waitForActiveBattle(step.stageName, 'QUEST_TOP', {});
           pushSnapshot();
+
+          if (battleOutcome.outcome === 'fatal_title') {
+            addLog('error', `RAID 异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
+            postEvent('toast', { level: 'error', text: battleOutcome.reason || '游戏已返回标题画面，已安全停止' });
+            break;
+          }
 
           if (battleOutcome.outcome === 'stopped_by_user') {
             addLog('warn', `已按请求中止自动推图（当前战斗「${step.stageName}」保留在游戏内，可手动完成）`);
