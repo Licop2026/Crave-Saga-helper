@@ -245,7 +245,7 @@
   // Only inspect fatal dialogs. Clicking them may destroy the frame before the host receives the result.
   function detectFatalTitlePopup(core) {
     if (!core?.ready || !core.scene) return null;
-    const fatal = /データの?不整合|タイトル(?:画面)?へ戻ります|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|セッションが切れ|再ログイン/i;
+    const fatal = /データの?不整合|タイトル(?:画面)?へ戻ります|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|再ログイン|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|其他设备登录|其他裝置登入|メンテナンス中/i;
     for (const { node } of countOpenPopups(core)) {
       let text = '';
       const collect = (n) => {
@@ -256,7 +256,7 @@
         for (const child of n.children || []) collect(child);
       };
       collect(node);
-      if (fatal.test(text.replace(/s+/g, ''))) {
+      if (fatal.test(text.replace(/\s+/g, ''))) {
         return { text: '游戏提示数据不一致或需要返回标题，请手动核实' };
       }
     }
@@ -1665,12 +1665,28 @@
   async function waitNotTransitioning(maxWaitMs = 12000) {
     const start = Date.now();
     while (Date.now() - start < maxWaitMs) {
+      if (stopRequested) {
+        throw new Error('已按请求停止等待场景切换');
+      }
       const core = getCore();
+      const fatal = detectFatalTitlePopup(core);
+      if (fatal) {
+        throw new Error(fatal.text);
+      }
       if (core.ready && core.sceneMgr && !core.sceneMgr.isDuringTransition()) {
-        return;
+        return true;
       }
       await sleep(220);
     }
+    const finalCore = getCore();
+    const finalFatal = detectFatalTitlePopup(finalCore);
+    if (finalFatal) {
+      throw new Error(finalFatal.text);
+    }
+    if (finalCore.ready && finalCore.sceneMgr && !finalCore.sceneMgr.isDuringTransition()) {
+      return true;
+    }
+    throw new Error('等待游戏场景切换超时，已中止后续操作以防状态冲突');
   }
 
   async function safeSceneTransition(rootName, windowNo, isStack = true, parameter = undefined) {
@@ -2128,6 +2144,8 @@
     if (stopRequested) return { status: 'stopped', summary: '已停止日常训练本扫荡', ticketsSpent: 0, apPotionsUsed: 0 };
     await ensureInGame();
     if (stopRequested) return { status: 'stopped', summary: '已停止日常训练本扫荡', ticketsSpent: 0, apPotionsUsed: 0 };
+    const preBlock = getBlockedBattleStateReason();
+    if (preBlock) return { status: 'skipped', summary: preBlock, ticketsSpent: 0, apPotionsUsed: 0 };
     closeSafePopups(true);
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, UserUtils } = core;
@@ -2423,6 +2441,15 @@
                 : '检测到跨日，已停止日常训练本扫荡',
             };
           }
+        }
+        const liveBlock = getBlockedBattleStateReason();
+        if (liveBlock) {
+          return {
+            status: 'skipped',
+            summary: liveBlock,
+            ticketsSpent: actualTicketsSpent,
+            apPotionsUsed,
+          };
         }
         const skipRes = await withTimeout(
           callCbCompat(questService.skipBattle, questService, [cfg.stageId, deckId, cfg.skipCount]),
@@ -3626,6 +3653,23 @@
     return typeof session.canResume === 'function' ? session.canResume() === true : false;
   }
 
+  function getBlockedBattleStateReason(core = getCore()) {
+    if (!core || !core.ready) return '游戏引擎未就绪，已停止后续操作';
+    const fatal = detectFatalTitlePopup(core);
+    if (fatal) return fatal.text;
+    if (hasResumableBattleSession(core)) {
+      return '检测到游戏内存在未结束的战斗会话，请先在游戏内继续或结算后再执行（避免触发数据不一致）';
+    }
+    const battleRoot = core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE;
+    if (battleRoot && getCurrentPlace(core).key === battleRoot) {
+      return '当前仍处于战斗画面，请等待战斗结算完成后再继续';
+    }
+    if (core.sceneMgr && typeof core.sceneMgr.isDuringTransition === 'function' && core.sceneMgr.isDuringTransition()) {
+      return '游戏场景仍在切换中，已暂停后续操作以防状态冲突';
+    }
+    return '';
+  }
+
   function raidSessionReleased(core) {
     if (!core.dao) return false;
     const session = core.dao.BattleSession;
@@ -4367,6 +4411,11 @@
         return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
       }
 
+      const preStartBlock = getBlockedBattleStateReason(getCore());
+      if (preStartBlock) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: preStartBlock };
+      }
+
       const battleStage = await withTimeout(
         callCbCompat(service.startBattle, service, [
           stageId,
@@ -4382,6 +4431,7 @@
         throw new Error(`启动关卡「${stageName}」失败，服务器未返回有效战斗数据`);
       }
 
+      const stoppedAfterSubmit = Boolean(stopRequested);
       const ButtonUtils = req('ButtonUtils');
       if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
         try { ButtonUtils.enableAllButtons(); } catch {}
@@ -4402,12 +4452,16 @@
 
       return {
         action: 'battle_started',
+        stoppedAfterSubmit,
         stageId,
         stageName,
         apCost: apNeeded,
         apPotionsUsed,
         potionItems,
         deckNote: deckChoice.note,
+        ...(stoppedAfterSubmit
+          ? { summary: `已按请求停止后续推图；本场关卡「${stageName}」已被服务器受理并进入战斗画面，请在游戏内接管或结算` }
+          : {}),
         friendName: friendChoice.friendName,
       };
     } catch (err) {
@@ -8913,6 +8967,8 @@
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止武斗会扫荡' };
+    const preSkipBlock = getBlockedBattleStateReason(getCore());
+    if (preSkipBlock) return { status: 'blocked', summary: preSkipBlock };
     const beforeUsed = ev.todayUsedTotal;
     const skipRes = await withTimeout(
       callCbCompat(eqService.skipBattle, eqService, [stage.stageId, deckId, skipCount]),
@@ -9019,6 +9075,8 @@
     }
 
     if (stopRequested) return { action: 'stopped', summary: '已按请求停止武斗会挑战' };
+    const preSaBlock = getBlockedBattleStateReason(getCore());
+    if (preSaBlock) return { action: 'blocked', summary: preSaBlock };
     const battleStage = await withTimeout(
       callCbCompat(eqService.startBattle, eqService, [stage.stageId, deckChoice.deckId, '', '', 0]),
       20000,
@@ -9716,6 +9774,8 @@
           break;
         }
       }
+      const preEventSkipBlock = getBlockedBattleStateReason(getCore());
+      if (preEventSkipBlock) { reasons.add(preEventSkipBlock); break; }
       const result = await withTimeout(callCb(service.skipBattle, service, id, deckId, runs), 15000, '扫荡活动关 #' + id);
       if (result === false || result == null) { reasons.add('扫荡未确认，已停止'); break; }
       total += runs;
@@ -11921,6 +11981,10 @@
     }
 
     const stageName = (chosenStage.getName && chosenStage.getName()) || chosenAreaName;
+    const preGrowthBlock = getBlockedBattleStateReason(getCore());
+    if (preGrowthBlock) {
+      return { status: 'skipped', summary: preGrowthBlock, ticketsSpent: 0 };
+    }
     let sweepRes;
     if (typeof questService.skipBattle === 'function') {
       sweepRes = await withTimeout(
@@ -12369,6 +12433,8 @@
     await ensureInGame();
     await waitNotTransitioning();
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止武器碎片扫荡' };
+    const preWeaponBlock = getBlockedBattleStateReason(getCore());
+    if (preWeaponBlock) return { status: 'skipped', summary: preWeaponBlock, apPotionsUsed: 0 };
     closeSafePopups(true);
 
     const core = getCore();
@@ -12574,6 +12640,11 @@
         const beforeSkip = weaponCatalog(core, [cand.area])[0];
         if (!weaponSelected(beforeSkip, options) || beforeSkip.count !== live.count || beforeSkip.pieceId !== live.pieceId) {
           if (stageRuns === 0) reasons.add('目标已变化或碎片已足够');
+          break;
+        }
+        const liveWeaponBlock = getBlockedBattleStateReason(getCore());
+        if (liveWeaponBlock) {
+          reasons.add(liveWeaponBlock);
           break;
         }
         const skipRes = await withTimeout(

@@ -1,17 +1,18 @@
 {
   "region": "dual",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T02:59:58.849Z",
+  "publishedAt": "2026-12-28T03:09:42.062Z",
   "notes": [
-    "全链路游戏状态机与操作顺序防撞车加固：1. 全局致命弹窗（数据不一致/返回标题）前置熔断，绝不在异常弹窗背后继续发请求",
-    "2. 推图/武斗会/RAID 开战前严格核验未结束战斗会话（BattleSession）与当前战斗画面，杜绝跨类型顶掉服务端会话",
-    "3. 非 RAID 战败撤退（retire）增加单次防重锁，RAID 收尾领奖与免费抽卡补齐场景稳态等待与前置校验"
+    "修复 v1.1.7 状态安全复核全部 4 项 P0 与 4 项 P1 问题：1. 场景切换等待超时明确中止，不再静默放行",
+    "2. 日常/成长/活动/武器/武斗会全部扫荡入口与推图/武斗会开战前再次核验未结战斗会话与场景，防止异步期间出现战斗导致数据不一致",
+    "3. 修正致命弹窗空白字符正则并补齐简繁日登录失效/维护文案",
+    "4. 补齐提交后停止区分、运行中禁止刷新窗口或重载受影响代理窗口，以及执行前账号身份读取失败熔断保护"
   ],
   "files": {
     "package.json": {
-      "sha256": "ef7276a483ff1a80fc9d326d84fcd54096f7e8f11cd8208239490adb561878c3",
+      "sha256": "0a751934213e28f33c290366fec55e7988547354481650f7cc3802d9769c15b6",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -23,16 +24,16 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "3c2dd0e99bd752baee1a41f0450da47c96444fdc02fdce1e2aeb681d814319db",
-      "size": 563222
+      "sha256": "d84319b7b90f9964949bce095a354386e28a5e8ef6b868c50479e348fd9d3262",
+      "size": 566737
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "f7a09113e33dc817a6a939128c1b03888616586fd4c7c6e5215c4a31e062cf83",
-      "size": 266175
+      "sha256": "e0102a33085afef6e545973f25f36b8a3d9694922bd4ec6c75d994da5ab81d3a",
+      "size": 269577
     },
     "src/preload.js": {
       "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
@@ -47,7 +48,7 @@
       "size": 174331
     },
     "src/renderer/index.html": {
-      "sha256": "6ca6458d3c39f080b5f534afd553df7fc0da68a20b2c363f6a97abc9817e82a2",
+      "sha256": "7824afa405482f2f8a3c7c83f2d31dbd503ccf43b7ffcce5049965396c46ac39",
       "size": 114283
     },
     "src/renderer/logs.html": {

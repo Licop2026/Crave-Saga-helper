@@ -2295,7 +2295,11 @@ async function execInEngine(slotId, expression, beforeDispatch) {
       .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.getAccountIdentity ? window.__CS_HELPER__.getAccountIdentity() : null', true)
       .catch(() => null);
     const liveFp = liveId && liveId.accountFingerprint ? String(liveId.accountFingerprint) : '';
-    if (liveFp && liveFp !== rs.accountFingerprint) {
+    if (!liveFp) {
+      stopSlotRunInternal(slotId, '执行前无法确认当前账号身份');
+      throw new Error('执行前无法确认当前账号身份，已暂停操作以防跨号误操作');
+    }
+    if (liveFp !== rs.accountFingerprint) {
       stopSlotRunInternal(slotId, '执行中检测到账号切换');
       throw new Error('执行中检测到账号已切换，已立即拦截并停止当前任务');
     }
@@ -4156,6 +4160,12 @@ function setupAppMenu() {
           label: '重新加载当前操控画面',
           accelerator: 'CmdOrCtrl+R',
           click: () => {
+            const target = normalizeSlotId();
+            const busyReason = getSlotBusyBlockReason(target, '刷新游戏画面');
+            if (busyReason) {
+              addLog('warn', busyReason, target);
+              return;
+            }
             const v = activeView();
             if (v && !v.webContents.isDestroyed()) v.webContents.reload();
           },
@@ -4489,6 +4499,49 @@ ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
   let jpProxyChanged = false;
   let twProxyChanged = false;
   if (proxyConfig && typeof proxyConfig === 'object') {
+    const prevJp = config.proxyJp || {};
+    const prevTw = config.proxyTw || {};
+    let willChangeJp = false;
+    let willChangeTw = false;
+    let willChangeEntry = false;
+    if (proxyConfig.proxyJp && typeof proxyConfig.proxyJp === 'object') {
+      const nextMode = proxyConfig.proxyJp.mode || prevJp.mode || 'auto';
+      const nextRules = typeof proxyConfig.proxyJp.rules === 'string' ? proxyConfig.proxyJp.rules.trim() : (prevJp.rules || '');
+      if (prevJp.mode !== nextMode || (prevJp.rules || '') !== nextRules) willChangeJp = true;
+    }
+    if (proxyConfig.proxyTw && typeof proxyConfig.proxyTw === 'object') {
+      const nextMode = proxyConfig.proxyTw.mode || prevTw.mode || 'auto';
+      const nextRules = typeof proxyConfig.proxyTw.rules === 'string' ? proxyConfig.proxyTw.rules.trim() : (prevTw.rules || '');
+      if (prevTw.mode !== nextMode || (prevTw.rules || '') !== nextRules) willChangeTw = true;
+    }
+    if (proxyConfig.proxyMode && proxyConfig.proxyMode !== config.proxyMode) {
+      willChangeJp = true;
+      willChangeTw = true;
+    }
+    if (typeof proxyConfig.proxyRules === 'string' && proxyConfig.proxyRules.trim() !== (config.proxyRules || '')) {
+      willChangeJp = true;
+      willChangeTw = true;
+    }
+    if (typeof proxyConfig.twEntryUrl === 'string') {
+      const trimmed = proxyConfig.twEntryUrl.trim();
+      const normalized = trimmed ? normalizeEntryUrl(trimmed) : DEFAULT_ENTRY_URL;
+      if (!DMM_HOST_RE.test(normalized) && (config.twEntryUrl || DEFAULT_ENTRY_URL) !== normalized) {
+        willChangeEntry = true;
+      }
+    }
+    const affectedBusy = [];
+    for (const sid of ALL_SLOTS) {
+      const rs = slots[sid] && slots[sid].runningState;
+      if (!rs || (!rs.running && !rs.stopping)) continue;
+      const rg = getSlotRegion(sid);
+      const affected = (rg === 'jp' && willChangeJp) || (rg === 'tw' && (willChangeTw || willChangeEntry));
+      if (affected) affectedBusy.push(`账号 ${sid}（${rs.stopping ? '等待结算停止' : (rs.currentTask || rs.mode || '任务执行中')}）`);
+    }
+    if (affectedBusy.length > 0) {
+      const msg = `已暂缓应用代理或入口变更：受影响的 ${affectedBusy.join('、')} 尚未完成，请等待停止结算后再应用`;
+      addLog('warn', msg);
+      return { ok: false, blocked: true, error: msg, state: buildPublicState() };
+    }
     if (proxyConfig.proxyJp && typeof proxyConfig.proxyJp === 'object') {
       const prevJp = config.proxyJp || {};
       const nextJp = {
@@ -4905,8 +4958,21 @@ ipcMain.handle('helper:run-diagnostics', async (_event, slotId) => {
   }
 });
 
+function getSlotBusyBlockReason(slotId, actionLabel = '刷新画面') {
+  const rs = slots[slotId] && slots[slotId].runningState;
+  if (rs && (rs.running || rs.stopping)) {
+    return `已拦截${actionLabel}：账号 ${slotId} ${rs.stopping ? '正在等待在途结算停止' : `正在执行 ${rs.currentTask || rs.mode || '任务'}`}，请先停止并等待结算完成`;
+  }
+  return '';
+}
+
 ipcMain.handle('helper:reload-game', async (_event, slotId) => {
   const target = normalizeSlotId(slotId);
+  const busyReason = getSlotBusyBlockReason(target, '刷新游戏窗口');
+  if (busyReason) {
+    addLog('warn', busyReason, target);
+    return { ok: false, blocked: true, error: busyReason };
+  }
   const v = slots[target].view;
   if (v && !v.webContents.isDestroyed()) {
     const rg = getSlotRegion(target);
