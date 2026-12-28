@@ -1596,6 +1596,10 @@
     if (!core.ready) {
       throw new Error('游戏引擎尚未加载完成，请等待游戏画面出现。');
     }
+    const fatalNow = detectFatalTitlePopup(core);
+    if (fatalNow) {
+      throw new Error(fatalNow.text);
+    }
     let place = getCurrentPlace(core);
     if (place.inGame) {
       closeSafePopups();
@@ -3608,11 +3612,18 @@
   // This bridge lives in one game frame. A fresh poll id separates consecutive
   // battles, including consecutive attempts on the very same stage.
   let raidExit = null;
+  const retiredBattleSystems = new WeakSet();
   function raidExitFor(id) {
     if (!raidExit || raidExit.id !== id) {
       raidExit = { id, outcome: null, leaving: false, dismissed: new WeakSet() };
     }
     return raidExit;
+  }
+
+  function hasResumableBattleSession(core) {
+    if (!core || !core.dao || !core.dao.BattleSession) return false;
+    const session = core.dao.BattleSession;
+    return typeof session.canResume === 'function' ? session.canResume() === true : false;
   }
 
   function raidSessionReleased(core) {
@@ -3884,7 +3895,13 @@
           { state: 'suspended_wipe', turn: bSys.totalTurnCount || 1 });
       }
 
-      if (BattleMenuAction && typeof BattleMenuAction.retire === 'function') {
+      if (
+        BattleMenuAction &&
+        typeof BattleMenuAction.retire === 'function' &&
+        !retiredBattleSystems.has(bSys) &&
+        (!core.dao || Boolean(core.dao.BattleSession))
+      ) {
+        retiredBattleSystems.add(bSys);
         try { BattleMenuAction.retire(bSys); } catch {}
       }
       return { state: 'losing', turn: bSys.totalTurnCount || 1 };
@@ -4264,6 +4281,20 @@
     const stageId = stageMaster.getStageId();
     const stageName = [eventName, stageMaster.getName()].filter(Boolean).join(' · ');
 
+    if (hasResumableBattleSession(core)) {
+      return {
+        action: 'blocked',
+        summary: '检测到游戏内存在未结束的战斗会话，请先在游戏内继续或结算后再推进关卡（避免触发数据不一致）',
+      };
+    }
+    await waitNotTransitioning();
+    if (getCurrentPlace(getCore()).key === SceneConst.ROOT_NAME.BATTLE) {
+      return {
+        action: 'blocked',
+        summary: '当前仍处于战斗画面，请等待战斗结算完成后再推进下一关',
+      };
+    }
+
     if (typeof stageMaster.getCostItemCount === 'function' && stageMaster.getCostItemCount() > 0) {
       const owned = core.ItemUtils.getItemCountByTypeAndId(stageMaster.getCostItemType(), stageMaster.getCostItemId()) || 0;
       if (owned < stageMaster.getCostItemCount()) {
@@ -4510,12 +4541,23 @@
         }
         throw new Error('未能确认已有 RAID 战斗状态，已保留原战斗记录');
       }
+      return {
+        action: 'blocked',
+        summary: '检测到游戏内存在未结束的非 RAID 战斗会话，请先在游戏内完成或退出该战斗后再刷 RAID（避免触发数据不一致）',
+      };
     }
 
     // 2) Visually enter the RAID Rescue lobby if currently on HOME / other non-RAID screen so user sees the jump!
-    const curPlace = getCurrentPlace(core);
+    await waitNotTransitioning();
+    const curPlace = getCurrentPlace(getCore());
     const R = SceneConst.ROOT_NAME;
     const W = SceneConst.WINDOW_NO;
+    if (curPlace.key === R.BATTLE) {
+      return {
+        action: 'blocked',
+        summary: '当前仍停留在战斗画面，请等待战斗结算退出后再继续 RAID',
+      };
+    }
     let transitionedLobby = false;
     if (isEventRaid) {
       const evId = activeRaidEvents[0].getEventId();
@@ -5107,6 +5149,8 @@
     if (stopRequested) return { action: 'stopped', claimedCount: 0 };
     const core = getCore();
     assertRaidPage(core);
+    await waitNotTransitioning();
+    if (stopRequested) return { action: 'stopped', claimedCount: 0 };
     if (!core.basic) throw new Error('无法核对 RAID 结算账号');
     const { Singleton, SingletonConst, GameConst } = core;
     const EventMasterUtils = req('EventMasterUtils');
@@ -8083,6 +8127,7 @@
 
   // ==================== 11. DAILY QOL: FREE GACHA, BATTLE PASS, EVENT BOX GACHA ====================
   async function runFreeGacha(options = {}) {
+    await ensureInGame();
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const { Singleton, SingletonConst, GameConst, ItemUtils } = core;
@@ -8923,6 +8968,12 @@
     if (stopRequested) return { action: 'stopped', summary: '已按请求停止武斗会挑战' };
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
+    const fatal = detectFatalTitlePopup(core);
+    if (fatal) throw new Error(fatal.text);
+    if (hasResumableBattleSession(core)) {
+      return { action: 'done', summary: '检测到游戏内存在未结束的战斗会话，请先完成或结算后再挑战武斗会' };
+    }
+    await waitNotTransitioning();
     const { Singleton, SingletonConst, SceneConst, GameConst, basic } = core;
     const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
     const ButtonUtils = req('ButtonUtils');

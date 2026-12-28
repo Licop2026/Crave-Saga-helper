@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T02:53:24.378Z",
+  "publishedAt": "2026-12-28T02:59:58.849Z",
   "notes": [
-    "修复刷 RAID 触发「发生数据不一致，将跳转至标题画面」的两处根因：1. 全灭求援前严格校验全体/好友/公会三路冷却时间、公会归属与会话有效性，已发过开局自动求援处于冷却中时不再重复提交非法求援请求",
-    "2. 切入 RAID 大厅后增加 750ms 稳态等待，避开大厅初始 onLoad 拉列表的并发冲突"
+    "全链路游戏状态机与操作顺序防撞车加固：1. 全局致命弹窗（数据不一致/返回标题）前置熔断，绝不在异常弹窗背后继续发请求",
+    "2. 推图/武斗会/RAID 开战前严格核验未结束战斗会话（BattleSession）与当前战斗画面，杜绝跨类型顶掉服务端会话",
+    "3. 非 RAID 战败撤退（retire）增加单次防重锁，RAID 收尾领奖与免费抽卡补齐场景稳态等待与前置校验"
   ],
   "files": {
     "package.json": {
-      "sha256": "5127a983bfd57f658625724393b18b9313a820ac14b871391bfbcd3fe90ff11e",
+      "sha256": "ef7276a483ff1a80fc9d326d84fcd54096f7e8f11cd8208239490adb561878c3",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -22,8 +23,8 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "5f502188658c460edf1c33de584a73dacb43811ef92ae5e082163854298c0cd7",
-      "size": 561227
+      "sha256": "3c2dd0e99bd752baee1a41f0450da47c96444fdc02fdce1e2aeb681d814319db",
+      "size": 563222
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -46,7 +47,7 @@
       "size": 174331
     },
     "src/renderer/index.html": {
-      "sha256": "8be6a02483ba6775b4d7a4ff97228b04bfeba3abcb74a35f804c5cd379ebf504",
+      "sha256": "6ca6458d3c39f080b5f534afd553df7fc0da68a20b2c363f6a97abc9817e82a2",
       "size": 114283
     },
     "src/renderer/logs.html": {
