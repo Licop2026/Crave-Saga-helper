@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "1.1.10",
+  "version": "1.1.11",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T05:24:28.656Z",
+  "publishedAt": "2026-12-28T05:39:16.012Z",
   "notes": [
-    "新增分级掉线处理（基于游戏原生 ErrorHandlingType 精准区分）：1. 战斗中遇到纯网络波动重试弹窗（RETRY）时，自动限次点击游戏原生重试按钮（单场最多 3 次、间隔 ≥3 秒）无缝续战，不再误停挂机",
-    "2. 遇到认证失败/登录过期（RELOAD）、维护（MAINTENANCE）、返回标题/阻断（TITLE/BLOCK）或状态重同步弹窗时，绝不盲点重试，立即分类提示并安全停机"
+    "百科新增并升级「版本与日历」：支持当前进行中活动/卡池置顶、独立版本更新日历时间线、往期活动与复刻记录（含活动 Logo 缩略图与详情）、官方公告按最新排序及正文附图查看",
+    "卡池档案区分非付费池与付费限定池，支持点击查看当期 UP 角色、可抽取阵容、已持有状态与归一化概率",
+    "新增台服 EROLABS 已登录自动点击「线上游玩 · Web」直达游戏启动页（设置内可随时开关）"
   ],
   "files": {
     "package.json": {
-      "sha256": "9f5cbcd3efbcab8bc9de91604cb6eb933ede0482d37c6b3b8886cf7435043634",
+      "sha256": "abfd6218e5194a8c5fcc1559bf91a2789ec0b0ab0f1ec0f8567e4c7122ddf94d",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -22,16 +23,16 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "17575124795f6cfe21af0fa5429633a2238743f04a061b2d813fcc495ae494b7",
-      "size": 653681
+      "sha256": "98e184d313aecce2e5ec660651d3b8e62507ebdfe30e7142e0ddb194b73adf2e",
+      "size": 657042
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "1e9a2bb941ad353e9e791eb718fdcd247e3529f2030a33ab5332f13451b8b6ba",
-      "size": 280116
+      "sha256": "35c3039ac19e86cd4ea027e122db849a5e22bce22f2628a9a5696934b879a15d",
+      "size": 281914
     },
     "src/preload.js": {
       "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
@@ -70,8 +71,8 @@
       "size": 8471
     },
     "src/renderer/wiki.js": {
-      "sha256": "83b1ae2f3702515e85aa2e24a02bb473c8c34bf5e5d0382e3c974a3d711c2396",
-      "size": 130910
+      "sha256": "7f86413d920c502bcde07c5262224f830b2b3056859b326ef63d945a682897ea",
+      "size": 131039
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",

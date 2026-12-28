@@ -13768,6 +13768,46 @@
       return res;
     };
 
+    // Dynamic paid currency type/id sets from GameConst (handles PAID_GEM, DMM_POINT, ECOIN, CASH, etc. across JP & TW)
+    const PAID_ITEM_TYPES = new Set();
+    const PAID_ITEM_IDS = new Set();
+    const PAID_CONST_RE = /(?:PAID|MONEY|CASH|ECOIN|DMM_?POINT|POINT_?PAID|BILLING|REAL_?MONEY|STORE|CURRENCY)/i;
+    const FREE_OR_BAL_RE = /(?:FREE|BALANCE|BONUS|TICKET|FRIEND|EVENT|BOX|MEDAL|MILE|GOLD|COIN_?FREE)/i;
+    try {
+      for (const [k, v] of Object.entries((GameConst && GameConst.ITEM_TYPE) || {})) {
+        if (typeof v === 'number' && PAID_CONST_RE.test(k) && !FREE_OR_BAL_RE.test(k)) PAID_ITEM_TYPES.add(v);
+      }
+      for (const [k, v] of Object.entries((GameConst && GameConst.ITEM_ID) || {})) {
+        if (typeof v === 'number' && PAID_CONST_RE.test(k) && !FREE_OR_BAL_RE.test(k)) PAID_ITEM_IDS.add(v);
+      }
+    } catch {}
+
+    const hasNonEmptyToken = (v) => {
+      if (v === null || v === undefined || v === false) return false;
+      if (typeof v === 'number') return Number.isFinite(v) && v > 0;
+      const s = String(v).trim();
+      return Boolean(s && s !== '0' && s.toLowerCase() !== 'false' && s.toLowerCase() !== 'null' && s.toLowerCase() !== 'none');
+    };
+
+    const inspectPaidFlag = (obj) => {
+      if (!obj || typeof obj !== 'object') return false;
+      const targets = [obj, obj._data].filter((t) => t && typeof t === 'object');
+      const paidGetters = [
+        'isPaid', 'getIsPaid', 'isPaidOnly', 'getIsPaidOnly', 'isUsePaidGem', 'getUsePaidGem',
+        'isOnlyPaidGem', 'getOnlyPaidGem', 'isBilling', 'getIsBilling', 'isRealMoney', 'isDmmPoint', 'isEcoin',
+        'paidOnly', 'usePaidGem', 'onlyPaidGem', 'isPaidGacha', 'getIsPaidGacha',
+      ];
+      for (const t of targets) {
+        for (const k of paidGetters) {
+          try {
+            const v = typeof t[k] === 'function' && t[k].length === 0 ? t[k]() : t[k];
+            if (v === true || v === 1 || v === '1') return true;
+          } catch {}
+        }
+      }
+      return false;
+    };
+
     // 2a) Read LIVE open gachas from SERVICE_GACHA (read-only getList, same as opening Gacha tab)
     try {
       const gachaService = Singleton[SingletonConst.SERVICE_GACHA];
@@ -13791,43 +13831,74 @@
           const buttons = [];
           for (const btn of rawBtns) {
             if (!btn) continue;
-            const costCount = Number(safeCall(btn, 'getCostCount', 0));
-            const skuId = Number(safeCall(btn, 'getSkuId', 0) || (btn._data && btn._data.skuId) || 0);
+            const costCount = Number(safeCall(btn, 'getCostCount', 0) || (btn._data && btn._data.costCount) || 0);
+            const rawSku =
+              safeCall(btn, 'getSkuId', null) ??
+              safeCall(btn, 'getProductId', null) ??
+              safeCall(btn, 'getGoodsId', null) ??
+              (btn._data && (btn._data.skuId ?? btn._data.productId ?? btn._data.goodsId));
+            const hasSku = hasNonEmptyToken(rawSku);
+            const priceVal = Number(
+              safeCall(btn, 'getPrice', 0) ||
+                safeCall(btn, 'getPoint', 0) ||
+                safeCall(btn, 'getDmmPoint', 0) ||
+                safeCall(btn, 'getEcoin', 0) ||
+                safeCall(btn, 'getMoney', 0) ||
+                (btn._data && (btn._data.price || btn._data.point || btn._data.dmmPoint || btn._data.ecoin || btn._data.money)) ||
+                0
+            );
             const drawCount = Number(safeCall(btn, 'getDrawCount', 0) || safeCall(btn, 'getCount', 0) || safeCall(btn, 'getLotteryCount', 0) || 1);
             const remainCount = safeCall(btn, 'getRemainCount', null);
-            const costType = Number(safeCall(btn, 'getCostItemType', 0) || (btn._data && btn._data.costItemType) || 0);
-            const costItemId = Number(safeCall(btn, 'getCostItemId', 0) || (btn._data && btn._data.costItemId) || 0);
-            const isFree = costCount === 0 && skuId === 0;
-            const isPaid = Boolean(
-              skuId > 0 ||
-                (GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.PAID_GEM != null && costType === GameConst.ITEM_TYPE.PAID_GEM) ||
-                (GameConst.ITEM_ID && GameConst.ITEM_ID.PAID_GEM != null && costItemId === GameConst.ITEM_ID.PAID_GEM) ||
-                safeCall(btn, 'isPaid', false) ||
-                safeCall(btn, 'getIsPaid', false) ||
-                safeCall(btn, 'isPaidOnly', false) ||
-                safeCall(btn, 'getUsePaidGem', false) ||
-                (btn._data && (btn._data.isPaid || btn._data.paidOnly || btn._data.usePaidGem))
+            const costType = Number(
+              safeCall(btn, 'getCostItemType', 0) ||
+                safeCall(btn, 'getCostType', 0) ||
+                (btn._data && (btn._data.costItemType || btn._data.costType)) ||
+                0
             );
+            const costItemId = Number(
+              safeCall(btn, 'getCostItemId', 0) ||
+                (btn._data && btn._data.costItemId) ||
+                0
+            );
+            const btnLabel = String(safeCall(btn, 'getButtonName', '') || safeCall(btn, 'getName', '') || `${drawCount}连抽`);
+            const isPaid = Boolean(
+              hasSku ||
+                priceVal > 0 ||
+                PAID_ITEM_TYPES.has(costType) ||
+                PAID_ITEM_IDS.has(costItemId) ||
+                inspectPaidFlag(btn) ||
+                /有償|有偿|付费|付費|ecoin|dmm|pt|円|\$/i.test(btnLabel)
+            );
+            const isFree = !isPaid && costCount === 0 && !hasSku && priceVal <= 0;
             if (isFree) hasFreeBtn = true;
             if (!isPaid) allPaidBtns = false;
+
+            let currencyLabel = '';
+            if (hasSku || priceVal > 0) currencyLabel = priceVal > 0 ? `直购/点数 ${priceVal}` : '付费直购';
+            else if (isPaid) currencyLabel = `有偿石 ${costCount}`;
+            else if (isFree) currencyLabel = '免费 0 消耗';
+            else if (GameConst.ITEM_TYPE && (costType === GameConst.ITEM_TYPE.BALANCE_GEM || costType === GameConst.ITEM_TYPE.FREE_GEM)) {
+              currencyLabel = `神绊石 ${costCount}`;
+            } else {
+              currencyLabel = `消耗 ${costCount}`;
+            }
+
             buttons.push({
-              label: String(safeCall(btn, 'getButtonName', '') || safeCall(btn, 'getName', '') || `${drawCount}连抽`),
+              label: btnLabel,
               drawCount,
-              costCount,
+              costCount: priceVal > 0 ? priceVal : costCount,
+              currencyLabel,
               isFree,
               isPaid,
               remainCount: remainCount !== null && remainCount !== undefined && Number.isFinite(Number(remainCount)) ? Number(remainCount) : null,
             });
           }
 
-          const gachaFlagPaid = Boolean(
-            safeCall(g, 'isPaid', false) ||
-              safeCall(g, 'getIsPaid', false) ||
-              safeCall(g, 'isPaidOnly', false) ||
-              (g._data && (g._data.isPaid || g._data.paidOnly))
-          );
+          const gachaFlagPaid = inspectPaidFlag(g);
+          const rawBannerHint = `${safeCall(g, 'getBannerPath', '') || ''} ${safeCall(g, 'getImagePath', '') || ''} ${safeCall(g, 'getBannerUrl', '') || ''}`;
+          const bannerLooksPaid = /(?:^|[_/\-])paid(?:[_/\-.]|$)/i.test(rawBannerHint);
           const nameLooksPaid = /有償|有偿|付费|付費|paid|必中|必得|確定|确定|特别自选step|自选step\s*up/i.test(name);
-          const isPaidPool = !hasFreeBtn && (allPaidBtns || gachaFlagPaid || (buttons.length === 0 && nameLooksPaid) || (nameLooksPaid && buttons.every((b) => !b.isFree)));
+          const isPaidPool = !hasFreeBtn && (allPaidBtns || gachaFlagPaid || bannerLooksPaid || (buttons.length === 0 && nameLooksPaid) || (nameLooksPaid && buttons.every((b) => !b.isFree)));
 
           const bannerCands = [
             safeCall(g, 'getBannerPath', ''),
@@ -14713,7 +14784,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.8',
+      version: '3.0.0-tw.9',
     getSnapshot,
     requestStop,
     clearStop,

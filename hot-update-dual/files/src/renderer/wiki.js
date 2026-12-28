@@ -1705,11 +1705,12 @@ async function openScheduleGachaDetail(g) {
         <div class="skill-box-head"><span class="tag">卡池抽卡档位与消耗（实时读取）</span></div>
         ${g.buttons
           .map((b) => {
+            const labelTxt = escHtml(b.currencyLabel || (b.isFree ? '免费 0 消耗' : b.isPaid ? `付费 ${b.costCount}` : `消耗 ${b.costCount}`));
             const costTag = b.isFree
-              ? '<span class="tag tag-owned">免费 0 消耗</span>'
+              ? `<span class="tag tag-owned">${labelTxt}</span>`
               : b.isPaid
-                ? `<span class="tag tag-ssr">付费 ${b.costCount}</span>`
-                : `<span class="tag">消耗 ${b.costCount}</span>`;
+                ? `<span class="tag tag-paid">${labelTxt}</span>`
+                : `<span class="tag">${labelTxt}</span>`;
             const rem = b.remainCount !== null ? ` · 剩余 ${b.remainCount} 次` : '';
             return `<div class="gap-row"><span>${trLocal(b.label)}（${b.drawCount} 抽${rem}）</span>${costTag}</div>`;
           })

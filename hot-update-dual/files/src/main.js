@@ -2257,7 +2257,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.8")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.9")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -2323,12 +2323,13 @@ async function tryAutoEnterTwErolabsGame(slotId, view, pageUrl) {
   const now = Date.now();
   if (ctx.twAutoEnterLastUrl !== pageUrl) {
     ctx.twAutoEnterLastUrl = pageUrl;
-    ctx.twAutoEnterAttempts = 0;
+    ctx.twAutoEnterClicks = 0;
+    ctx.twAutoEnterLastClickAt = 0;
   }
-  if ((ctx.twAutoEnterAttempts || 0) >= 2) return;
-  if (ctx.twAutoEnterLastAt && now - ctx.twAutoEnterLastAt < 8000) return;
-  ctx.twAutoEnterLastAt = now;
-  ctx.twAutoEnterAttempts = (ctx.twAutoEnterAttempts || 0) + 1;
+  if ((ctx.twAutoEnterClicks || 0) >= 2) return;
+  if (ctx.twAutoEnterLastClickAt && now - ctx.twAutoEnterLastClickAt < 8000) return;
+  if (ctx.twAutoEnterLastProbeAt && now - ctx.twAutoEnterLastProbeAt < 2000) return;
+  ctx.twAutoEnterLastProbeAt = now;
 
   try {
     const res = await view.webContents.executeJavaScript(
@@ -2340,7 +2341,6 @@ async function tryAutoEnterTwErolabsGame(slotId, view, pageUrl) {
             document.querySelector('iframe[src*="challenges.cloudflare"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .cf-turnstile, .g-recaptcha, .h-captcha')
           );
           if (hasCaptcha) return { status: 'captcha' };
-          // Never click if a visible login form is open or header clearly shows unauthenticated Login button
           const isVisible = (el) => {
             if (!el) return false;
             const st = window.getComputedStyle(el);
@@ -2354,12 +2354,14 @@ async function tryAutoEnterTwErolabsGame(slotId, view, pageUrl) {
           const hasVisibleLoginCta = loginLinks.some((a) => {
             if (!isVisible(a)) return false;
             const txt = (a.innerText || a.textContent || '').trim();
-            return /^(?:登录|登入|登錄|login|sign\s*in)$/i.test(txt);
+            return /^(?:登录|登入|登錄|login|sign\\s*in)$/i.test(txt);
           });
           if (hasVisibleLoginCta) return { status: 'not_logged_in' };
 
-          const PLAY_RE = /(?:开始线上游戏|開始線上遊戲|开始网页游戏|開始網頁遊戲|线上开始游戏|線上開始遊戲|立即开始游戏|立即開始遊戲|^开始游戏$|^開始遊戲$|^play\s*online$|^play\s*now$)/i;
-          const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], .btn, .play-btn, div[class*="play"], div[class*="start"]'));
+          // 1) Explicit online-play / start-game text buttons (desktop & mobile)
+          const PLAY_RE = /(?:开始线上游戏|開始線上遊戲|开始网页游戏|開始網頁遊戲|线上开始游戏|線上開始遊戲|立即开始游戏|立即開始遊戲|^开始游戏$|^開始遊戲$|^play\\s*online$|^play\\s*now$)/i;
+          const clickableSel = 'button, a, [role="button"], .btn, .play-btn, div[class*="play"], div[class*="start"], div[class*="web"], div[class*="btn"]';
+          const candidates = Array.from(document.querySelectorAll(clickableSel));
           for (const el of candidates) {
             if (!isVisible(el)) continue;
             const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
@@ -2367,6 +2369,32 @@ async function tryAutoEnterTwErolabsGame(slotId, view, pageUrl) {
             if (PLAY_RE.test(txt)) {
               el.click();
               return { status: 'clicked', text: txt };
+            }
+          }
+
+          // 2) EROLABS narrow/mobile layout: "线上游玩 / 線上遊玩 / Play Online" section containing a "Web" button
+          const ONLINE_HEAD_RE = /(?:线上游玩|線上遊玩|在线游玩|在線遊玩|网页版|網頁版|play\\s*online|browser\\s*play)/i;
+          const WEB_BTN_RE = /^(?:web|web\\s*play|web版|网页游玩|網頁遊玩)$/i;
+          const allEls = Array.from(document.querySelectorAll('button, a, [role="button"], div, span'));
+          for (const el of allEls) {
+            if (!isVisible(el)) continue;
+            const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (!WEB_BTN_RE.test(txt)) continue;
+            // Verify this "Web" control belongs to the "线上游玩 / 線上遊玩" section (or is a wide pill button on the game page)
+            let p = el.parentElement;
+            let inOnlineSection = false;
+            for (let depth = 0; p && depth < 4; depth++, p = p.parentElement) {
+              const pTxt = (p.innerText || p.textContent || '').slice(0, 120);
+              if (ONLINE_HEAD_RE.test(pTxt)) {
+                inOnlineSection = true;
+                break;
+              }
+            }
+            const rect = el.getBoundingClientRect();
+            if (inOnlineSection || (rect.width >= 160 && rect.height >= 28 && rect.height <= 90)) {
+              const target = el.closest('a, button, [role="button"]') || el;
+              target.click();
+              return { status: 'clicked', text: '线上游玩 · ' + txt };
             }
           }
           return { status: 'no_button' };
@@ -2377,6 +2405,8 @@ async function tryAutoEnterTwErolabsGame(slotId, view, pageUrl) {
       true
     );
     if (res && res.status === 'clicked') {
+      ctx.twAutoEnterClicks = (ctx.twAutoEnterClicks || 0) + 1;
+      ctx.twAutoEnterLastClickAt = Date.now();
       addLog('info', `已检测到已登录的 EROLABS 页面，自动点击「${res.text}」进入游戏…`, slotId);
     }
   } catch {}
