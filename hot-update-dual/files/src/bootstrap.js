@@ -8,6 +8,19 @@ const path = require('path');
 
 const BUNDLED_APP_DIR = path.join(__dirname, '..');
 
+// Portable mode for cloud PCs / USB drives: if a `portable-data` folder exists
+// next to the executable (non-macOS), redirect Electron userData (config, logins,
+// hot-updates) there so settings and hot-updates persist across cloud PC reboots.
+(() => {
+  try {
+    if (process.platform === 'darwin') return;
+    const portableDir = path.join(path.dirname(process.execPath), 'portable-data');
+    if (fs.existsSync(portableDir) && fs.statSync(portableDir).isDirectory()) {
+      app.setPath('userData', portableDir);
+    }
+  } catch {}
+})();
+
 // ============================================================================
 // Build-time injected security material (replaced by scripts/harden-build.js)
 // In plain dev mode these placeholders stay null and the app runs unhardened.

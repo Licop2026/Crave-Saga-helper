@@ -2899,9 +2899,15 @@ body.mini-mode .sidebar {
 }
 
 /* ==================== Action Preview Confirmation Modal ==================== */
+/* Anchor strictly inside the right sidebar so native Electron BrowserViews never cover the modal. */
 .preview-modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: 44px;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: min(var(--sidebar-w, 416px), 100vw);
+  padding: 12px;
   background: rgba(10, 15, 24, 0.55);
   backdrop-filter: blur(2px);
   display: flex;
@@ -2910,12 +2916,21 @@ body.mini-mode .sidebar {
   z-index: 9999;
 }
 
+body.mini-mode .preview-modal-backdrop {
+  top: 0;
+  left: 0;
+  width: 100vw;
+}
+
 .preview-modal-backdrop[hidden] {
   display: none !important;
 }
 
 .preview-modal-card {
-  width: min(400px, 90vw);
+  width: 100%;
+  max-width: 392px;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   background: var(--surface, #fff);
   color: var(--ink, #182234);
   border: 1px solid var(--border-subtle, #e2e8f0);

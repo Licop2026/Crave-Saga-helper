@@ -3262,91 +3262,105 @@
     let projectedAp = 0;
     let lastObservedAp = null;
     const cd = m => String(m.getMissionCd() ?? '');
+    const claimKeyOf = (id, tier) => (Number.isSafeInteger(tier) && tier > 0 ? `${id}#${tier}` : id);
     try {
       await sync();
-      for (const [category,label,event] of missionCategories(GameConst.MISSION_CATEGORY, includeGuild)) {
-        if (stopRequested) return stopped();
-        const list = () => utils.getUserMissionsByCategory(category);
-        const groups = new Set(list().filter(missionReady).map(m => m.getMissionGroupId()));
-        for (const group of groups) {
+      for (let pass = 0; pass < 10; pass++) {
+        const beforePassConfirmed = confirmed.size;
+        excluded = 0;
+        for (const [category,label,event] of missionCategories(GameConst.MISSION_CATEGORY, includeGuild)) {
           if (stopRequested) return stopped();
-          if (!Number.isSafeInteger(group) || group <= 0) { held.add('任务分组未知，已保留'); continue; }
-          if (!missionGroupOpen(utils, group)) continue;
-          const rows = list().filter(m => m.getMissionGroupId() === group);
-          const pending = rows.filter(missionReady);
-          if (!pending.length) continue;
-          if (event && options.claimEventMissions !== true) {
-            excluded += pending.length;
-            continue;
-          }
-          // A sibling's condition count is not a count of completed missions.
-          // For mixed groups verify progress from the actual mission model.
-          const mixed = rows.some(m => !m.isReceived() && !missionReady(m));
-          if (pending.some(m => {
-            if (typeof m.isCompleted === 'function') return !m.isCompleted();
-            if (!mixed) return false;
-            const n = safeCall(m, 'getClearCount', null);
-            const target = safeCall(m.detailMaster, 'getConditionCount', null);
-            return !Number.isSafeInteger(n) || !Number.isSafeInteger(target) || n < target;
-          })) {
-            held.add(label + '组 ' + group + ' 存在未同步总进度任务，无法确认可领项进度');
-            continue;
-          }
-          const ap = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
-          let nextAp = Number.isSafeInteger(ap)
-            ? (lastObservedAp !== null && ap === lastObservedAp ? Math.max(projectedAp, ap) : ap)
-            : projectedAp;
-          const ids = new Set();
-          for (const m of pending) {
-            const id = cd(m);
-            if (!/^[a-zA-Z0-9_:-]+$/.test(id) || id === '0' || sent.has(id) || ids.has(id)) {
-              return finish('unconfirmed','任务编号异常或重复，已停止');
+          const list = () => utils.getUserMissionsByCategory(category);
+          const groups = new Set(list().filter(missionReady).map(m => m.getMissionGroupId()));
+          for (const group of groups) {
+            if (stopRequested) return stopped();
+            if (!Number.isSafeInteger(group) || group <= 0) { held.add('任务分组未知，已保留'); continue; }
+            if (!missionGroupOpen(utils, group)) continue;
+            const rows = list().filter(m => m.getMissionGroupId() === group);
+            const pending = rows.filter(missionReady);
+            if (!pending.length) continue;
+            if (event && options.claimEventMissions !== true) {
+              excluded += pending.length;
+              continue;
             }
-            if (!options.allowApOverflow) {
-              const rewards = m.rewardMasters;
-              if (!Array.isArray(rewards)) throw new Error('奖励未同步');
-              const gain = rewards.filter(r => r.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD)
-                .reduce((n,r) => n + r.getCount(),0);
-              if (!Number.isSafeInteger(gain) || gain < 0) throw new Error('奖励数量异常');
-              if (gain && (!Number.isSafeInteger(ap) || nextAp + gain > (GameConst.MAX_AP || 999))) {
-                held.add('保留可能超过 AP 上限的任务奖励');
-                continue;
+            // A sibling's condition count is not a count of completed missions.
+            // For mixed groups verify progress from the actual mission model.
+            const mixed = rows.some(m => !m.isReceived() && !missionReady(m));
+            if (pending.some(m => {
+              if (typeof m.isCompleted === 'function') return !m.isCompleted();
+              if (!mixed) return false;
+              const n = safeCall(m, 'getClearCount', null);
+              const target = safeCall(m.detailMaster, 'getConditionCount', null);
+              return !Number.isSafeInteger(n) || !Number.isSafeInteger(target) || n < target;
+            })) {
+              held.add(label + '组 ' + group + ' 存在未同步总进度任务，无法确认可领项进度');
+              continue;
+            }
+            const ap = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
+            let nextAp = Number.isSafeInteger(ap)
+              ? (lastObservedAp !== null && ap === lastObservedAp ? Math.max(projectedAp, ap) : ap)
+              : projectedAp;
+            const ids = new Set();
+            const keyById = new Map();
+            const tiers = new Map();
+            for (const m of pending) {
+              const id = cd(m);
+              const tier = safeCall(m, 'getIndex', null);
+              const key = claimKeyOf(id, tier);
+              if (!/^[a-zA-Z0-9_:-]+$/.test(id) || id === '0' || sent.has(key) || ids.has(id)) {
+                return finish('unconfirmed','任务编号异常或重复，已停止');
               }
-              nextAp += gain;
+              if (!options.allowApOverflow) {
+                const rewards = m.rewardMasters;
+                if (!Array.isArray(rewards)) throw new Error('奖励未同步');
+                const gain = rewards.filter(r => r.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD)
+                  .reduce((n,r) => n + r.getCount(),0);
+                if (!Number.isSafeInteger(gain) || gain < 0) throw new Error('奖励数量异常');
+                if (gain && (!Number.isSafeInteger(ap) || nextAp + gain > (GameConst.MAX_AP || 999))) {
+                  held.add('保留可能超过 AP 上限的任务奖励');
+                  continue;
+                }
+                nextAp += gain;
+              }
+              ids.add(id);
+              keyById.set(id, key);
+              tiers.set(id, tier);
             }
-            ids.add(id);
+            if (!ids.size) continue;
+            if (stopRequested) return stopped();
+            checkWriteContext(options);
+            const batchIds = [...ids];
+            for (const id of batchIds) sent.add(keyById.get(id));
+            inFlightIds = batchIds.slice();
+            const reply = await withTimeout(writeCb(service.receive, service, batchIds.join(',')),15000,'领取任务奖励');
+            if (!isServiceReplyOk(reply) || reply.errStatus) {
+              return finish('unconfirmed', label + '领奖未确认（在途编号：' + batchIds.join(',') + '），已停止，请在游戏内核对');
+            }
+            await sync();
+            const updated = getCore().dao.UserMissions;
+            for (const m of updated) {
+              const id = cd(m);
+              if (m.getMissionGroupId() !== group || !ids.has(id)) continue;
+              const tier = tiers.get(id);
+              const received = safeCall(m, 'getReceiveCount', null);
+              if (m.isReceived() || (Number.isSafeInteger(tier) && tier > 0 &&
+                  Number.isSafeInteger(received) && received >= tier)) {
+                confirmed.add(keyById.get(id));
+              }
+            }
+            if (confirmed.size !== sent.size) {
+              return finish('unconfirmed', label + '领取记录不完整（待核对编号：' + batchIds.join(',') + '），已停止，未自动重试');
+            }
+            inFlightIds = [];
+            lastObservedAp = Number.isSafeInteger(ap) ? ap : lastObservedAp;
+            projectedAp = nextAp;
+            if (stopRequested) {
+              return stopped('已停止，不再发送领取请求（停止前最后一批 ' + batchIds.join(',') + ' 已回读核实）');
+            }
+            await sleep(260);
           }
-          if (!ids.size) continue;
-          const tiers = new Map(pending.map(m => [cd(m), safeCall(m, 'getIndex', null)]));
-          if (stopRequested) return stopped();
-          checkWriteContext(options);
-          const batchIds = [...ids];
-          for (const id of batchIds) sent.add(id);
-          inFlightIds = batchIds.slice();
-          const reply = await withTimeout(writeCb(service.receive, service, batchIds.join(',')),15000,'领取任务奖励');
-          if (!isServiceReplyOk(reply) || reply.errStatus) {
-            return finish('unconfirmed', label + '领奖未确认（在途编号：' + batchIds.join(',') + '），已停止，请在游戏内核对');
-          }
-          await sync();
-          const updated = getCore().dao.UserMissions;
-          for (const m of updated) {
-            if (m.getMissionGroupId() !== group || !ids.has(cd(m))) continue;
-            const tier = tiers.get(cd(m));
-            const received = safeCall(m, 'getReceiveCount', null);
-            if (m.isReceived() || (Number.isSafeInteger(tier) && tier > 0 &&
-                Number.isSafeInteger(received) && received >= tier)) confirmed.add(cd(m));
-          }
-          if (confirmed.size !== sent.size) {
-            return finish('unconfirmed', label + '领取记录不完整（待核对编号：' + batchIds.join(',') + '），已停止，未自动重试');
-          }
-          inFlightIds = [];
-          lastObservedAp = Number.isSafeInteger(ap) ? ap : lastObservedAp;
-          projectedAp = nextAp;
-          if (stopRequested) {
-            return stopped('已停止，不再发送领取请求（停止前最后一批 ' + batchIds.join(',') + ' 已回读核实）');
-          }
-          await sleep(260);
         }
+        if (confirmed.size === beforePassConfirmed) break;
       }
     } catch (err) {
       const errMsg = String((err && err.message) || err || '').trim();
@@ -3823,7 +3837,18 @@
         enemyAttr = Number(lastEnemy.getAttribute() || 0);
       }
     }
-    const counterAttr = (GameConst.WEAKNESS_ATTRIBUTE && GameConst.WEAKNESS_ATTRIBUTE[enemyAttr]) || 0;
+    // In Crave Saga, GameConst.WEAKNESS_ATTRIBUTE[attacker] === target (e.g. Fire -> Wind, Earth -> Water).
+    // Invert the map to find the attacker attribute that counters `enemyAttr`.
+    let counterAttr = 0;
+    const weakMap = GameConst.WEAKNESS_ATTRIBUTE;
+    if (enemyAttr > 0 && weakMap && typeof weakMap === 'object') {
+      for (const [attacker, target] of Object.entries(weakMap)) {
+        if (Number(target) === enemyAttr && Number(attacker) > 0) {
+          counterAttr = Number(attacker);
+          break;
+        }
+      }
+    }
 
     if (bossDecks && typeof bossDecks === 'object') {
       const stageIdKey = String(raid?.id || safeCall(stageModel, 'getStageId', '') || stageModel?.stageId || '');

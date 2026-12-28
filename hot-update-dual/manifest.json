@@ -1,18 +1,18 @@
 {
   "region": "dual",
-  "version": "1.1.21",
+  "version": "1.1.22",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T12:45:22.062Z",
+  "publishedAt": "2026-12-28T15:18:18.588Z",
   "notes": [
-    "全功能提交前防呆与状态同步加固：统一帧内串行与在途写锁，提交前实时校验账号/场景/加载/战斗会话状态，从源头减少「资料无效」与返回标题",
-    "跨窗口同账号互斥：禁止同一角色在两个窗口并发执行任务或单次写操作",
-    "RAID 救援与自发二次复核：补药/读剧情后重新核对房间状态、次数、材料与体力，区分明确满房/结束与未知错误码",
-    "日常训练与武器分批清理加固：杜绝详情缺失误算耗券，武器清理每批出售前重新校验锁定与装备状态"
+    "修复自动选克制属性队反选的问题（原直接读取 WEAKNESS_ATTRIBUTE 导致水打土、风打火，现改为反查克制属性）",
+    "修复日服/台服任务领奖无法连续领取多阶段及连锁解锁任务的问题（支持多轮连领并按档位防重）",
+    "修复确认弹窗被游戏视口遮挡的问题（严格锚定在右侧边栏内显示，单/双/三开均完整可见）",
+    "Windows 完整包新增便携模式：在 exe 同级目录新建 portable-data 文件夹即可将配置、热更新与登录态持久保存到云盘/U盘"
   ],
   "files": {
     "package.json": {
-      "sha256": "16ecd4fd9475c5acdd3bee1815cf48e9255bd24669cec04edd983f2c203cf5f0",
+      "sha256": "855d00b28ca67c01f33ea8de12da940b02621ce722e1db57207b40b3df5267ca",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -20,12 +20,12 @@
       "size": 28861
     },
     "src/bootstrap.js": {
-      "sha256": "13f550f59e9c417781382a499cc25d6a96a15c650653e4acc99ca5f1f383ea98",
-      "size": 15769
+      "sha256": "42fe3002686ff58ed9c9a54eceac1f70132354e8466fb16058e211f123cb8910",
+      "size": 16313
     },
     "src/engine-bridge.js": {
-      "sha256": "59fd16aebb545242df302852841a68db74a9f85fc7f68a278c4553e7eed31662",
-      "size": 701244
+      "sha256": "3c35a976206474fb11a916814ad5afba93a2dfc59395557b05f6fd2d01ec6ae9",
+      "size": 702389
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -68,8 +68,8 @@
       "size": 4649
     },
     "src/renderer/styles.css": {
-      "sha256": "5bfa56772b9965ae8c9143403d9d27e7bccf2f8546dbc683be77280fc1e8b26a",
-      "size": 63489
+      "sha256": "91fb9253834a9e061bf339ca194f71dcc0b63f0042fa3b7c086f65ad56e8c1ea",
+      "size": 63836
     },
     "src/renderer/wiki.css": {
       "sha256": "3e8a370141d5b0feb0eec7507b93b0f252374cae9cee9b4f4f562c84ff75c50b",
