@@ -1,18 +1,18 @@
 {
   "region": "dual",
-  "version": "1.1.22",
+  "version": "1.1.23",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T15:18:18.588Z",
+  "publishedAt": "2026-12-28T18:25:54.394Z",
   "notes": [
-    "修复自动选克制属性队反选的问题（原直接读取 WEAKNESS_ATTRIBUTE 导致水打土、风打火，现改为反查克制属性）",
-    "修复日服/台服任务领奖无法连续领取多阶段及连锁解锁任务的问题（支持多轮连领并按档位防重）",
-    "修复确认弹窗被游戏视口遮挡的问题（严格锚定在右侧边栏内显示，单/双/三开均完整可见）",
-    "Windows 完整包新增便携模式：在 exe 同级目录新建 portable-data 文件夹即可将配置、热更新与登录态持久保存到云盘/U盘"
+    "活动页加成队解除空槽限制，支持选定任意编队覆盖并自动备份快照",
+    "编队选择器新增角色头像实时预览",
+    "新增独立「队伍属性监控（排速）」小窗，实时展示全队面板与行动顺序",
+    "统一修正 RAID 救援中的 BP 文案为 RP"
   ],
   "files": {
     "package.json": {
-      "sha256": "855d00b28ca67c01f33ea8de12da940b02621ce722e1db57207b40b3df5267ca",
+      "sha256": "a69e6b0c3a589f8c6c1e80ffc1345252081a1fb8f3bc51c8532ef451a2ba24a1",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -24,24 +24,24 @@
       "size": 16313
     },
     "src/engine-bridge.js": {
-      "sha256": "3c35a976206474fb11a916814ad5afba93a2dfc59395557b05f6fd2d01ec6ae9",
-      "size": 702389
+      "sha256": "a2bd2b61ca694e67a687ac4b594b6e03a64096a60fcadcf0ca897b6e6bea85e7",
+      "size": 719675
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "ddb917abc6bcc0f643a9416ce9dd0b1e125452d570603f5760fd7cd6ffced42d",
-      "size": 309559
+      "sha256": "4c28a6bb02a982085fca2d2b8512ef7a559bbb9fd738dda77d2e00c9eb5f446e",
+      "size": 312411
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "166d91dd65dc27df8bc6dd5d96a65e1c903a1d0c1b0424c7e13fcf889b20b43b",
-      "size": 8343
+      "sha256": "a18fef6ec6e3b9cb12eb7acc710de2cdd3e826e3f9dfdac7a72dea05302aaeb4",
+      "size": 8613
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -52,12 +52,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "e43c4938671ae3179b9f7033f06d31c0ecff8ede49eb0d80c1b24a5bf73bad5b",
-      "size": 199994
+      "sha256": "32d10b48bed94812065eb1c1c4c7c570a1ecbf03195e1d53a53f32f135767eee",
+      "size": 207376
     },
     "src/renderer/index.html": {
-      "sha256": "975d40392e72b7825f5292060ce3ed87321d5be1e76e22b16884101e6da80507",
-      "size": 122494
+      "sha256": "feecfd202f234e306e80d592c1a2e9faba90a49d301a98d3d7168070e82fd412",
+      "size": 123203
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
@@ -67,9 +67,17 @@
       "sha256": "b05b4086789be7579e95ab57b2ccd458774dc48d78fcd35183c6310ca774a9c8",
       "size": 4649
     },
+    "src/renderer/party-status.html": {
+      "sha256": "07b8faabe4030f05f16a9fec6031d35acfaa6292b370d01e7c33a6dfb6553999",
+      "size": 8617
+    },
+    "src/renderer/party-status.js": {
+      "sha256": "bccf0308444908e8f6d6b3788887f1d0e78c523a36f205b7ef7d07d700bf566c",
+      "size": 8409
+    },
     "src/renderer/styles.css": {
-      "sha256": "91fb9253834a9e061bf339ca194f71dcc0b63f0042fa3b7c086f65ad56e8c1ea",
-      "size": 63836
+      "sha256": "fe5bbcd438e95fc01da7e6522894a47f8b622131dbdb9ef070dbbbefd9f31d0c",
+      "size": 66227
     },
     "src/renderer/wiki.css": {
       "sha256": "3e8a370141d5b0feb0eec7507b93b0f252374cae9cee9b4f4f562c84ff75c50b",

@@ -296,6 +296,7 @@ function makeEmptyRunningState() {
 let mainWindow = null;
 let wikiWindow = null;
 let logWindow = null;
+let partyStatusWindow = null;
 let config = null;
 let logs = [];
 let pollTimer = null;
@@ -1852,6 +1853,15 @@ function pushState() {
       logs: pub.logs,
     });
   }
+  if (partyStatusWindow && !partyStatusWindow.isDestroyed()) {
+    partyStatusWindow.webContents.send('helper:state', {
+      config: {
+        theme: pub.config && pub.config.theme,
+        activeSlot: pub.config && pub.config.activeSlot,
+        slotCount: pub.config && pub.config.slotCount,
+      },
+    });
+  }
 }
 
 function updatePowerBlocker() {
@@ -2325,7 +2335,7 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getPartyStatus|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -4177,7 +4187,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
           : '挂机结束';
     }
 
-    const raidSummary = `共参战 ${battlesDone} 场，自动领取结算 ${resultsClaimed} 场（用药：BP×${budgetState.bpPotionsUsed} / AP×${budgetState.apPotionsUsed}）`;
+    const raidSummary = `共参战 ${battlesDone} 场，自动领取结算 ${resultsClaimed} 场（用药：RP×${budgetState.bpPotionsUsed} / AP×${budgetState.apPotionsUsed}）`;
     if (rs.stopping) {
       addLog('warn', catLabel + ' 挂机结束（已停止）：' + raidSummary, slotId);
       return;
@@ -4739,6 +4749,11 @@ function applyWindowTheme(theme) {
   if (logWindow && !logWindow.isDestroyed()) {
     try {
       logWindow.setBackgroundColor(isLight ? '#f4f6fa' : '#0a0f18');
+    } catch {}
+  }
+  if (partyStatusWindow && !partyStatusWindow.isDestroyed()) {
+    try {
+      partyStatusWindow.setBackgroundColor(isLight ? '#f4f6fa' : '#0a0f18');
     } catch {}
   }
   if (process.platform === 'win32' && typeof mainWindow.setTitleBarOverlay === 'function') {
@@ -5635,6 +5650,20 @@ ipcMain.handle('helper:toggle-power-saver', async () => {
   );
   pushState();
   return config.powerSaverMode;
+});
+
+ipcMain.handle('helper:get-party-status', async (_event, payload, slotId) => {
+  const target = normalizeSlotId(slotId || (config && config.activeSlot) || 1);
+  const deckId = Number(payload && payload.deckId) || 0;
+  try {
+    const res = await execInEngine(
+      target,
+      `window.__CS_HELPER__.getPartyStatus(${JSON.stringify({ deckId })})`
+    );
+    return res || { ok: false, error: '未读取到队伍属性' };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
 });
 
 ipcMain.handle('helper:toggle-mute-all', () => {
@@ -7318,6 +7347,63 @@ function openLogWindow() {
 
 ipcMain.handle('helper:open-logs', () => {
   return openLogWindow();
+});
+
+function openPartyStatusWindow() {
+  if (partyStatusWindow && !partyStatusWindow.isDestroyed()) {
+    if (partyStatusWindow.isMinimized()) partyStatusWindow.restore();
+    partyStatusWindow.focus();
+    return true;
+  }
+  const isMac = process.platform === 'darwin';
+  const isLight = !config || config.theme !== 'dark';
+  const bg = isLight ? '#f4f6fa' : '#0a0f18';
+  const runtimeInfo = getRuntimeInfo();
+  const localIconPath = path.join(__dirname, '..', 'assets', 'icon.png');
+  const bundledIconPath = path.join(runtimeInfo.bundledAppDir, 'assets', 'icon.png');
+  const iconPath = fs.existsSync(localIconPath) ? localIconPath : bundledIconPath;
+  const winOpts = {
+    width: 410,
+    height: 700,
+    minWidth: 340,
+    minHeight: 380,
+    resizable: true,
+    title: '队伍属性监控（排速）· 神绊双服助手',
+    backgroundColor: bg,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  };
+  if (fs.existsSync(iconPath)) {
+    winOpts.icon = iconPath;
+  }
+  if (!isMac) {
+    winOpts.autoHideMenuBar = true;
+  }
+  partyStatusWindow = new BrowserWindow(winOpts);
+  if (!isMac) {
+    partyStatusWindow.setMenuBarVisibility(false);
+  }
+  partyStatusWindow.loadFile(path.join(__dirname, 'renderer', 'party-status.html'));
+  partyStatusWindow.on('closed', () => {
+    partyStatusWindow = null;
+  });
+  return true;
+}
+
+ipcMain.handle('helper:open-party-status', () => {
+  return openPartyStatusWindow();
+});
+
+ipcMain.handle('helper:set-party-status-ontop', (_event, onTop) => {
+  if (partyStatusWindow && !partyStatusWindow.isDestroyed()) {
+    partyStatusWindow.setAlwaysOnTop(Boolean(onTop));
+    return partyStatusWindow.isAlwaysOnTop();
+  }
+  return false;
 });
 
 ipcMain.handle('wiki:get-meta', () => {

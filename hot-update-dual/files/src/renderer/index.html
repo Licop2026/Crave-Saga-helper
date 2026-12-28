@@ -58,6 +58,13 @@
           </svg>
           <span id="power-saver-label">省电</span>
         </button>
+        <button class="tool-btn" id="btn-party-status" title="弹出「队伍属性监控（排速）」独立小窗：实时查看全队 HP/ATK/MATK/DEF/MDEF/SPD/MIND 与行动顺序">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8"/>
+            <path d="M5 10.5V7.5M8 10.5V5.5M11 10.5V6.8"/>
+          </svg>
+          <span>属性</span>
+        </button>
         <button class="tool-btn" id="btn-cn-patch" hidden title="日服底层汉化开关（仅作用于日服窗口，台服自带繁中自动跳过）">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2.5 4h7M6 2.5V4M3.5 4c.4 2.5 1.8 4.8 4.2 6.2M8.2 4c-.6 2.3-2 4.6-4.5 6.2"/>
@@ -470,7 +477,7 @@
                 <input id="opt-runMaxApPotions" type="number" min="0" max="999" value="0" placeholder="0=不限">
               </label>
               <label>
-                <span>单次 RP/BP 药上限</span>
+                <span>单次 RP 药上限</span>
                 <input id="opt-runMaxBpPotions" type="number" min="0" max="999" value="0" placeholder="0=不限">
               </label>
               <label>
@@ -1385,7 +1392,7 @@
               </div>
               <div class="field-grid compact ev-param-grid" id="ev-sweep-settings">
                 <label class="wide"><span>扫荡配队</span><select id="ev-sweep-deck"></select></label>
-                <label><span>加成队空槽</span><select id="ev-empty-deck"></select></label>
+                <label><span>加成队目标槽位</span><select id="ev-empty-deck"></select></label>
                 <button type="button" class="secondary-run-btn" id="btn-ev-boost-deck">一键组加成队</button>
                 <div class="wide field-hint-note" id="ev-boost-note"></div>
                 <label class="check-line wide">
@@ -1712,6 +1719,7 @@
             <select id="deck-target-select" class="deck-main-select" title="选择要操作的编队槽位">
               <option value="0">点击右侧「刷新」加载编队列表</option>
             </select>
+            <button class="ghost-btn" id="btn-deck-party-status" title="打开独立「队伍属性监控（排速）」小窗查看全队面板与速度顺位">排速</button>
             <button class="ghost-btn" id="btn-scan-decks" title="从游戏同步全部编队与活动信息">刷新</button>
           </div>
 

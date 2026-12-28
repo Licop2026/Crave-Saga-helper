@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>队伍属性监控（排速）· 神绊双服助手</title>
+  <style>
+    :root {
+      --bg: #12161f;
+      --card: #1a202c;
+      --card-border: #2a3344;
+      --cell-bg: #141923;
+      --text: #edf2f7;
+      --muted: #8b98ad;
+      --accent: #38bdf8;
+      --spd-bg: rgba(56, 189, 248, 0.14);
+      --spd-border: rgba(56, 189, 248, 0.45);
+      --spd-text: #7dd3fc;
+      --green: #34d399;
+      --gold: #fbbf24;
+      --btn-bg: #232b3a;
+      --btn-hover: #2d3748;
+      --badge-bg: #273043;
+    }
+    html[data-theme="light"] {
+      --bg: #f4f6fa;
+      --card: #ffffff;
+      --card-border: #dfe5ef;
+      --cell-bg: #f8fafc;
+      --text: #182230;
+      --muted: #64748b;
+      --accent: #0284c7;
+      --spd-bg: rgba(2, 132, 199, 0.10);
+      --spd-border: rgba(2, 132, 199, 0.35);
+      --spd-text: #0369a1;
+      --green: #059669;
+      --gold: #b45309;
+      --btn-bg: #eef2f7;
+      --btn-hover: #e2e8f0;
+      --badge-bg: #e8eef6;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .wrap {
+      padding: 12px 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .title-block {
+      min-width: 0;
+    }
+    .title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      margin: 0;
+    }
+    .sub-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      flex: none;
+    }
+    .dot.offline { background: var(--muted); }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+    }
+    .btn {
+      border: 1px solid var(--card-border);
+      background: var(--btn-bg);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: var(--btn-hover); }
+    .btn[data-active="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--spd-bg);
+      font-weight: 600;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .toolbar select {
+      flex: 1;
+      min-width: 0;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--card-border);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+      outline: none;
+    }
+    .slot-sel {
+      flex: 0 0 auto !important;
+      width: 82px;
+    }
+    .speed-bar {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .speed-bar-title {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .speed-order-list {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 6px;
+      font-size: 12px;
+    }
+    .speed-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--cell-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .speed-pill b {
+      color: var(--spd-text);
+    }
+    .speed-rank-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+    .arrow {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .cards {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .char-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .char-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .pos-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--badge-bg);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    .char-avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      object-fit: cover;
+      background: var(--cell-bg);
+      border: 1px solid var(--card-border);
+      flex: none;
+    }
+    .char-name-wrap {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .char-name {
+      font-weight: 700;
+      font-size: 13.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .char-attr {
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--badge-bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex: none;
+    }
+    .rank-chip {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--spd-text);
+      background: var(--spd-bg);
+      border: 1px solid var(--spd-border);
+      border-radius: 99px;
+      padding: 1px 7px;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      background: var(--card-border);
+    }
+    .stat-cell {
+      background: var(--cell-bg);
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .stat-cell.spd {
+      background: var(--spd-bg);
+    }
+    .stat-k {
+      font-size: 10.5px;
+      color: var(--muted);
+      letter-spacing: 0.3px;
+    }
+    .stat-v {
+      font-size: 13.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+    .stat-cell.spd .stat-k,
+    .stat-cell.spd .stat-v {
+      color: var(--spd-text);
+    }
+    .empty-msg {
+      text-align: center;
+      color: var(--muted);
+      padding: 36px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="title-block">
+        <h1 class="title">Party Status · 队伍属性</h1>
+        <div class="sub-status">
+          <span class="dot offline" id="status-dot"></span>
+          <span id="status-text">等待读取队伍属性…</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="btn-ontop" data-active="false" title="窗口置顶">置顶</button>
+        <button type="button" class="btn" id="btn-auto" data-active="true" title="每 3 秒自动刷新">自动</button>
+        <button type="button" class="btn" id="btn-refresh">刷新</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <select id="slot-select" class="slot-sel" hidden title="切换账号窗口">
+        <option value="1">账号 1</option>
+        <option value="2">账号 2</option>
+        <option value="3">账号 3</option>
+      </select>
+      <select id="deck-select" title="自动跟随战斗/主力队，或手动选择指定编队查看属性">
+        <option value="0">自动跟随（战斗中实时 / 主力队）</option>
+      </select>
+    </div>
+
+    <div class="speed-bar" id="speed-bar" hidden>
+      <div class="speed-bar-title">
+        <span>行动顺序（按 SPD 降序 · 方便排速）</span>
+        <span id="speed-note"></span>
+      </div>
+      <div class="speed-order-list" id="speed-order-list"></div>
+    </div>
+
+    <div class="cards" id="cards">
+      <div class="empty-msg">点击上方「刷新」读取当前队伍属性与速度顺序</div>
+    </div>
+  </div>
+  <script src="./party-status.js"></script>
+</body>
+</html>

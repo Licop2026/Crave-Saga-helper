@@ -1431,6 +1431,32 @@
           ? Object.keys(core.SingletonConst).filter((k) => /^SERVICE_/i.test(k)).sort()
           : [],
       daoKeys: core && core.dao ? Object.keys(core.dao).sort() : [],
+      questBattleApi: (() => {
+        try {
+          const s = core && core.Singleton;
+          const sc = core && core.SingletonConst;
+          const q = s && sc && s[sc.SERVICE_QUEST];
+          const eq = s && sc && s[sc.SERVICE_EVENT_QUEST];
+          const gc = core && core.GameConst;
+          const bc = req('BattleConst');
+          const pickKeys = (obj) =>
+            obj
+              ? Object.keys(obj)
+                  .filter((k) => /COUNT|MULTI|BOOST|RATE|REPEAT|LOOP|MAGN|STAMINA|PLAY/i.test(k))
+                  .slice(0, 40)
+              : [];
+          return {
+            questStartBattle: q && typeof q.startBattle === 'function' ? String(q.startBattle).slice(0, 600) : null,
+            eventQuestStartBattle: eq && typeof eq.startBattle === 'function' ? String(eq.startBattle).slice(0, 600) : null,
+            questMethods: q ? Object.getOwnPropertyNames(Object.getPrototypeOf(q)) : [],
+            eventQuestMethods: eq ? Object.getOwnPropertyNames(Object.getPrototypeOf(eq)) : [],
+            gameConstKeys: pickKeys(gc),
+            battleConstKeys: pickKeys(bc),
+          };
+        } catch {
+          return null;
+        }
+      })(),
     };
   }
 
@@ -1745,6 +1771,7 @@
     try {
       if (dao.UserDecks) {
         const activeDeckId = basic.getDailyBulkSkipDeckId() || basic.getMainDeckId();
+        const deckIconResolver = createAssetIconResolver(core);
         for (const d of dao.UserDecks) {
           if (typeof d.getDeckId === 'function' && Math.floor(d.getDeckId() / 1000) === GameConst.DECK_TYPE.QUEST) {
             const did = d.getDeckId();
@@ -1757,7 +1784,7 @@
               group: grp,
               name: typeof d.getDeckName === 'function' ? d.getDeckName() : `编队 ${did}`,
               isDefault: did === activeDeckId,
-              ...questDeckState(core, did),
+              ...questDeckState(core, did, deckIconResolver),
             });
           }
         }
@@ -4234,18 +4261,84 @@
     const BattleServiceLogic = req('BattleServiceLogic');
     const ButtonUtils = req('ButtonUtils');
 
+    const nudgeQuestResultNext = (resEntry) => {
+      const resName = (resEntry && resEntry.name) || '';
+      const resComp = resEntry && resEntry.comp;
+      const resNode = (resEntry && resEntry.node) || core.scene;
+      const methodOrder =
+        options.exitRoot === 'RAID' || /Raid/i.test(resName)
+          ? ['_onTapRaidButton', '_onTapNextButton', '_onTapNextButton1', '_onTapNextButton2', '_onTapNext', '_onClickNext', '_onTapCloseButton', '_onTapOkButton', '_finishCallback']
+          : ['_onTapNextButton', '_onTapNextButton1', '_onTapNextButton2', '_onTapNext', '_onClickNext', '_onTapCloseButton', '_onTapOkButton', '_finishCallback'];
+      if (resComp) {
+        for (const key of methodOrder) {
+          if (typeof resComp[key] === 'function') {
+            try {
+              resComp[key]();
+              return true;
+            } catch {}
+          }
+        }
+      }
+      // Fallback: locate an active visible "次へ / NEXT / 下一步 / OK" cc.Button on the result UI and fire its click handler
+      if (!resNode) return false;
+      const NEXT_BTN_TEXT_RE = /^(?:次へ|次へ進む|NEXT|下一步|继续|繼續|閉じる|OK|確認|确认|完了|完成|戻る|返回)$/i;
+      const NEXT_BTN_NODE_RE = /(?:^|[_-])(?:next|btn_?next|next_?btn|btn_?ok|ok_?btn|btn_?close)(?:$|[_-])/i;
+      const readNodeText = (root) => {
+        const texts = [];
+        const scan = (n) => {
+          if (!n || n.active === false) return;
+          for (const c of n._components || []) {
+            const cn = getCompClassName(c);
+            if ((cn === 'cc.Label' || cn === 'cc.RichText' || typeof c.string === 'string') && c.string) {
+              const t = String(c.string).replace(/<[^>]+>/g, '').trim();
+              if (t) texts.push(t);
+            }
+          }
+          for (const ch of n.children || []) scan(ch);
+        };
+        scan(root);
+        return texts.join('');
+      };
+      const buttons = walkSceneComponents(
+        resNode,
+        (cname, comp, node) =>
+          (cname === 'cc.Button' || (comp && Array.isArray(comp.clickEvents))) &&
+          node.activeInHierarchy !== false &&
+          comp.enabled !== false &&
+          comp.interactable !== false
+      );
+      const target =
+        buttons.find(({ node }) => NEXT_BTN_TEXT_RE.test(readNodeText(node))) ||
+        buttons.find(({ node }) => NEXT_BTN_NODE_RE.test(String(node.name || '')));
+      if (target && target.comp) {
+        try {
+          if (window.cc && cc.Component && cc.Component.EventHandler && Array.isArray(target.comp.clickEvents) && target.comp.clickEvents.length > 0) {
+            cc.Component.EventHandler.emitEvents(target.comp.clickEvents, { target: target.node, currentTarget: target.node });
+            return true;
+          }
+          if (target.node && typeof target.node.emit === 'function') {
+            target.node.emit('click', target.comp);
+            return true;
+          }
+        } catch {}
+      }
+      return false;
+    };
+
     const raid = options.exitRoot === 'RAID' ? raidExitFor(options.raidPollId) : null;
     if (raid) {
       const outcome = await pollRaidExit(core, place, options, raid);
       if (outcome) return outcome;
     } else {
-      // Close settlement popups (first-clear reward, level-up, new story/unit, friend request, RAID participants)
+      // Close settlement popups (first-clear reward, level-up, new story/unit/area, friend request, RAID participants)
       // Prefer _onTapCloseButton() so Cocos Popup fires POPUP_EVENT.CLOSE and advances the settlement waterfall cleanly
       const settlementPopups = core.scene
         ? walkSceneComponents(
             core.scene,
-            (cname) =>
-              /AchieveUserListPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|UserLevelUpPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|BattleFriendRequestPopup|FriendRequestPopup|RandomReceiveListPopup/i.test(
+            (cname, comp, node) =>
+              node.activeInHierarchy !== false &&
+              comp.enabled !== false &&
+              /AchieveUserListPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|UserLevelUpPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|ReleaseNewAreaPopup|BattleFriendRequestPopup|FriendRequestPopup|RandomReceiveListPopup|ReceiveItemListPopup|ReceiveListPopup/i.test(
                 cname
               )
           )
@@ -4258,15 +4351,25 @@
       }
 
       const results = core.scene
-        ? walkSceneComponents(core.scene, (cname) => /BattleEndResult$/i.test(cname) && !/DailyBulkSkip/i.test(cname))
+        ? walkSceneComponents(
+            core.scene,
+            (cname, comp, node) =>
+              node.activeInHierarchy !== false &&
+              comp.enabled !== false &&
+              /(?:BattleEndResult|BattleResult|QuestResult)/i.test(cname) &&
+              !/DailyBulkSkip/i.test(cname)
+          )
         : [];
 
       if (results.length > 0 || settlementPopups.length > 0) {
-        const resName = (results[0] && results[0].name) || '';
-        const resComp = results[0] && results[0].comp;
+        const resEntry = results[0] || null;
+        const resComp = resEntry && resEntry.comp;
         const bStatus = resComp && resComp._battleStatus !== undefined ? resComp._battleStatus : 1;
-        const WIN_CODE =
-          (BattleEndResultConst && BattleEndResultConst.BATTLE_STATUS && BattleEndResultConst.BATTLE_STATUS.WIN) || 1;
+        const rawWinCode =
+          BattleEndResultConst && BattleEndResultConst.BATTLE_STATUS
+            ? BattleEndResultConst.BATTLE_STATUS.WIN
+            : undefined;
+        const WIN_CODE = rawWinCode !== undefined && rawWinCode !== null ? rawWinCode : 1;
         const isWin = bStatus === WIN_CODE;
 
         closeSafePopups(true);
@@ -4287,18 +4390,10 @@
           await waitNotTransitioning();
         }
 
-        // If still on BATTLE scene (e.g. animation/popup lock), nudge official result buttons & retry next tick
+        // If still on BATTLE scene (e.g. animation/popup lock or multi-step "次へ" result), nudge official result buttons & retry next tick
         const afterPlace = getCurrentPlace(getCore());
         if (afterPlace.key === 'BATTLE') {
-          try {
-            if (resComp && typeof resComp._onTapRaidButton === 'function' && (options.exitRoot === 'RAID' || /Raid/i.test(resName))) {
-              resComp._onTapRaidButton();
-            } else if (resComp && typeof resComp._onTapNextButton === 'function') {
-              resComp._onTapNextButton();
-            } else if (resComp && typeof resComp._onTapNextButton1 === 'function') {
-              resComp._onTapNextButton1();
-            }
-          } catch {}
+          nudgeQuestResultNext(resEntry);
           return { state: 'settling' };
         }
 
@@ -4438,6 +4533,14 @@
           state: 'suspended_turn', turn: bSys.totalTurnCount, damage: score.totalDamage,
         });
       }
+    }
+
+    const winStateKey = BattleConst?.BattleFsm?.State?.win ?? 'win';
+    if (!raid && (fsmState === winStateKey || /^(?:win|victory|result|end|finish)$/i.test(String(fsmState || '')))) {
+      if (nudgeQuestResultNext(null)) {
+        return { state: 'settling', fsmState };
+      }
+      return { state: 'settling', fsmState };
     }
 
     let bossHpPct = null;
@@ -5504,7 +5607,7 @@
           if (!bpEnough) {
             return withSpent({
               action: 'blocked',
-              summary: `救援 BP 不足（当前 ${UserUtils.getUserBasicData().getCurrentBattlePoint()} BP，已达用药上限或无回复药）`,
+              summary: `救援 RP 不足（当前 ${UserUtils.getUserBasicData().getCurrentBattlePoint()} RP，已达用药上限或无回复药）`,
             });
           }
         }
@@ -5650,7 +5753,7 @@
     } catch (err) {
       const parts = [];
       if (stepSpent.apPotionsUsed > 0) parts.push(`AP×${stepSpent.apPotionsUsed}`);
-      if (stepSpent.bpPotionsUsed > 0) parts.push(`BP×${stepSpent.bpPotionsUsed}`);
+      if (stepSpent.bpPotionsUsed > 0) parts.push(`RP×${stepSpent.bpPotionsUsed}`);
       const itemsNote = stepSpent.potionItems.length ? `（${stepSpent.potionItems.join('、')}）` : '';
       const spentNote = parts.length ? `；异常前已确认用药：${parts.join(' / ')}${itemsNote}` : '';
       throw new Error(`${(err && err.message) || err}${spentNote}`);
@@ -6593,7 +6696,7 @@
   }
 
   // ==================== 9. SMART DECK BUILDER & PRESETS ====================
-  function questDeckState(core, id) {
+  function questDeckState(core, id, iconResolver = null) {
     try {
       if (Number.isSafeInteger(id) && Math.floor(id / 1000) === core.GameConst.DECK_TYPE.QUEST) {
         const deck = req('DeckUtils')?.getDeck(id);
@@ -6601,13 +6704,34 @@
           const chars = deck.getCharacters();
           const summons = deck.getSummons();
           if (Array.isArray(chars) && Array.isArray(summons)) {
-            return { hasCharacters: chars.some(Boolean), empty: !chars.length && !summons.length &&
-              id !== core.basic.getMainDeckId() && id !== core.basic.getDailyBulkSkipDeckId() };
+            const validChars = chars.filter(Boolean);
+            const members = validChars
+              .map((c) => {
+                const ud = c.userData;
+                const mm = c.mainMaster;
+                const characterId = Number(safeCall(ud, 'getCharacterId', 0)) || 0;
+                const attrCode = Number(safeCall(mm, 'getAttribute', 0)) || 0;
+                return {
+                  position: Number(safeCall(c, 'getPosition', 0)) || 0,
+                  characterId,
+                  name: safeCall(mm, 'getName', '魂友') || '魂友',
+                  attr: ATTR_NAMES[attrCode] || '无',
+                  iconUrl: iconResolver && characterId > 0 ? iconResolver.charIcon(characterId) : '',
+                };
+              })
+              .sort((a, b) => a.position - b.position);
+            return {
+              hasCharacters: validChars.length > 0,
+              charCount: validChars.length,
+              empty: !chars.length && !summons.length &&
+                id !== core.basic.getMainDeckId() && id !== core.basic.getDailyBulkSkipDeckId(),
+              members,
+            };
           }
         }
       }
     } catch {}
-    return { hasCharacters: false, empty: false };
+    return { hasCharacters: false, charCount: 0, empty: false, members: [] };
   }
 
   function getDeckServiceOrThrow(core) {
@@ -6800,6 +6924,281 @@
     } catch (err) {
       return { ok: false, error: err.message || String(err) };
     }
+  }
+
+  function isBattleSceneActive() {
+    try {
+      const core = getCore();
+      if (!core || !core.ready) return false;
+      const rootName = core.sceneMgr && core.sceneMgr._currentRootName;
+      if (core.SceneConst && core.SceneConst.ROOT_NAME && rootName === core.SceneConst.ROOT_NAME.BATTLE) {
+        return true;
+      }
+      const BattleLoader = req('BattleLoader');
+      const loader = BattleLoader && BattleLoader.getInstance ? BattleLoader.getInstance() : null;
+      const bSys = loader && typeof loader.getBattleSystem === 'function' ? loader.getBattleSystem() : null;
+      if (bSys && bSys.getBattleFsm && bSys.getBattleFsm()) return true;
+    } catch {}
+    return false;
+  }
+
+  // ==================== PARTY STATUS MONITOR (SPEED TUNING) ====================
+  function readUnitStatBundle(model) {
+    if (!model) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0 };
+    return {
+      hp: Math.round(Number(safeCall(model, 'getHp', 0)) || 0),
+      atk: Math.round(Number(safeCall(model, 'getAtkPhysics', 0)) || 0),
+      matk: Math.round(Number(safeCall(model, 'getAtkMagic', 0)) || 0),
+      def: Math.round(Number(safeCall(model, 'getDefPhysics', 0)) || 0),
+      mdef: Math.round(Number(safeCall(model, 'getDefMagic', 0)) || 0),
+      spd: Math.round(Number(safeCall(model, 'getSpd', 0)) || 0),
+      mind: Math.round(Number(safeCall(model, 'getMind', 0)) || 0),
+    };
+  }
+
+  function addStatBundles(a, b) {
+    return {
+      hp: (a.hp || 0) + (b.hp || 0),
+      atk: (a.atk || 0) + (b.atk || 0),
+      matk: (a.matk || 0) + (b.matk || 0),
+      def: (a.def || 0) + (b.def || 0),
+      mdef: (a.mdef || 0) + (b.mdef || 0),
+      spd: (a.spd || 0) + (b.spd || 0),
+      mind: (a.mind || 0) + (b.mind || 0),
+    };
+  }
+
+  function tryReadBattlePartyUnits(core, iconResolver) {
+    try {
+      const BattleLoader = req('BattleLoader');
+      const loader = BattleLoader && BattleLoader.getInstance ? BattleLoader.getInstance() : null;
+      const bSys = loader && typeof loader.getBattleSystem === 'function' ? loader.getBattleSystem() : null;
+      if (!bSys || !bSys.getBattleFsm || !bSys.getBattleFsm()) return null;
+
+      let rawUnits = null;
+      for (const fn of ['getPlayerUnits', 'getAllyUnits', 'getPartyUnits', 'getAlivePlayerUnits']) {
+        if (typeof bSys[fn] === 'function') {
+          const res = bSys[fn]();
+          if (Array.isArray(res) && res.length > 0) {
+            rawUnits = res;
+            break;
+          }
+        }
+      }
+      if (!rawUnits) {
+        const cand = bSys.playerUnits || bSys._playerUnits || bSys.allyUnits || bSys._allyUnits;
+        if (Array.isArray(cand) && cand.length > 0) rawUnits = cand;
+      }
+      if (!rawUnits || !rawUnits.length) return null;
+
+      const CharacterMasterUtils = req('CharacterMasterUtils');
+      const members = [];
+      rawUnits.forEach((u, idx) => {
+        if (!u) return;
+        const st = u.status || u._status || u.unitStatus || u;
+        const hp = Math.round(Number(
+          safeCall(u, 'getMaxHp', 0) || safeCall(st, 'getMaxHp', 0) || safeCall(u, 'getHp', 0) || safeCall(st, 'getHp', 0) ||
+          st.maxHp || st.hp || 0
+        ));
+        const atk = Math.round(Number(
+          safeCall(u, 'getAtkPhysics', 0) || safeCall(st, 'getAtkPhysics', 0) || safeCall(u, 'getAtk', 0) ||
+          st.atkPhysics || st.atk || 0
+        ));
+        const matk = Math.round(Number(
+          safeCall(u, 'getAtkMagic', 0) || safeCall(st, 'getAtkMagic', 0) || safeCall(u, 'getMatk', 0) ||
+          st.atkMagic || st.matk || 0
+        ));
+        const def = Math.round(Number(
+          safeCall(u, 'getDefPhysics', 0) || safeCall(st, 'getDefPhysics', 0) || safeCall(u, 'getDef', 0) ||
+          st.defPhysics || st.def || 0
+        ));
+        const mdef = Math.round(Number(
+          safeCall(u, 'getDefMagic', 0) || safeCall(st, 'getDefMagic', 0) || safeCall(u, 'getMdef', 0) ||
+          st.defMagic || st.mdef || 0
+        ));
+        const spd = Math.round(Number(
+          safeCall(u, 'getSpd', 0) || safeCall(st, 'getSpd', 0) || safeCall(u, 'getSpeed', 0) ||
+          st.spd || st.speed || 0
+        ));
+        const mind = Math.round(Number(
+          safeCall(u, 'getMind', 0) || safeCall(st, 'getMind', 0) || st.mind || 0
+        ));
+        if (hp <= 0 && atk <= 0 && matk <= 0 && spd <= 0) return;
+
+        const charId = Number(
+          safeCall(u, 'getCharacterId', 0) ||
+          safeCall(u.unitModel && u.unitModel.userData, 'getCharacterId', 0) ||
+          safeCall(u.characterModel && u.characterModel.userData, 'getCharacterId', 0) ||
+          u.characterId || u._characterId || 0
+        );
+        const mm = charId > 0 && CharacterMasterUtils && CharacterMasterUtils.getMainMaster
+          ? CharacterMasterUtils.getMainMaster(charId)
+          : (u.mainMaster || (u.unitModel && u.unitModel.mainMaster) || null);
+        const attrCode = Number(safeCall(mm, 'getAttribute', 0) || safeCall(u, 'getAttribute', 0) || 0);
+        const name = safeCall(mm, 'getName', '') || safeCall(u, 'getName', '') || `成员 ${idx + 1}`;
+        const position = Number(safeCall(u, 'getPosition', 0) || u.position || (idx + 1));
+        members.push({
+          position,
+          characterId: charId,
+          name,
+          attr: ATTR_NAMES[attrCode] || '无',
+          attrCode,
+          level: Number(safeCall(u, 'getLevel', 0) || safeCall(u.unitModel && u.unitModel.userData, 'getLevel', 0) || 0),
+          equipCount: 0,
+          iconUrl: iconResolver && charId > 0 ? iconResolver.charIcon(charId) : '',
+          stats: { hp, atk, matk, def, mdef, spd, mind },
+        });
+      });
+      if (!members.length) return null;
+      members.sort((a, b) => a.position - b.position);
+      return members;
+    } catch {
+      return null;
+    }
+  }
+
+  function getPartyStatus(options = {}) {
+    const core = getCore();
+    if (!core.ready || !core.basic) {
+      return { ok: false, error: '游戏尚未进入主页，无法读取队伍属性' };
+    }
+    const DeckUtils = req('DeckUtils');
+    const iconResolver = createAssetIconResolver(core);
+    const mainDeckId = Number(safeCall(core.basic, 'getMainDeckId', 0)) || 0;
+    const requestedDeckId = Number(options.deckId) || 0;
+
+    // Collect available quest decks for quick switching
+    const availableDecks = [];
+    try {
+      const rawDecks = (DeckUtils && DeckUtils.getDecks ? DeckUtils.getDecks() : []).filter(
+        (d) => d && d.getType && d.getType() === core.GameConst.DECK_TYPE.QUEST
+      );
+      for (const d of rawDecks) {
+        const did = d.getDeckId();
+        const grp =
+          typeof d.getGroup === 'function' && Number(d.getGroup()) > 0
+            ? Number(d.getGroup())
+            : Math.floor(((did % 1000) - 1) / 10) + 1;
+        availableDecks.push({
+          id: did,
+          group: grp,
+          name: safeCall(d, 'getDeckName', `编队 ${did}`) || `编队 ${did}`,
+          isDefault: did === mainDeckId,
+        });
+      }
+    } catch {}
+
+    let source = 'deck';
+    let sourceLabel = '编队面板';
+    let deckId = requestedDeckId || mainDeckId;
+    let deckName = '';
+    let members = null;
+
+    // If auto mode (no specific deck requested) and in battle, prefer live battle unit stats
+    if (!requestedDeckId && isBattleSceneActive()) {
+      const liveMembers = tryReadBattlePartyUnits(core, iconResolver);
+      if (liveMembers && liveMembers.length > 0) {
+        members = liveMembers;
+        source = 'battle';
+        sourceLabel = '战斗中实时';
+        deckName = '当前战斗队伍';
+      }
+    }
+
+    if (!members) {
+      let dm = deckId && DeckUtils && DeckUtils.getDeck ? DeckUtils.getDeck(deckId) : null;
+      if (!dm && availableDecks.length > 0 && DeckUtils && DeckUtils.getDeck) {
+        deckId = availableDecks[0].id;
+        dm = DeckUtils.getDeck(deckId);
+      }
+      if (!dm) {
+        return { ok: false, error: '未找到可读取的编队数据', availableDecks };
+      }
+      deckName = safeCall(dm, 'getDeckName', `编队 ${deckId}`) || `编队 ${deckId}`;
+      const grp =
+        typeof dm.getGroup === 'function' && Number(dm.getGroup()) > 0
+          ? Number(dm.getGroup())
+          : Math.floor(((deckId % 1000) - 1) / 10) + 1;
+      sourceLabel = `G${grp} · #${deckId} · ${deckName}`;
+
+      // Party summons contribution (shared across party)
+      const summons = (typeof dm.getSummons === 'function' ? dm.getSummons() : []).filter(Boolean);
+      let summonSum = { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0 };
+      for (const s of summons) {
+        summonSum = addStatBundles(summonSum, readUnitStatBundle(s));
+      }
+
+      const rawChars = (typeof dm.getCharacters === 'function' ? dm.getCharacters() : []).filter(Boolean);
+      members = rawChars
+        .map((c) => {
+          const ud = c.userData;
+          const mm = c.mainMaster;
+          const characterId = Number(safeCall(ud, 'getCharacterId', 0)) || 0;
+          const cd = safeCall(ud, 'getCharacterCd', null);
+          const attrCode = Number(safeCall(mm, 'getAttribute', 0)) || 0;
+          const equips = (cd && typeof dm.getEquipments === 'function' ? dm.getEquipments(cd) : []) || [];
+          const base = readUnitStatBundle(c);
+          let equipSum = { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0 };
+          for (const eq of equips) {
+            if (!eq) continue;
+            equipSum = addStatBundles(equipSum, readUnitStatBundle(eq));
+          }
+          // Check if DeckModel provides a direct total status model for this character
+          let directTotal = null;
+          try {
+            const directObj =
+              (cd && typeof dm.getCharacterStatus === 'function' && dm.getCharacterStatus(cd)) ||
+              (cd && typeof dm.getCharacterTotalStatus === 'function' && dm.getCharacterTotalStatus(cd)) ||
+              null;
+            if (directObj && typeof directObj === 'object') {
+              const cand = readUnitStatBundle(directObj);
+              if (cand.hp > 0 || cand.atk > 0 || cand.matk > 0 || cand.spd > 0) {
+                directTotal = cand;
+              }
+            }
+          } catch {}
+          const stats = directTotal || addStatBundles(addStatBundles(base, equipSum), summonSum);
+          return {
+            position: Number(safeCall(c, 'getPosition', 0)) || 0,
+            characterId,
+            name: safeCall(mm, 'getName', '魂友') || '魂友',
+            attr: ATTR_NAMES[attrCode] || '无',
+            attrCode,
+            level: Number(safeCall(ud, 'getLevel', 1)) || 1,
+            equipCount: equips.length,
+            iconUrl: iconResolver && characterId > 0 ? iconResolver.charIcon(characterId) : '',
+            stats,
+            breakdown: { base, equip: equipSum, summon: summonSum },
+          };
+        })
+        .sort((a, b) => a.position - b.position);
+    }
+
+    // Rank members by SPD descending (tie-break by position ascending) for speed tuning
+    const speedOrder = members
+      .slice()
+      .sort((a, b) => (b.stats.spd || 0) - (a.stats.spd || 0) || a.position - b.position);
+    speedOrder.forEach((m, idx) => {
+      m.speedRank = idx + 1;
+    });
+
+    return {
+      ok: true,
+      source,
+      sourceLabel,
+      deckId,
+      deckName,
+      updatedAt: Date.now(),
+      members,
+      speedOrder: speedOrder.map((m) => ({
+        rank: m.speedRank,
+        position: m.position,
+        name: m.name,
+        spd: m.stats.spd,
+        attr: m.attr,
+      })),
+      availableDecks,
+    };
   }
 
   function verifyExpectedAccountFingerprint(expectedAccountFingerprint, actionLabel = '操作') {
@@ -8205,13 +8604,14 @@
     }));
 
     const sweep = options.emptyOnly === true;
-    if (sweep) {
-      if (!options.expectedAccountKey || !reqEventId || !questDeckState(core, deckId).empty) {
-        throw new Error('账号、活动或空槽无法确认，已取消组队');
+    const verify = sweep || options.verifyWrite === true;
+    if (verify) {
+      if (!options.expectedAccountKey || !reqEventId || (sweep && !questDeckState(core, deckId).empty)) {
+        throw new Error(sweep ? '账号、活动或空槽无法确认，已取消组队' : '账号或活动无法确认，已取消组队');
       }
       const blocked = getBlockedBattleStateReason(core) || connectionIssue(core)?.reason;
       if (blocked || isClientLoading()) throw new Error(blocked || '请等待游戏加载完成');
-      if (!matchedCharCount && !matchedSummonCount) throw new Error('未找到持有的活动加成角色或神器，已保留空槽');
+      if (!matchedCharCount && !matchedSummonCount) throw new Error('未找到持有的活动加成角色或神器，已保留原编队');
       for (const [rows, key] of [[deckCharacters, 'characterCd'], [deckSummons, 'summonCd']]) {
         if (rows.some(row => !row[key]) || new Set(rows.map(row => String(row[key]))).size !== rows.length) {
           throw new Error('编队成员信息不完整或重复，已停止');
@@ -8224,7 +8624,7 @@
       20000,
       '写入活动加成编队'
     );
-    if (sweep) {
+    if (verify) {
       checkWriteContext(options);
       const live = DeckUtils.getDeck(deckId);
       const same = (units, rows, key, getter) => Array.isArray(units) && units.length === rows.length &&
@@ -15550,6 +15950,7 @@
     runDiagnosticsProbe,
     getPreloadAssetManifest,
     setPowerSaver,
+    getPartyStatus,
     getAccountIdentity,
     recoveryProbe,
     reconcileRaid: exclusiveAction(reconcileRaid),

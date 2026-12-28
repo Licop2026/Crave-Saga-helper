@@ -1,0 +1,28 @@
+{
+  "region": "dual-android",
+  "version": "1.1.23",
+  "minAppVersion": "1.1.16",
+  "publishedAt": "2026-12-28T18:26:17.332Z",
+  "notes": [
+    "统一修正 RAID 救援中的 BP 文案为 RP",
+    "同步双服核心编队与兼容探针增强"
+  ],
+  "files": {
+    "engine-bridge.js": {
+      "sha256": "a2bd2b61ca694e67a687ac4b594b6e03a64096a60fcadcf0ca897b6e6bea85e7",
+      "size": 719675
+    },
+    "i18n-dict.js": {
+      "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
+      "size": 22020
+    },
+    "android-orchestrator.js": {
+      "sha256": "845d86e1361cf912a5d2753e6e3f7b263f38269daa5f8d27183110168b1895fe",
+      "size": 40833
+    },
+    "panel.html": {
+      "sha256": "b1d9e191e41a26652f407239df4be726d0c8f3fe3febe36ee2397b9556c35604",
+      "size": 56474
+    }
+  }
+}

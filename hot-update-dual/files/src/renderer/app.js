@@ -207,9 +207,9 @@ function renderEventControls(state, event, plan) {
   renderEventRaid(state, active === 'raid' ? event : null);
   $('ev-zero-ap').checked = plan.zero;
   const decks = state.engine?.decks || [];
-  const describe = d => ['G' + d.group, '#' + d.id, d.name].filter(Boolean).join(' · ');
+  const describe = d => ['G' + d.group, '#' + d.id, d.name].filter(Boolean).join(' · ') + (d.isDefault ? '（主力）' : d.empty ? '（空）' : '');
   const teams = decks.filter(d => d.hasCharacters).map(d => [describe(d), d.id]);
-  const empty = decks.filter(d => d.empty).map(d => [describe(d), d.id]);
+  const allTargets = decks.map(d => [describe(d), d.id]);
   function fill(id, rows, selected) {
     const el = $(id);
     const signature = JSON.stringify(rows);
@@ -218,14 +218,18 @@ function renderEventControls(state, event, plan) {
       el.dataset.rows = signature;
     }
     el.value = String(selected);
+    syncVisualDeckPicker(el, decks);
   }
-  if (!empty.some(([, id]) => id === plan.emptyDeck)) plan.emptyDeck = 0;
-  fill('ev-empty-deck', [[empty.length ? '请选择空槽' : '暂无可用空槽', 0], ...empty], plan.emptyDeck);
+  if (!allTargets.some(([, id]) => id === plan.emptyDeck)) {
+    const preferred = decks.find(d => d.empty) || decks.find(d => !d.isDefault) || decks[0];
+    plan.emptyDeck = preferred ? preferred.id : 0;
+  }
+  fill('ev-empty-deck', [[allTargets.length ? '请选择写入编队' : '等待同步编队…', 0], ...allTargets], plan.emptyDeck);
   fill('ev-sweep-deck', [['游戏扫荡队 / 主力队', 0], ...teams], plan.sweepDeck);
   fill('ev-push-deck', [['自动选克制队', 'counter'], ['沿用上次队伍', 'last'], ...teams], plan.pushTeam);
   $('ev-boost-note').textContent = plan.building ? '正在核对并生成加成队…' :
-    plan.message || (empty.length ? '仅写入所选空槽。优先加成角色和神器，同类稀有度高的优先，不换武器。' :
-      '未检测到空槽。可直接选已有队伍，或在游戏中准备一个空槽。');
+    plan.message || (allTargets.length ? '写入前自动备份原编队快照；优先加成角色和神器，同类稀有度高的优先，不换武器。' :
+      '请先进入游戏同步编队列表。');
 }
 
 $('ev-actions')?.addEventListener('click', e => {
@@ -644,6 +648,179 @@ function populateDeckSelects(activeSlot, decks, opts) {
       sel.add(new Option(`${grp}${d.name}${suffix}`, String(d.id)));
     }
     sel.value = String(currentVal || 0);
+    syncVisualDeckPicker(sel, decks);
+  }
+}
+
+// ==================== VISUAL DECK PICKER WITH CHARACTER AVATARS ====================
+const visualDeckPickers = new WeakMap();
+let activeVisualDeckMenu = null;
+
+function closeVisualDeckMenu() {
+  if (activeVisualDeckMenu) {
+    activeVisualDeckMenu.menu.hidden = true;
+    activeVisualDeckMenu.trigger.setAttribute('aria-expanded', 'false');
+    activeVisualDeckMenu = null;
+  }
+}
+
+document.addEventListener('click', (e) => {
+  if (!activeVisualDeckMenu) return;
+  if (activeVisualDeckMenu.wrap.contains(e.target) || activeVisualDeckMenu.menu.contains(e.target)) return;
+  closeVisualDeckMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeVisualDeckMenu();
+});
+window.addEventListener('resize', closeVisualDeckMenu);
+
+function getDeckMembersList(deckObj) {
+  if (!deckObj) return [];
+  if (Array.isArray(deckObj.members)) return deckObj.members;
+  if (Array.isArray(deckObj.characters)) return deckObj.characters;
+  return [];
+}
+
+function buildAvatarRow(members) {
+  const row = document.createElement('div');
+  row.className = 'deck-visual-avatars';
+  for (const m of (members || []).slice(0, 5)) {
+    if (!m || !m.iconUrl) continue;
+    const img = document.createElement('img');
+    img.className = 'deck-visual-av';
+    img.alt = m.name || '';
+    img.title = m.name ? `${m.position ? m.position + '.' : ''}${m.name}` : '';
+    img.hidden = true;
+    loadRingAvatar(img, null, m.iconUrl);
+    row.append(img);
+  }
+  return row;
+}
+
+function syncVisualDeckPicker(selectEl, decks) {
+  if (!selectEl) return;
+  let state = visualDeckPickers.get(selectEl);
+  if (!state) {
+    const wrap = document.createElement('div');
+    wrap.className = 'deck-visual-wrap';
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'deck-visual-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    const main = document.createElement('div');
+    main.className = 'deck-visual-main';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'deck-visual-title';
+    const avatarsHost = document.createElement('div');
+    main.append(titleEl, avatarsHost);
+    const caret = document.createElement('span');
+    caret.className = 'deck-visual-caret';
+    caret.textContent = '▾';
+    trigger.append(main, caret);
+    wrap.append(trigger);
+
+    const menu = document.createElement('div');
+    menu.className = 'deck-visual-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    document.body.append(menu);
+
+    selectEl.hidden = true;
+    selectEl.insertAdjacentElement('afterend', wrap);
+
+    state = { wrap, trigger, titleEl, avatarsHost, menu, decks: [] };
+    visualDeckPickers.set(selectEl, state);
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (trigger.disabled) return;
+      if (activeVisualDeckMenu === state) {
+        closeVisualDeckMenu();
+        return;
+      }
+      closeVisualDeckMenu();
+      const map = new Map();
+      for (const d of state.decks || []) {
+        const did = Number(d.id || d.deckId);
+        if (did > 0) map.set(String(did), d);
+      }
+      const items = Array.from(selectEl.options).map((opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'deck-visual-item';
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(opt.value === selectEl.value));
+        const head = document.createElement('div');
+        head.className = 'deck-visual-item-head';
+        const lbl = document.createElement('span');
+        lbl.className = 'deck-visual-item-label';
+        lbl.textContent = opt.textContent || '';
+        head.append(lbl);
+        btn.append(head);
+        const deckObj = map.get(String(opt.value));
+        const members = getDeckMembersList(deckObj);
+        if (members.length > 0) {
+          btn.append(buildAvatarRow(members));
+        } else if (deckObj) {
+          const emptyTag = document.createElement('span');
+          emptyTag.className = 'deck-visual-empty-tag';
+          emptyTag.textContent = '无上阵魂友';
+          head.append(emptyTag);
+        }
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (selectEl.value !== opt.value) {
+            selectEl.value = opt.value;
+            selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          closeVisualDeckMenu();
+          syncVisualDeckPicker(selectEl, state.decks);
+        });
+        return btn;
+      });
+      menu.replaceChildren(...items);
+      const rect = trigger.getBoundingClientRect();
+      const menuWidth = Math.max(rect.width, 240);
+      menu.style.width = `${Math.min(menuWidth, window.innerWidth - 16)}px`;
+      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8))}px`;
+      menu.hidden = false;
+      const menuH = Math.min(menu.scrollHeight || 260, 290);
+      const spaceBelow = window.innerHeight - rect.bottom - 10;
+      if (spaceBelow >= menuH || spaceBelow >= rect.top) {
+        menu.style.top = `${rect.bottom + 4}px`;
+      } else {
+        menu.style.top = `${Math.max(8, rect.top - menuH - 4)}px`;
+      }
+      trigger.setAttribute('aria-expanded', 'true');
+      activeVisualDeckMenu = state;
+    });
+  }
+
+  if (Array.isArray(decks)) state.decks = decks;
+  state.trigger.disabled = Boolean(selectEl.disabled);
+  const selectedOpt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
+  state.titleEl.textContent = selectedOpt ? selectedOpt.textContent : '请选择编队';
+
+  const map = new Map();
+  for (const d of state.decks || []) {
+    const did = Number(d.id || d.deckId);
+    if (did > 0) map.set(String(did), d);
+  }
+  const selDeck = map.get(String(selectEl.value));
+  const members = getDeckMembersList(selDeck);
+  const avSig = members.map((m) => `${m.characterId || 0}:${m.iconUrl || ''}`).join('|');
+  if (state.avatarsHost.dataset.avSig !== avSig) {
+    state.avatarsHost.dataset.avSig = avSig;
+    if (members.length > 0) {
+      state.avatarsHost.replaceChildren(buildAvatarRow(members));
+      state.avatarsHost.hidden = false;
+    } else {
+      state.avatarsHost.replaceChildren();
+      state.avatarsHost.hidden = true;
+    }
   }
 }
 
@@ -1487,6 +1664,7 @@ function renderDeckPanel(state) {
       }
       sel.value = String(deckBuilderSelectedId);
     }
+    syncVisualDeckPicker(sel, decks);
 
     const evSel = $('deck-event-select');
     evSel.replaceChildren();
@@ -2228,6 +2406,7 @@ function renderState(state) {
   $('opt-raidAutoRescue').checked = opts.raidAutoRescue !== false;
   $('wrap-raidHostAttr').style.opacity = raidCat !== 'event' ? '1' : '0.45';
   $('opt-raidDeckId').disabled = (opts.raidDeckStrategy || 'last') !== 'fixed';
+  syncVisualDeckPicker($('opt-raidDeckId'));
 
   const selectedDiffs = Array.isArray(opts.raidDifficulties)
     ? opts.raidDifficulties.map(Number)
@@ -2340,6 +2519,12 @@ if ($('btn-zoom-reset')) {
 }
 if ($('btn-power-saver')) {
   $('btn-power-saver').addEventListener('click', () => window.helperApi.togglePowerSaver());
+}
+if ($('btn-party-status')) {
+  $('btn-party-status').addEventListener('click', () => window.helperApi.openPartyStatus());
+}
+if ($('btn-deck-party-status')) {
+  $('btn-deck-party-status').addEventListener('click', () => window.helperApi.openPartyStatus());
 }
 if ($('btn-mute-all')) {
   $('btn-mute-all').addEventListener('click', () => window.helperApi.toggleMuteAll());
@@ -3616,18 +3801,24 @@ $('btn-ev-boost-deck')?.addEventListener('click', async () => {
   const plan = getSlotEventPlanState(ctx.slotId);
   const eventId = selectedLaunchEvent(ctx.slotId);
   const deckId = plan.emptyDeck;
-  if (!ctx.accountKey || !eventId || plan.building || !latestState.engine.decks.some(d => d.id === deckId && d.empty)) return;
+  const targetDeck = (latestState?.engine?.decks || []).find(d => d.id === deckId);
+  if (!ctx.accountKey || !eventId || plan.building || !targetDeck) return;
+  if (targetDeck.hasCharacters) {
+    const ok = window.confirm(
+      `将把本次活动加成队写入「G${targetDeck.group} · #${targetDeck.id} · ${targetDeck.name}」\n（写入前会自动备份当前编队快照，随时可在编队页恢复）。\n\n确认继续？`
+    );
+    if (!ok) return;
+  }
   plan.building = true;
   renderStoryMiningPanel(latestState);
   try {
     const res = await window.helperApi.deckEventBoost({
-      deckId, eventId, emptyOnly: true, expectedRegion: ctx.region, expectedAccountKey: ctx.accountKey,
+      deckId, eventId, emptyOnly: false, verifyWrite: true, expectedRegion: ctx.region, expectedAccountKey: ctx.accountKey,
     }, ctx.slotId);
     if (!res?.ok || res.result?.status !== 'done' || res.result.deckId !== deckId) {
       throw new Error(res?.error || '未确认组队结果，请查看游戏内编队');
     }
     plan.sweepDeck = deckId;
-    plan.emptyDeck = 0;
     plan.message = res.result.summary + '。已选作扫荡队。';
   } catch (err) {
     plan.message = err.message || '组队未确认，请检查游戏内编队';
@@ -4575,6 +4766,7 @@ function renderRaidPicker(refresh = false) {
   for (const d of decks) deck.add(new Option(bossDeckLabel(d), String(d.id)));
   deck.value = decks.some(d => String(d.id) === prevDeck) && p.chosen ? prevDeck : '';
   deck.disabled = !p.chosen || !decks.length || Boolean(p.saving);
+  syncVisualDeckPicker(deck, decks);
   updateBossBindButton();
   note.textContent = !online ? '进入游戏后即可选择 Boss 和编队' : p.loading ? '正在读取 Boss 列表…' :
     p.error || (!p.groups.length ? '暂未读到 Boss，请打开游戏团体战页面后刷新列表' :
