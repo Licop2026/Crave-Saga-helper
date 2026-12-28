@@ -340,6 +340,14 @@ function writeJsonAtomicSafe(filePath, data) {
 }
 
 function loadOfficialI18nData() {
+  const merged = {};
+  try {
+    const bundledPath = path.join(__dirname, 'official-jp-zh-bundled.json');
+    const rawBundled = JSON.parse(fs.readFileSync(bundledPath, 'utf8'));
+    if (rawBundled && typeof rawBundled === 'object' && !Array.isArray(rawBundled)) {
+      Object.assign(merged, rawBundled);
+    }
+  } catch {}
   try {
     const rawTw = JSON.parse(fs.readFileSync(getTwOfficialMastersPath(), 'utf8'));
     if (rawTw && typeof rawTw === 'object' && rawTw.tables && typeof rawTw.tables === 'object') {
@@ -349,9 +357,10 @@ function loadOfficialI18nData() {
   try {
     const rawDict = JSON.parse(fs.readFileSync(getOfficialJpZhDictPath(), 'utf8'));
     if (rawDict && typeof rawDict === 'object' && !Array.isArray(rawDict)) {
-      officialJpZhDict = rawDict;
+      Object.assign(merged, rawDict);
     }
   } catch {}
+  officialJpZhDict = merged;
 }
 
 function alignOfficialJpZhFromTables(jpTables, twTables) {
@@ -435,6 +444,15 @@ function loadTranslationCache() {
     const raw = JSON.parse(fs.readFileSync(getTranslationCachePath(), 'utf8'));
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       translationCache = raw;
+      // Upgrade any stale machine-translated cache entries with official TW/CN simplified names!
+      let upgraded = 0;
+      for (const [jpKey, zhVal] of Object.entries(officialJpZhDict)) {
+        if (translationCache[jpKey] && translationCache[jpKey] !== zhVal) {
+          translationCache[jpKey] = zhVal;
+          upgraded++;
+        }
+      }
+      if (upgraded > 0) scheduleSaveTranslationCache();
       return;
     }
   } catch {}
@@ -2260,7 +2278,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.12")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.13")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -6521,6 +6539,34 @@ async function refreshWeaponOverview(target) {
   return overview;
 }
 
+function translateRaidBossTitle(rawName, dict) {
+  const s = String(rawName || '').trim();
+  if (!s) return s;
+  if (dict && Object.hasOwn(dict, s)) return dict[s];
+  if (Object.hasOwn(translationCache, s) && translationCache[s] !== s) return translationCache[s];
+  const m = s.match(/^((?:[\[【（(]?(?:復刻|复刻|極・|極|极・|极|真・|VS)[\]】）)]?\s*)*)(.+?)(降臨戦|降临战|降臨[!！]?|降临[!！]?|レイド)?$/i);
+  if (m) {
+    const rawPrefix = m[1] || '';
+    const base = (m[2] || '').trim();
+    const rawSuffix = m[3] || '';
+    const baseZh =
+      (dict && Object.hasOwn(dict, base) && dict[base]) ||
+      (Object.hasOwn(translationCache, base) && translationCache[base] !== base && translationCache[base]) ||
+      '';
+    if (baseZh) {
+      const prefixZh = rawPrefix
+        .replace(/復刻/g, '复刻')
+        .replace(/極/g, '极');
+      const suffixZh = rawSuffix
+        .replace(/降臨戦/g, '降临战')
+        .replace(/降臨/g, '降临')
+        .replace(/レイド/g, '团体战');
+      return `${prefixZh}${baseZh}${suffixZh}`;
+    }
+  }
+  return s;
+}
+
 ipcMain.handle('helper:scan-raid-bosses', async (_event, slotId) => {
   const target = normalizeSlotId(slotId);
   const slot = slots[target];
@@ -6530,6 +6576,50 @@ ipcMain.handle('helper:scan-raid-bosses', async (_event, slotId) => {
     const groups = await execInEngine(target, 'window.__CS_HELPER__.getRaidBossCatalog()');
     if (target !== normalizeSlotId() || epoch !== slot.cacheEpoch || edition !== getSlotEdition(target)) {
       return { ok: false, error: '账号或区服已切换，请刷新 Boss 列表' };
+    }
+    if (Array.isArray(groups)) {
+      for (const g of groups) {
+        if (g && g.iconUrl) {
+          try {
+            const origin = new URL(g.iconUrl).origin;
+            allowedWikiAssetOrigin = origin;
+            if (slots[target]) slots[target].wikiAssetOrigin = origin;
+            break;
+          } catch {}
+        }
+      }
+      if (getSlotRegion(target) === 'jp') {
+        const dict = getMergedExactDict();
+        const needOnline = [];
+        for (const g of groups) {
+          if (!g || !g.name) continue;
+          const tr = translateRaidBossTitle(g.name, dict);
+          g.displayName = tr;
+          if (/[\u3041-\u3096\u30a1-\u30fa]/.test(tr)) needOnline.push(g.name);
+        }
+        if (needOnline.length > 0 && config.cnPatchEnabled && config.cnProvider !== 'offline') {
+          try {
+            const uniqueNeed = [...new Set(needOnline)].slice(0, 24);
+            const translated =
+              config.cnProvider === 'openai'
+                ? await translateBatchOpenAI(uniqueNeed)
+                : await translateBatchFree(uniqueNeed);
+            let added = 0;
+            for (const [k, v] of Object.entries(translated || {})) {
+              if (typeof v === 'string' && v.trim() && v.trim() !== k) {
+                translationCache[k] = v.trim();
+                added++;
+              }
+            }
+            if (added > 0) scheduleSaveTranslationCache();
+            for (const g of groups) {
+              if (g && g.name && translationCache[g.name] && /[\u3041-\u3096\u30a1-\u30fa]/.test(g.displayName || g.name)) {
+                g.displayName = translationCache[g.name];
+              }
+            }
+          } catch {}
+        }
+      }
     }
     return { ok: true, groups };
   } catch (err) {

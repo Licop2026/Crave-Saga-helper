@@ -1,17 +1,17 @@
 {
   "region": "dual",
-  "version": "1.1.12",
+  "version": "1.1.13",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T06:12:00.410Z",
+  "publishedAt": "2026-12-28T08:15:50.723Z",
   "notes": [
-    "新增可选 RAID 掉线自动重连，默认关闭，可在设置的网络与区服中开启",
-    "重连只刷新掉线窗口，核实账号和原房间后继续，保留场次与用药预算",
-    "遇到认证失败、维护、战况或扣费结果无法确认时暂停，避免重复提交"
+    "内置 6,185 条国际/台服官方简中词库，日服玩家无需登录台服即可直接生效官译，并自动覆盖旧机翻缓存（如 ダールリア→达利亚）",
+    "RAID Boss 专属编队列表新增对应 Boss 头像显示，并将日服 Boss 名称自动对照官译汉化（如王者之剑降临、须左之里降临、凯利凯翁降临等）",
+    "同步扩展主表对齐导出范围，新增常驻/活动 RAID 关卡与敌人表"
   ],
   "files": {
     "package.json": {
-      "sha256": "f820083d6718904b6dacb2b04bec587c64f1835f6362a4838e4e66c01d2ee088",
+      "sha256": "1d15f7942a6c6642dee808eb4a14f4194612a67cf3f8e2fed5bae6a724dd42cd",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -23,16 +23,20 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "c575b7bc01127202bd198f73e670a520e225d5c6b7d72e330210e3f6a89aa7b0",
-      "size": 665656
+      "sha256": "a1e366fce01b4942eb63243366b915464092deabb3719141b75dac23208f74fc",
+      "size": 669533
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "374983bdf7227653fda43e85d116f5ec91303c1a166dcba536aca255b1620fad",
-      "size": 290352
+      "sha256": "76951b4d1b286f3257cc021303677ff99dd5ce1d6d3c201c168a6d4ee8afb333",
+      "size": 293936
+    },
+    "src/official-jp-zh-bundled.json": {
+      "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
+      "size": 348014
     },
     "src/preload.js": {
       "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
@@ -47,8 +51,8 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "229f4a0a4c9b6c077a0d2fac639e79dccf848af1f48f7823cdc50fcf19535ae1",
-      "size": 174856
+      "sha256": "6facbcd047f13032fc391b7be372c31313a4d92d7ffcce8fee5f445d19311b14",
+      "size": 174914
     },
     "src/renderer/index.html": {
       "sha256": "8d1b43a58a30ac5d3c0571a953eb8dec09e98fbfb6968a5425b2f05d788e3308",

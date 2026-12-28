@@ -4056,7 +4056,7 @@ function renderRaidPicker(refresh = false) {
   chosen.hidden = !p.chosen;
   if (p.chosen) {
     const source = p.chosen.event ? '活动' : '常驻';
-    chosen.replaceChildren(...bossLabel(p.chosen, p.chosen.name, `${source} · ${bossSubtitle(p.chosen)}`));
+    chosen.replaceChildren(...bossLabel(p.chosen, p.chosen.displayName || p.chosen.name, `${source} · ${bossSubtitle(p.chosen)}`));
   } else {
     for (const event of [true, false]) {
       const tab = $(event ? 'raid-boss-event' : 'raid-boss-regular');
@@ -4069,7 +4069,7 @@ function renderRaidPicker(refresh = false) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'boss-choice';
-      btn.append(...bossLabel(g, g.name, bossSubtitle(g)));
+      btn.append(...bossLabel(g, g.displayName || g.name, bossSubtitle(g)));
       btn.addEventListener('click', () => {
         if (p !== raidPicker) return;
         p.chosen = g;
@@ -4102,7 +4102,7 @@ function renderRaidPicker(refresh = false) {
     const row = document.createElement('li');
     const { g, st } = byKey.get(key) || {};
     const d = decks.find(item => item.id === Number(id));
-    const title = g ? `${g.event ? '活动' : '常驻'} · ${g.name} · ${st.label}` :
+    const title = g ? `${g.event ? '活动' : '常驻'} · ${g.displayName || g.name} · ${st.label}` :
       key.replace(/^raid:event:/, '活动关卡 #').replace(/^raid:regular:/, '常驻关卡 #');
     const del = document.createElement('button');
     del.type = 'button';

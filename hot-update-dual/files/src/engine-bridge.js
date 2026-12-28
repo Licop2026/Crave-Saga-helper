@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.12') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.13') {
     return true;
   }
 
@@ -1302,7 +1302,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.12',
+      bridgeVersion: '3.0.0-tw.13',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -3582,6 +3582,47 @@
     const date = req('DateTimeUtils');
     const now = safeCall(date, 'getCurrentDate', null);
     const icons = createAssetIconResolver(core);
+    const EnemyMasterUtils = req('EnemyMasterUtils');
+    const enemyMasterById = new Map();
+    for (const em of dao.EnemyMainMasters || []) {
+      const eid = Number(safeCall(em, 'getEnemyId', 0));
+      if (eid) enemyMasterById.set(eid, em);
+    }
+    const summonIdByName = new Map();
+    for (const sm of dao.SummonMainMasters || []) {
+      const sid = Number(safeCall(sm, 'getSummonId', 0));
+      const sname = String(safeCall(sm, 'getName', '') || '').trim();
+      if (sid && sname && !summonIdByName.has(sname)) summonIdByName.set(sname, sid);
+    }
+    const charIdByName = new Map();
+    for (const cm of dao.CharacterMainMasters || []) {
+      const cid = Number(safeCall(cm, 'getCharacterId', 0));
+      const cname = String(safeCall(cm, 'getName', '') || '').trim();
+      if (cid && cname && !charIdByName.has(cname)) charIdByName.set(cname, cid);
+    }
+    const resolveEnemyResId = (eid) => {
+      if (!eid) return 0;
+      const em =
+        (EnemyMasterUtils && typeof EnemyMasterUtils.getMainMaster === 'function' ? EnemyMasterUtils.getMainMaster(eid) : null) ||
+        enemyMasterById.get(eid) ||
+        null;
+      if (!em) return 0;
+      return Number(
+        safeCall(em, 'getResourceId', 0) ||
+          safeCall(em, 'getImageId', 0) ||
+          safeCall(em, 'getIconId', 0) ||
+          safeCall(em, 'getGraphicId', 0) ||
+          safeCall(em, 'getAssetId', 0) ||
+          (em._data && (em._data.resourceId || em._data.imageId || em._data.iconId || em._data.graphicId)) ||
+          0
+      );
+    };
+    const stripRaidBossBaseName = (rawTitle) =>
+      String(rawTitle || '')
+        .replace(/^(?:[\[【（(]?(?:復刻|复刻|極・|極|极・|极|真・|VS)[\]】）)]?\s*)+/i, '')
+        .replace(/(?:降臨戦|降临战|降臨[!！]?|降临[!！]?|レイド|RAID)$/i, '')
+        .trim();
+
     const groups = new Map();
     const seen = new Set();
     const labels = { 10: 'EASY', 20: 'NORMAL', 30: 'HARD', 40: 'EXTRA', 41: 'EX+', 50: 'HELL', 60: 'ULTRA' };
@@ -3630,7 +3671,13 @@
           name, event, attr: ATTR_NAMES[attr] || '', iconUrl: '', stages: [],
         });
         const group = groups.get(groupKey);
-        if (!group.iconUrl && enemyId > 0) group.iconUrl = icons.enemyIcon(enemyId);
+        if (!group.iconUrl) {
+          const resId = resolveEnemyResId(enemyId);
+          const baseName = stripRaidBossBaseName(name);
+          const matchedSummonId = summonIdByName.get(baseName) || summonIdByName.get(name) || 0;
+          const matchedCharId = charIdByName.get(baseName) || charIdByName.get(name) || 0;
+          group.iconUrl = icons.enemyIcon(enemyId, resId, matchedSummonId, matchedCharId);
+        }
         group.stages.push({ key, id, difficulty, label });
         seen.add(key);
       }
@@ -6148,10 +6195,31 @@
       return first ? `${hostUrl}${String(first).replace(/^\/+/, '')}` : '';
     };
     return {
-      enemyIcon: (id) => resolveUrl(
-        ...(iconConst.ENEMY ? [`${iconConst.ENEMY}${id}.png`] : []),
-        `${ResourceConstants?.ILLUSTRATION?.ENEMY || 'image/enemy/stand/'}${id}.png`
-      ),
+      enemyIcon: (id, resourceId = 0, summonId = 0, charId = 0) => {
+        const cands = [];
+        const pushUnique = (p) => { if (p && !cands.includes(p)) cands.push(p); };
+        const hasManifest = Boolean(webLoader && webLoader._manifest && typeof webLoader._manifest.getManifestData === 'function');
+        const enemyStandPrefix = (ResourceConstants && ResourceConstants.ILLUSTRATION && ResourceConstants.ILLUSTRATION.ENEMY) || 'image/enemy/stand/';
+        const summonIconPrefix = iconConst.SUMMON || 'image/summon/icon/';
+        if (iconConst.ENEMY) {
+          if (resourceId > 0) pushUnique(`${iconConst.ENEMY}${resourceId}.png`);
+          if (id > 0) pushUnique(`${iconConst.ENEMY}${id}.png`);
+        } else if (hasManifest) {
+          if (resourceId > 0) {
+            pushUnique(`image/enemy/icon/${resourceId}.png`);
+            pushUnique(`image/enemy/face/${resourceId}.png`);
+          }
+          if (id > 0) {
+            pushUnique(`image/enemy/icon/${id}.png`);
+            pushUnique(`image/enemy/face/${id}.png`);
+          }
+        }
+        if (summonId > 0) pushUnique(`${summonIconPrefix}${summonId}.png`);
+        if (charId > 0) pushUnique(`${charPrefix}${charId}.png`);
+        if (resourceId > 0) pushUnique(`${enemyStandPrefix}${resourceId}.png`);
+        if (id > 0) pushUnique(`${enemyStandPrefix}${id}.png`);
+        return resolveUrl(...cands);
+      },
       charIcon: (charId) => (charId ? resolveUrl(`${charPrefix}${charId}.png`) : ''),
     };
   }
@@ -13040,6 +13108,18 @@
     for (const m of dao.EventMainMasters || []) {
       put(out.event, safeCall(m, 'getEventId', 0), safeCall(m, 'getName', ''));
     }
+    out.raidStage = {};
+    for (const m of dao.RaidStageMasters || []) {
+      put(out.raidStage, safeCall(m, 'getStageId', 0), safeCall(m, 'getName', ''));
+    }
+    out.eventRaidStage = {};
+    for (const m of dao.EventRaidStageMasters || []) {
+      put(out.eventRaidStage, safeCall(m, 'getStageId', 0), safeCall(m, 'getName', ''));
+    }
+    out.enemy = {};
+    for (const m of dao.EnemyMainMasters || []) {
+      put(out.enemy, safeCall(m, 'getEnemyId', 0), safeCall(m, 'getName', ''));
+    }
 
     let totalEntries = 0;
     for (const bucket of Object.values(out)) {
@@ -14935,7 +15015,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.12',
+      version: '3.0.0-tw.13',
     getSnapshot,
     requestStop,
     clearStop,
