@@ -379,11 +379,11 @@
               <span class="field-caption">游戏资源缓存加速 &amp; 共斗预下载</span>
               <span class="ring-slot-hint" id="asset-cache-hint">统计中…</span>
             </div>
-            <label class="check-line wide" title="自动将日/台服静态资源（图片、Spine、特效、音频）永久缓存至本地硬盘，多开共享，进共斗 0ms 秒加载">
+            <label class="check-line wide" title="自动将日/台服静态资源（图片、Spine、特效、音频）永久缓存至本地硬盘，多开共享，按资源版本复用">
               <input type="checkbox" id="opt-assetCacheEnabled" checked>
-              <span>开启静态资源本地永久缓存（日台多开共享，省梯子防卡顿）</span>
+              <span>开启静态资源版本缓存（日台多开共享，省梯子防卡顿）</span>
             </label>
-            <p class="section-desc" style="margin:8px 0 4px">缓存目录（双服共享）</p>
+            <p class="section-desc" style="margin:8px 0 4px">静态资源目录（双服共享，设置和登录数据仍保存在系统盘）</p>
             <div id="asset-directory" class="section-desc" style="user-select:text;overflow-wrap:anywhere;margin:0">读取中…</div>
             <p id="asset-directory-error" class="section-desc danger-text" role="alert" hidden></p>
             <div class="drawer-actions" style="margin:6px 0 12px;flex-wrap:wrap">
@@ -396,10 +396,11 @@
                 <span>预下载范围（需先进入游戏主页，支持断点续传）</span>
                 <select id="asset-preload-scope">
                   <option value="raid">共斗与战斗核心资源（推荐，专治进共斗卡加载）</option>
-                  <option value="all">全量静态资源（不含视频，彻底告别加载条）</option>
+                  <option value="all">全部可缓存资源（不含视频、启动脚本和主表）</option>
                 </select>
               </label>
             </div>
+            <div class="section-desc" style="margin-top:8px">更新后卡在加载画面？<button type="button" class="ghost-btn" id="btn-cache-reload" title="刷新当前账号，5 分钟内绕过缓存，不删除文件">绕过缓存刷新</button></div>
             <p class="section-desc" id="asset-preload-status" hidden style="margin-top:6px;margin-bottom:0;"></p>
             <div class="drawer-actions" style="margin-top:8px;flex-wrap:wrap">
               <button class="ghost-btn" id="btn-asset-clear" title="清空本地已缓存的游戏静态资源文件">清空缓存</button>

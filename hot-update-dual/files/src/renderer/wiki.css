@@ -1359,3 +1359,12 @@ body {
   color: #dc2626;
   border-color: rgba(220, 38, 38, 0.25);
 }
+
+.weapon-scroll { max-width:100%; overflow-x:auto; border:1px solid var(--border); border-radius:8px; }
+.weapon-stats { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+.weapon-stats th, .weapon-stats td { padding:7px 9px; white-space:nowrap; text-align:right; border-bottom:1px solid var(--border); }
+.weapon-stats thead, .weapon-stats tbody tr:nth-child(even) { background:var(--surface-sub); }
+.weapon-stats th:first-child { position:sticky; left:0; background:var(--surface); text-align:left; }
+.weapon-stats tr > :last-child { font-weight:700; color:var(--accent); }
+@media (max-width:960px) { .wiki-brand h1 { display:none; } }
+@media (max-width:820px) { .wiki-brand .wiki-status { display:none; } }

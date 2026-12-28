@@ -1,46 +1,47 @@
 {
   "region": "dual",
-  "version": "1.1.15",
+  "version": "1.1.16",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T09:25:22.855Z",
+  "publishedAt": "2026-12-28T10:42:22.119Z",
   "notes": [
-    "新增自定义游戏缓存目录功能：支持选择其他磁盘或移动硬盘存放缓存，显示当前缓存路径、文件数与占用空间",
-    "切换目录支持「迁移并切换」「仅切换」「一键恢复默认目录」，迁移失败自动回滚且清空缓存保留其他无关文件",
-    "外接磁盘断开时自动暂停缓存、重新接入后自动恢复"
+    "修复刷 RAID 队伍全灭切回救援页时可能触发数据不一致崩溃的问题（全灭动作/加载落稳、救援页落地防撞包、全屏数据不一致层识别与防重复领奖）",
+    "修复游戏更新后因静态资源缓存导致的黑屏/卡加载问题（按版本与内容哈希隔离缓存、屏蔽脚本/主表缓存，新增「绕过缓存刷新」按钮）",
+    "修复切换非 C 盘缓存目录后 C 盘仍持续增长的问题（关闭账号分区重复 HTTP 磁盘缓存，预下载强制 no-store）",
+    "百科右上角新增「定位当前」按钮，武器详情新增各进化阶段满级属性对比表"
   ],
   "files": {
     "package.json": {
-      "sha256": "f2c00efbc33273f804703cf67519007c08708835f4773ec573bcda635e2d0ee8",
+      "sha256": "9cbda963bfcb28c72a617df1d003a36b338a2066353667390c120924f53860ec",
       "size": 283
     },
     "src/asset-cache.js": {
-      "sha256": "13aa50bc683c472bd5a5ea920e6314b141b8caa9f11c622ade2a6d8a3247a287",
-      "size": 25566
+      "sha256": "95d13f3f5cbbbfc2a2f417607e124c70552233187b13335bda45d103ea5d1152",
+      "size": 28861
     },
     "src/bootstrap.js": {
       "sha256": "13f550f59e9c417781382a499cc25d6a96a15c650653e4acc99ca5f1f383ea98",
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "9a91b4c97cfd50fd7fb445ccb3dd01819f77acb56a55d0c6fc92cbe20e0bacf3",
-      "size": 673910
+      "sha256": "01eef46a094a4e115b16b301b8c806d0f1d0cc4f1f99f7d93d45f406c1c3665c",
+      "size": 682626
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "c6229c71e1d332e0052975082562cb6a7d73e87417164a4f50047ffb0a9a2442",
-      "size": 302235
+      "sha256": "6bd5ded200af05db11e8a06cb899d8b83e4e3230e64feb02cf1cce203d189d7d",
+      "size": 303702
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "d7f679f2abfa5b18aca8b3a1e82052dff8f639cd4bfae7300be533d737985972",
-      "size": 8309
+      "sha256": "166d91dd65dc27df8bc6dd5d96a65e1c903a1d0c1b0424c7e13fcf889b20b43b",
+      "size": 8343
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -51,12 +52,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "9e47d959be4f68e47976f277befd8917dff92b3b0780f8188420cb762a3c6c4e",
-      "size": 189735
+      "sha256": "9d9e7a5cda4082f85732677838c6a7c9604735482cda15093d92a1ef239c1088",
+      "size": 190187
     },
     "src/renderer/index.html": {
-      "sha256": "6148b5d0d3a629f57ac279dbeeed50a532a6eee97daea1bee7011de3b95f7475",
-      "size": 119149
+      "sha256": "e916eff9761dfb2372ca49679cc2ab1547b0af55abecf97cc1153ba1c5d885e3",
+      "size": 119453
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
@@ -71,16 +72,16 @@
       "size": 62220
     },
     "src/renderer/wiki.css": {
-      "sha256": "c94f229a9140ac32837a2574f5a0e4da0daa22260aef747e4b5ed9c2f027c2b3",
-      "size": 26895
+      "sha256": "3e8a370141d5b0feb0eec7507b93b0f252374cae9cee9b4f4f562c84ff75c50b",
+      "size": 27643
     },
     "src/renderer/wiki.html": {
-      "sha256": "7c5bc7bd727205e436696d69bb5d10c3398d37854e31e33c79b3a4d49e6c7cb6",
-      "size": 8471
+      "sha256": "7304b078a9aa52eb889aaeb62beae071abe30a70850c4139fad21010cf81d4f2",
+      "size": 8644
     },
     "src/renderer/wiki.js": {
-      "sha256": "7f86413d920c502bcde07c5262224f830b2b3056859b326ef63d945a682897ea",
-      "size": 131039
+      "sha256": "6b5114f8ca4cbf680cf09d6722ea55af70af8ee103d6ddfa73c0f54bdad9916a",
+      "size": 133073
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
@@ -95,8 +96,8 @@
       "size": 23494
     },
     "src/wiki-preload.js": {
-      "sha256": "ef33d894dfa08a2a0dd4dd518adef0eaa62ff1bce8fd19c7ebd92f5af85b5b7b",
-      "size": 1969
+      "sha256": "2895045e80f226e50dbe91d5696846f9c38f009189101f0a89e0ca446ce23109",
+      "size": 2034
     },
     "src/zh-convert.js": {
       "sha256": "585c3d511114a3f279e80be687d23d0aaf1a47b2d92b84a3ca4030a70e3df40a",

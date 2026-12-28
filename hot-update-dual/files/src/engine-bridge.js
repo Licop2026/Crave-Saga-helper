@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.wiki1') {
     return true;
   }
 
@@ -242,7 +242,7 @@
     return walkSceneComponents(core.scene, (cname) => Boolean(cname && /Popup|NewsView|BattleEndResult/i.test(cname)));
   }
 
-  const FATAL_POPUP_TEXT_RE = /データの?不整合|タイトル(?:画面)?へ戻ります|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|再ログイン|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|其他设备登录|其他裝置登入|メンテナンス中|认证失败|認證失敗|認証失敗|認証エラー/i;
+  const FATAL_POPUP_TEXT_RE = /データの?不整合|タイトル(?:画面)?へ(?:戻ります|遷移します)|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|再ログイン|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|其他设备登录|其他裝置登入|メンテナンス中|认证失败|認證失敗|認証失敗|認証エラー/i;
 
   function collectNodeText(n) {
     let text = '';
@@ -271,6 +271,17 @@
   // Only inspect fatal dialogs. Clicking them may destroy the frame before the host receives the result.
   function detectFatalTitlePopup(core) {
     if (!core?.ready || !core.scene) return null;
+    // Some builds use a full-screen error layer instead of a Popup component.
+    const layers = walkSceneComponents(core.scene, (name,c,node) =>
+      /Error|Dialog|MessageBox|Alert|System|Modal|Overlay/i.test(name) && c.enabled !== false && node.activeInHierarchy !== false);
+    for (const {node} of layers) {
+      const labels = walkSceneComponents(node, (_, c, n) =>
+        n.activeInHierarchy !== false && typeof c.string === 'string');
+      const text = labels.map(x => x.comp.string).join('').replace(/<[^>]*>|\s+/g, '');
+      if (/データの?不整合|数据不一致|數據不一致|資料不一致|タイトル(?:画面)?へ(?:戻ります|遷移します)/.test(text)) {
+        return { kind: 'desync', text: '游戏提示数据不一致，需返回标题。已停止，请手动重新进入并核对战况' };
+      }
+    }
     const EHT = req('ErrorHandlingType') || {
       NON: 0, POPUP: 1, TITLE: 2, RETRY: 3, MAINTENANCE: 4,
       AUTO_CLOSE_POPUP: 5, RETRY_OR_RELOAD_USER_DATA: 6, RELOAD: 7,
@@ -1304,7 +1315,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14',
+      bridgeVersion: '3.0.0-tw.14.wiki1',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -3949,6 +3960,33 @@
     return typeof session.canResume === 'function' && session.canResume() === false;
   }
 
+  function isClientLoading() {
+    try {
+      const LoadingUtils = req('LoadingUtils');
+      if (!LoadingUtils) return false;
+      if (typeof LoadingUtils.isLoading === 'function' && LoadingUtils.isLoading() === true) return true;
+      if (typeof LoadingUtils._loadingCount === 'number' && LoadingUtils._loadingCount > 0) return true;
+      if (typeof LoadingUtils.loadingCount === 'number' && LoadingUtils.loadingCount > 0) return true;
+    } catch {}
+    return false;
+  }
+
+  let lastRaidLobbyLandAt = 0;
+
+  async function waitRaidLobbySettled() {
+    if (lastRaidLobbyLandAt > 0) {
+      const remain = 1500 - (Date.now() - lastRaidLobbyLandAt);
+      lastRaidLobbyLandAt = 0;
+      if (remain > 0 && !stopRequested) {
+        await sleep(remain);
+      }
+    }
+    const deadline = Date.now() + 5000;
+    while (!stopRequested && isClientLoading() && Date.now() < deadline) {
+      await sleep(250);
+    }
+  }
+
   const raidRewardPopup = /AchieveUserListPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|UserLevelUpPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|ReleaseNewAreaPopup|BattleFriendRequestPopup|FriendRequestPopup|RandomReceiveListPopup|ReceiveItemListPopup|ReceiveListPopup/i;
 
   async function pollRaidExit(core, place, options, exit) {
@@ -3996,9 +4034,10 @@
     if (place.key !== 'BATTLE') {
       const roots = core.SceneConst.ROOT_NAME;
       const lobby = place.key === roots.RAID || (options.isEventRaid && place.key === roots.EVENT);
-      if (!lobby || !raidSessionReleased(core) || result) return waiting;
+      if (!lobby || !raidSessionReleased(core) || result || isClientLoading()) return waiting;
       const outcome = exit.outcome;
       raidExit = null;
+      lastRaidLobbyLandAt = Date.now();
       refreshGlobalHeader();
       return outcome;
     }
@@ -4020,14 +4059,27 @@
   async function suspendRaidOnce(exit, battleType, stageModel, isEvent, outcome) {
     const epoch = stopEpoch;
     if (stopRequested || exit.leaving) return { state: 'settling' };
+    const live = getCore();
+    assertRaidPage(live);
+    if (live.sceneMgr?.isDuringTransition?.() || getCurrentPlace(live).key !== 'BATTLE' ||
+        raidSessionReleased(live) || isClientLoading() || countOpenPopups(live).some(x => /BattleEndResult$/.test(x.name))) {
+      return {state:'settling'};
+    }
     const service = req('BattleServiceLogic');
     if (typeof service?.suspendRaidBattle !== 'function') throw new Error('无法确认 RAID 切后台功能');
     exit.leaving = true;
     const response = await withTimeout(new Promise(resolve => service.suspendRaidBattle(battleType, resolve)), 15000, 'RAID 切后台');
-    if (response === false || response?.errStatus) throw new Error('RAID 切后台未成功');
+    if (response === false || response?.errStatus || response?.error || response?.ok === false) {
+      throw new Error('RAID 切后台未成功');
+    }
     if (stopRequested || epoch !== stopEpoch) return { state: 'settling' };
     const current = getCore();
     assertRaidPage(current);
+    // If the boss died while suspending and BattleEndResult appeared, let pollRaidExit handle it cleanly.
+    if (countOpenPopups(current).some(x => /BattleEndResult$/.test(x.name))) {
+      exit.leaving = false;
+      return { state: 'settling' };
+    }
     exit.outcome = outcome;
     if (getCurrentPlace(current).key === 'BATTLE' && !current.sceneMgr.isDuringTransition()) {
       transitionAfterRaidBattle(current, stageModel.stageId, isEvent);
@@ -4150,21 +4202,6 @@
       return { state: 'loading_battle' };
     }
 
-    try {
-      const BattleViewManager = req('BattleViewManager');
-      const fullAuto = getFullAutoBattleParams();
-      if (bSys.autoBattleStatus && bSys.autoBattleStatus.autoBattleType !== fullAuto.autoPlayStatus) {
-        bSys.battleSystemEvents.autoBattleRequestEvent.rise(bSys, {
-          autoBattleType: fullAuto.autoPlayStatus,
-          autoSummonType: fullAuto.autoSummonType,
-          autoBurstType: fullAuto.autoBurstType,
-        });
-      }
-      if (BattleViewManager && BattleViewManager.events && BattleViewManager.events.battleSpeedEvent) {
-        BattleViewManager.events.battleSpeedEvent.rise(undefined, fullAuto.autoPlaySpeed);
-      }
-    } catch {}
-
     const fsmState = bSys.getBattleFsm().getCurrentState();
     const stageModel = loader.getStageModel();
     const battleType = stageModel ? stageModel.battleType : 0;
@@ -4172,6 +4209,22 @@
     const isRaid = battleType === core.GameConst.BATTLE_TYPE.RAID || isEventRaidBattle;
 
     const loseStateKey = BattleConst?.BattleFsm?.State?.lose ?? 'lose';
+    if (fsmState !== loseStateKey && !(raid && raid.leaving)) {
+      try {
+        const BattleViewManager = req('BattleViewManager');
+        const fullAuto = getFullAutoBattleParams();
+        if (bSys.autoBattleStatus && bSys.autoBattleStatus.autoBattleType !== fullAuto.autoPlayStatus) {
+          bSys.battleSystemEvents.autoBattleRequestEvent.rise(bSys, {
+            autoBattleType: fullAuto.autoPlayStatus,
+            autoSummonType: fullAuto.autoSummonType,
+            autoBurstType: fullAuto.autoBurstType,
+          });
+        }
+        if (BattleViewManager && BattleViewManager.events && BattleViewManager.events.battleSpeedEvent) {
+          BattleViewManager.events.battleSpeedEvent.rise(undefined, fullAuto.autoPlaySpeed);
+        }
+      } catch {}
+    }
     const continuePopups = raid ? [] : walkSceneComponents(core.scene, (cname) => /ContinueConfirmPopup|RaidBattleRescueRequestPopup/i.test(cname));
 
     if (raid && !stageModel) return { state: 'loading_battle' };
@@ -4187,6 +4240,16 @@
     }
     if (fsmState === loseStateKey || (!raid && continuePopups.length > 0)) {
       if (raid) {
+        // Wait for any in-flight turn-end sync / wipe animation to settle before sending rescue or suspending.
+        if (isClientLoading()) return { state: 'settling' };
+        const turnFsm = bSys.getTurnActionFsm && bSys.getTurnActionFsm();
+        const tState = turnFsm && typeof turnFsm.getCurrentState === 'function' ? String(turnFsm.getCurrentState() || '') : '';
+        const hasContinuePopup = walkSceneComponents(core.scene, (cname, c, n) =>
+          /ContinueConfirmPopup/i.test(cname) && c.enabled !== false && n.activeInHierarchy !== false).length > 0;
+        if (tState && !/^(commandSelect|idle|wait|end|lose|none|ready)$/i.test(tState) && !hasContinuePopup) {
+          return { state: 'settling' };
+        }
+        let sentRescueNow = false;
         if (options.raidAutoRescue !== false && typeof BattleMenuAction?.sendRescue === 'function' && !raid.rescueSent) {
           raid.rescueSent = true;
           const scope = options.raidRescueScope || 'all';
@@ -4218,7 +4281,13 @@
               'RAID 全灭求援'
             );
             assertRaidPage();
+            sentRescueNow = true;
           }
+        }
+        if (sentRescueNow) {
+          if (stopRequested) return { state: 'settling' };
+          await sleep(300);
+          if (stopRequested) return { state: 'settling' };
         }
         return suspendRaidOnce(raid, battleType, stageModel, isEventRaidBattle,
           { state: 'suspended_wipe', turn: bSys.totalTurnCount || 1 });
@@ -4763,6 +4832,48 @@
    * MODULE 4: Regular & Event RAID Auto-Farm (Fixed v2.1)
    * ============================================================================
    */
+  // Only one attempt per room in a game frame, including the final reward sweep.
+  // A lost receipt is ambiguous: never replay the request against a stale list.
+  const raidClaims = new WeakMap();
+  function assertRaidLobbyReady() {
+    const live = getCore();
+    const fatal = detectFatalTitlePopup(live);
+    if (fatal) throw new Error(fatal.text);
+    const place = getCurrentPlace(live);
+    const session = live.dao?.BattleSession;
+    if (!live.ready || !live.basic || !place.inGame || place.key === 'BATTLE' ||
+        live.sceneMgr?.isDuringTransition?.() || (session && session.canResume?.() !== false)) {
+      throw new Error('RAID 场景或上一场战斗尚未释放，已暂停，请核对战况');
+    }
+  }
+
+  function distinctResults(list) {
+    const unique = new Map();
+    for (const item of list || []) {
+      const cd = item?.raidCd;
+      if (!cd || !['number','string'].includes(typeof cd)) throw new Error('缺少 RAID 房间编号，停止领奖');
+      unique.set(String(cd), item);
+    }
+    return [...unique.values()];
+  }
+
+  async function receiveRaidOnce(service, item) {
+    assertRaidLobbyReady();
+    let seen = raidClaims.get(service);
+    if (!seen) raidClaims.set(service, seen = new Set());
+    const cd = String(item.raidCd);
+    if (seen.has(cd)) throw new Error('RAID 结算列表仍包含已请求的房间，已拦截重复领奖，请核对战果');
+    seen.add(cd);
+    if (seen.size > 512) seen.delete(seen.values().next().value);
+    const receipt = await withTimeout(callCb(service.receiveResult, service, item.raidCd), 12000, '领取已结束的 RAID 报酬');
+    const fatal = detectFatalTitlePopup(getCore());
+    if (fatal) throw new Error(fatal.text);
+    if (!receipt || receipt.errStatus || receipt.error || receipt.ok === false) {
+      throw new Error('未确认 RAID 领奖回执，已停止，不会重复领取');
+    }
+    return receipt;
+  }
+
   async function raidNextStep(options = {}, budgetState = {}) {
     if (stopRequested) return { action: 'stopped' };
     const issue = connectionIssue(getCore());
@@ -4825,6 +4936,13 @@
       return { action: 'blocked', summary: '当前账号等级或主线进度尚未解锁常驻 RAID 功能' };
     }
 
+    // Wait for RaidRescueWindow.onLoad() after battle exit before calling getUserData/getList
+    await waitRaidLobbySettled();
+    if (stopRequested) {
+      return { action: 'stopped', summary: '已按请求停止 RAID 同步' };
+    }
+    assertRaidPage();
+
     // Sync RAID user progress (UserRegularRaids / UserEventRaids)
     if (typeof raidService.getUserData === 'function') {
       try {
@@ -4842,6 +4960,9 @@
     }
 
     // 1) Resume active Raid BattleSession if one is suspended in DAO.BattleSession
+    const syncFatal = detectFatalTitlePopup(getCore());
+    if (syncFatal) throw new Error(syncFatal.text);
+    if (getCurrentPlace(getCore()).key === 'BATTLE') throw new Error('仍处于战斗中，禁止重复恢复 RAID');
     const existingSession = core.dao.BattleSession;
     if (existingSession && typeof existingSession.canResume === 'function' && existingSession.canResume()) {
       const sType = existingSession.getBattleType();
@@ -4865,6 +4986,8 @@
           return { action: 'stopped', summary: '已按请求停止恢复 RAID 战斗' };
         }
 
+        const resumeFatal = detectFatalTitlePopup(getCore());
+        if (resumeFatal) throw new Error(resumeFatal.text);
         if (!resumeRes.errStatus && resumeRes.stageModel) {
           if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
           if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
@@ -4929,6 +5052,7 @@
       return { action: 'stopped', summary: '已按请求停止 RAID 扫描' };
     }
 
+    assertRaidLobbyReady();
     // 3) Configure exact filter format matching `RaidAppearFilterPopup`
     // Filter difficulties against this client's actually supported Raid difficulties (avoids TW "资料无效" on JP-only IDs like 41/60)
     const requestedDiffs = Array.isArray(options.raidDifficulties) && options.raidDifficulties.length > 0
@@ -4992,6 +5116,7 @@
     // This call is a list read. Never extend this retry path to a purchase, reward or entry.
     let listModel;
     try {
+      assertRaidLobbyReady();
       listModel = await withTimeout(callCb(raidService.getList, raidService), 15000, '刷新 RAID 列表');
     } catch (err) {
       if (options.recoverRead && /刷新 RAID 列表.*超时|ERR_NETWORK|ECONNRESET/i.test(err.message) && !detectFatalTitlePopup(getCore())) {
@@ -5003,10 +5128,11 @@
       return { action: 'stopped', summary: '已按请求停止 RAID 扫描' };
     }
 
+    assertRaidLobbyReady();
     // 4) Auto-claim ALL unreceived Raid results first!
     assertRaidPage();
     if (!listModel) throw new Error('未收到 RAID 列表');
-    const unreceived = listModel.unreceivedResultList || [];
+    const unreceived = distinctResults(listModel.unreceivedResultList);
     if (unreceived.length > 0) {
       let claimed = 0;
       let mvpCount = 0;
@@ -5027,7 +5153,7 @@
           };
         }
         assertRaidPage();
-        const recvRes = await withTimeout(callCb(raidService.receiveResult, raidService, item.raidCd), 12000, '领取已结束的 RAID 报酬');
+        const recvRes = await receiveRaidOnce(raidService, item);
         assertRaidPage();
         claimed++;
         const rk = extractRaidRankFromPayload(recvRes, item);
@@ -5177,6 +5303,7 @@
       let remainingBpPotions = Math.max(0, Math.floor(Number(options.raidMaxBpPotions ?? 5)) - (Number(budgetState.bpPotionsUsed) || 0));
 
       for (const room of rescues.slice(0, 5)) {
+        assertRaidLobbyReady();
         if (stopRequested) {
           return withSpent({ action: 'stopped', summary: '已按请求停止 RAID 救援' });
         }
@@ -5212,6 +5339,7 @@
         const stageDetail = await withTimeout(
           new Promise((resolve, reject) => {
             try {
+              assertRaidLobbyReady();
               raidService.getStageData(room.stageId, (model) => resolve(model));
             } catch (err) {
               reject(err);
@@ -5247,6 +5375,7 @@
           new Promise((resolve, reject) => {
             try {
               assertRaidPage();
+              assertRaidLobbyReady();
               raidService.joinBattle(
                 room.raidCd,
                 room.stageId,
@@ -5408,6 +5537,7 @@
       const detailInfo = await withTimeout(
         new Promise((resolve, reject) => {
           try {
+            assertRaidLobbyReady();
             raidService.getStageData(stageId, (model, isEnableAppear) => resolve({ model, isEnableAppear }));
           } catch (err) {
             reject(err);
@@ -5417,6 +5547,7 @@
         '检查自发条件'
       );
 
+      assertRaidLobbyReady();
       const stageDetail = detailInfo && detailInfo.model;
       if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
       if (!stageDetail || detailInfo.isEnableAppear === false || stageDetail.isEnableAppear === false) continue;
@@ -5472,6 +5603,7 @@
         new Promise((resolve, reject) => {
           try {
             assertRaidPage();
+            assertRaidLobbyReady();
             raidService.appearBattle(
               stageId,
               deckChoice.deckId,
@@ -5610,13 +5742,16 @@
     if (!raidService || typeof raidService.getList !== 'function') {
       throw new Error('无法检查 RAID 结算列表');
     }
+    await waitRaidLobbySettled();
+    if (stopRequested) return { action: 'stopped', claimedCount: 0 };
+    assertRaidLobbyReady();
     const listModel = await withTimeout(callCb(raidService.getList, raidService), 15000, '检查待领取 RAID 结算');
     if (stopRequested) {
       return { action: 'stopped', claimedCount: 0 };
     }
     assertRaidPage();
     if (!listModel) throw new Error('未收到 RAID 列表');
-    const unreceived = listModel.unreceivedResultList || [];
+    const unreceived = distinctResults(listModel.unreceivedResultList);
     if (unreceived.length === 0) {
       return { action: 'none', claimedCount: 0 };
     }
@@ -5627,7 +5762,7 @@
     for (const item of unreceived) {
       if (stopRequested) break;
       assertRaidPage();
-      const recvRes = await withTimeout(callCb(raidService.receiveResult, raidService, item.raidCd), 12000, '领取已结束的 RAID 报酬');
+      const recvRes = await receiveRaidOnce(raidService, item);
       assertRaidPage();
       claimed++;
       const rk = extractRaidRankFromPayload(recvRes, item);
@@ -11163,6 +11298,65 @@
     };
   }
 
+  function locateWikiTarget() {
+    const core = getCore();
+    if (!core.ready || !core.scene || !core.basic) throw new Error('请先在此账号进入游戏');
+    const candidates = walkSceneComponents(core.scene, (name, c, node) =>
+      c.enabled !== false && node.activeInHierarchy !== false && node.opacity !== 0 &&
+      /^(?:Simple)?(?:Character|Summon|Equipment)Detail(?:Popup2?|View)$|^Unit(?:Character|Summon|Equipment)FortifyDetailLayer$|^(?:InventoryEquipmentDetailLayer|UnitEquipmentStatusMaxDetailPopup)$/.test(name));
+    // Popups cover the underlying enhancement page. Never guess from a list icon.
+    const top = candidates.filter(x => /Popup/.test(x.name));
+    const targets = new Map();
+    for (const {name,comp} of (top.length ? top : candidates)) {
+      const kind = name.includes('Equipment') ? 'equipment' : name.includes('Summon') ? 'summon' : 'character';
+      const getter = {character:'getCharacterId',summon:'getSummonId',equipment:'getEquipmentId'}[kind];
+      let model = comp._model || comp.basicInformation?._icon?._model || comp._icon?._model;
+      if (kind === 'equipment' && !model) {
+        const cd = comp._equipmentCd || comp._selectedCd;
+        try { if (cd) model = req('EquipmentUtils')?.getEquipment(cd); } catch {}
+      }
+      const id = Number(safeCall(model?.userData, getter, 0) || safeCall(model, getter, 0) ||
+        safeCall(model?.mainMaster, getter, 0));
+      if (Number.isSafeInteger(id) && id > 0) targets.set(kind + ':' + id, {kind,id});
+    }
+    if (targets.size !== 1) throw new Error('请在对应账号单独打开魂友、神器或武器详情后重试');
+    return targets.values().next().value;
+  }
+
+  function weaponPanel(model, isOwnedStats = false) {
+    if (!model) return null;
+    const panel = { isOwnedStats };
+    for (const [key, method] of Object.entries({
+      level:'getLevel', evolution:'getEvolutionCount', hp:'getHp', atk:'getAtkPhysics',
+      matk:'getAtkMagic', def:'getDefPhysics', mdef:'getDefMagic', spd:'getSpd',
+      mind:'getMind', crit:'getCritical', total:'getTotalStatus'
+    })) {
+      const value = safeCall(['level','evolution'].includes(key) ? model.userData : model, method, null);
+      panel[key] = value != null && Number.isFinite(Number(value)) ? Number(value) : null;
+    }
+    return panel;
+  }
+
+  function weaponPreview(utils, id, owned) {
+    let max = null;
+    try { max = utils?.getMaxStatusEquipmentModel?.(id); } catch {}
+    const final = weaponPanel(max);
+    const stages = [];
+    if (final?.level > 0) {
+      const cap = safeCall(max.userData, 'getExceedLimit', null);
+      if (cap != null && Number.isInteger(final.evolution) && final.evolution <= 20 && utils.createEquipment) {
+        for (let step = 0; step < final.evolution; step++) {
+          try {
+            const ref = weaponPanel(utils.createEquipment(id, final.level, 1, cap, step));
+            if (ref?.level === final.level && ref.evolution === step) stages.push(ref);
+          } catch {}
+        }
+      }
+      stages.push(final);
+    }
+    return { stats: weaponPanel(owned, true) || final, evolutionStats: stages };
+  }
+
   async function getWikiDetail(kind, id) {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
@@ -11838,29 +12032,7 @@
           eqModel = EquipmentUtils.getEquipment(ownedUe.getEquipmentCd());
         }
       } catch {}
-      let model = eqModel;
-      if (!model) {
-        try {
-          if (EquipmentUtils && typeof EquipmentUtils.getMaxStatusEquipmentModel === 'function') {
-            model = EquipmentUtils.getMaxStatusEquipmentModel(numId);
-          }
-        } catch {}
-      }
-
-      const stats = model
-        ? {
-            isOwnedStats: Boolean(eqModel),
-            level: Number(safeCall(model.userData, 'getLevel', 1)),
-            hp: Number(safeCall(model, 'getHp', 0)),
-            atk: Number(safeCall(model, 'getAtkPhysics', 0)),
-            matk: Number(safeCall(model, 'getAtkMagic', 0)),
-            def: Number(safeCall(model, 'getDefPhysics', 0)),
-            mdef: Number(safeCall(model, 'getDefMagic', 0)),
-            spd: Number(safeCall(model, 'getSpd', 0)),
-            mind: Number(safeCall(model, 'getMind', 0)),
-            total: Number(safeCall(model, 'getTotalStatus', 0)),
-          }
-        : null;
+      const { stats, evolutionStats } = weaponPreview(EquipmentUtils, numId, eqModel);
 
       const skills = [];
       const addEqSkill = (kindLabel, ab) => {
@@ -11912,7 +12084,7 @@
         attr: ATTR_NAMES[attrCode] || '无',
         weaponLabel: WEAPON_TYPE_LABELS[safeCall(mm, 'getWeaponType', 0)] || '',
         owned: Boolean(eqModel),
-        stats,
+        stats, evolutionStats,
         description: safeCall(mm, 'getDescription', '') || safeCall(mm, 'getText', ''),
         skills,
         profiles: [],
@@ -15103,7 +15275,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14',
+      version: '3.0.0-tw.14.wiki1',
     getSnapshot,
     requestStop,
     clearStop,
@@ -15153,6 +15325,7 @@
     skipScoreAttackStage,
     scoreAttackNextStep,
     getWikiData,
+    locateWikiTarget,
     getWikiDetail,
     searchWikiByEffect,
     findWikiDrops,

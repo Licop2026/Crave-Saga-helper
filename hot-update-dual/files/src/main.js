@@ -1913,7 +1913,7 @@ async function applyProxyToAllActiveSessions(announce = true, affected = ALL_SLO
     if (sid === 1 || configuredPartitions.has(part) || slots[sid].view || count >= sid) {
       const shouldAnnounce = announce && !announcedRegions.has(rg);
       if (shouldAnnounce) announcedRegions.add(rg);
-      await applyProxyToSingleSession(session.fromPartition(part), rg, shouldAnnounce);
+      await applyProxyToSingleSession(gameSession(part), rg, shouldAnnounce);
     }
   }
 }
@@ -2301,7 +2301,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.wiki1")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -2320,7 +2320,7 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -2590,6 +2590,12 @@ async function pollEngineState() {
   pushState();
 }
 
+// Keep persistent login partitions, but avoid a second HTTP disk cache
+// alongside the managed resource store. Set on first use of each partition.
+function gameSession(partition) {
+  return session.fromPartition(partition, { cache: false });
+}
+
 async function ensureSlotViewCreated(slotId) {
   const ctx = slots[slotId];
   const targetPartition = getSlotPartition(slotId);
@@ -2600,7 +2606,7 @@ async function ensureSlotViewCreated(slotId) {
     return ctx.view;
   }
 
-  const slotSession = session.fromPartition(targetPartition);
+  const slotSession = gameSession(targetPartition);
   if (!configuredPartitions.has(targetPartition)) {
     configuredPartitions.add(targetPartition);
     ctx.sessionConfigured = true;
@@ -2611,7 +2617,7 @@ async function ensureSlotViewCreated(slotId) {
         callback({ cancel: true });
         return;
       }
-      if (assetCache && details.method === 'GET') {
+      if (assetCache && !(ctx.bypassAssetsUntil > Date.now()) && details.method === 'GET') {
         const redirectURL = assetCache.getRedirectUrlIfCached(details.url);
         if (redirectURL) {
           callback({ redirectURL });
@@ -2627,7 +2633,7 @@ async function ensureSlotViewCreated(slotId) {
           (!details.webContentsId || details.webContentsId === ctx.view?.webContents.id)) {
         ctx.lastResponse = Date.now();
       }
-      if (assetCache && details.method === 'GET' && details.statusCode === 200) {
+      if (assetCache && !(ctx.bypassAssetsUntil > Date.now()) && details.webContentsId > 0 && details.method === 'GET' && details.statusCode === 200) {
         assetCache.recordCompletedAsset(details.url, slotSession);
       }
     });
@@ -3894,6 +3900,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
   let battlesDone = 0;
   let resultsClaimed = 0;
   let emptyWaitStreak = 0;
+  let pendingClaims = 0;
   let phase = '检查游戏入口';
   let lastBattleCategory = opts.raidCategory || 'auto';
   let loggedFallbackTip = false;
@@ -3999,6 +4006,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       }
 
       if (step.action === 'claimed_results') {
+        pendingClaims = 0;
         resultsClaimed += step.claimedCount || 0;
         sessionRep.claimedResults += step.claimedCount || 0;
         sessionRep.mvpCount += step.mvpCount || 0;
@@ -4012,8 +4020,10 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         continue;
       }
 
+      if (step.action !== 'retry_claim') pendingClaims = 0;
       if (step.action === 'retry_claim') {
-        await interruptibleSleep(slotId, 350);
+        if (++pendingClaims >= 4) throw new Error('RAID 待领奖标记与列表连续不一致，请手动核对结算');
+        await interruptibleSleep(slotId, 1000 * pendingClaims);
         continue;
       }
 
@@ -4770,7 +4780,7 @@ async function createMainWindow() {
 
   if (!updater) {
     updater = createUpdater({
-      getNetworkSession: () => session.fromPartition(getSlotPartition(1)),
+      getNetworkSession: () => gameSession(getSlotPartition(1)),
       canSafelyRestart: () => {
         const reason = getActiveRunOrSettlementBlockReason();
         return reason ? { ok: false, reason } : { ok: true };
@@ -5405,7 +5415,7 @@ function getSlotBusyBlockReason(slotId, actionLabel = '刷新画面') {
   return '';
 }
 
-ipcMain.handle('helper:reload-game', async (_event, slotId) => {
+ipcMain.handle('helper:reload-game', async (_event, slotId, bypassCache = false) => {
   const target = normalizeSlotId(slotId);
   const busyReason = getSlotBusyBlockReason(target, '刷新游戏窗口');
   if (busyReason) {
@@ -5417,15 +5427,19 @@ ipcMain.handle('helper:reload-game', async (_event, slotId) => {
     return withConnectionChange([target], async () => {
       const rg = getSlotRegion(target);
       if (getRegionProxyConfig(rg).mode === 'auto') {
-        await applyProxyToSingleSession(session.fromPartition(getSlotPartition(target)), rg, false);
+        await applyProxyToSingleSession(gameSession(getSlotPartition(target)), rg, false);
       }
       addLog('info', '正在刷新游戏窗口…', target);
       if (slots[target].view !== v || v.webContents.isDestroyed()) return false;
-      v.webContents.reload();
+      slots[target].bypassAssetsUntil = bypassCache ? Date.now() + 300000 : 0;
+      if (bypassCache) {
+        addLog('info', '当前账号将在 5 分钟内绕过资源缓存，普通刷新可提前恢复', target);
+        v.webContents.reloadIgnoringCache();
+      } else v.webContents.reload();
       return true;
     });
   }
-  return true;
+  return !v && bypassCache ? {ok:false,error:'游戏窗口尚未打开'} : true;
 });
 
 ipcMain.handle('helper:go-dmm-entry', (_event, slotId) => {
@@ -5462,7 +5476,7 @@ ipcMain.handle('helper:logout-relogin', async (_event, slotId, edition) => {
   if (busy) return { ok: false, blocked: true, error: busy };
   return withConnectionChange([target], async () => {
     try {
-      const slotSession = session.fromPartition(getSlotPartition(target));
+      const slotSession = gameSession(getSlotPartition(target));
       await slotSession.clearStorageData({
         storages: ['cookies', 'localstorage', 'sessionstorage', 'indexdb', 'cachestorage'],
       });
@@ -7033,7 +7047,7 @@ ipcMain.handle('helper:preload-assets', async (_event, scope, slotId) => {
       urls: manifestInfo.urls,
       scope: manifestInfo.scope,
       hostUrl: manifestInfo.hostUrl || '',
-      getSession: () => session.fromPartition(getSlotPartition(target)),
+      getSession: () => gameSession(getSlotPartition(target)),
     });
   } catch (err) {
     const msg = (err && err.message) || String(err);
@@ -7506,6 +7520,18 @@ ipcMain.handle('wiki:get-notice-detail', async (_event, slotId, noticeId, fallba
     return { ok: true, detail: out };
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle('wiki:locate', async (_event, slotId) => {
+  const slot = normalizeSlotId(slotId);
+  try {
+    const target = await execInEngine(slot, 'window.__CS_HELPER__.locateWikiTarget()');
+    if (!['character','summon','equipment'].includes(target?.kind) ||
+        !Number.isSafeInteger(target.id) || target.id <= 0) throw new Error('未找到当前详情');
+    return { ok: true, target: {kind: target.kind, id: target.id} };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
   }
 });
 

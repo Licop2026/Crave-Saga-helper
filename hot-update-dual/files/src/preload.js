@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('helperApi', {
   setSlotEdition: (slotId, editionId) => ipcRenderer.invoke('helper:set-slot-edition', slotId, editionId),
   closeSlot2: () => ipcRenderer.invoke('helper:close-slot2'),
   closeSlot: (slotId) => ipcRenderer.invoke('helper:close-slot', slotId),
-  reloadGame: (slotId) => ipcRenderer.invoke('helper:reload-game', slotId),
+  reloadGame: (slotId, bypassCache = false) => ipcRenderer.invoke('helper:reload-game', slotId, bypassCache),
   goDmmEntry: (slotId) => ipcRenderer.invoke('helper:go-dmm-entry', slotId),
   goDmmLogin: (slotId) => ipcRenderer.invoke('helper:go-dmm-login', slotId),
   logoutRelogin: (slotId, edition) => ipcRenderer.invoke('helper:logout-relogin', slotId, edition),

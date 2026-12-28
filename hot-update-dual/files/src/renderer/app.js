@@ -2287,6 +2287,13 @@ $('btn-asset-open').addEventListener('click', async (event) => {
     button.disabled = false;
   }
 });
+$('btn-cache-reload').addEventListener('click', async () => {
+  if (!window.confirm('刷新当前账号并绕过资源缓存 5 分钟？将中断当前页面，不会删除缓存或登录数据。')) return;
+  try {
+    const result = await window.helperApi.reloadGame(undefined, true);
+    if (!result || result.ok === false) throw new Error(result?.error || '游戏窗口未就绪');
+  } catch (err) { window.alert(err.message || String(err)); }
+});
 $('btn-asset-clear').addEventListener('click', async () => {
   const res = await window.helperApi.clearAssetCache();
   if (res && !res.ok && res.error) {

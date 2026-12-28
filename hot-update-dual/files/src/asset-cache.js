@@ -93,26 +93,35 @@ function isCacheableStaticAssetUrl(rawUrl) {
   const pathname = u.pathname || '';
   if (!STATIC_EXT_RE.test(pathname)) return false;
   if (EXCLUDED_PATH_RE.test(pathname)) return false;
+  // Master tables and boot code have stable URLs across client updates.
+  // Only immutable media or explicit asset revisions may survive a restart.
+  if (/\.(?:js|wasm|css)$/i.test(pathname) || /\/(?:bin|master|config|settings|src)\//i.test(pathname)) return false;
+  if (/[?&](?:token|authorization|signature|x-amz-signature)=/i.test(u.search)) return false;
+  if (/[/_.-][a-f0-9]{16,64}\.[a-z0-9]+$/i.test(pathname)) return true;
+  if (/\.(json|bin|plist)$/i.test(pathname)) return false;
+  return /\/v?\d+\.\d+\.\d+\//i.test(pathname) ||
+    [...u.searchParams].some(([k,v]) => /^(v|ver|version|hash|rev|md5|sha|build|_v)$/i.test(k) && v.length);
+}
+
+function normalizeCacheKey(rawUrl) {
+  const u = new URL(rawUrl);
+  // Preserve every query parameter. Prior releases discarded unknown revisions.
+  // Unchanged content-addressed URLs retain their existing file names.
+  return u.search ? 'revision:2:' + u.origin + u.pathname + u.search : u.origin + u.pathname;
+}
+
+function usablePayload(rawUrl, buf, type) {
+  if (!buf.length || buf.length > MAX_SINGLE_FILE_BYTES || /html|javascript/i.test(type)) return false;
+  if (/^\s*<(?:!doctype|html|head|body)\b/i.test(buf.toString('utf8', 0, 128))) return false;
+  if (/\.json$/i.test(new URL(rawUrl).pathname)) {
+    try { JSON.parse(buf.toString('utf8')); } catch { return false; }
+  }
   return true;
 }
 
-const VERSION_QUERY_KEYS = new Set(['v', 'ver', 'version', 'hash', 'rev', 'md5', 'sha', 'build']);
-
-function normalizeCacheKey(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    const kept = [];
-    for (const [k, v] of u.searchParams.entries()) {
-      const lk = k.toLowerCase();
-      if (VERSION_QUERY_KEYS.has(lk) && v) {
-        kept.push(`${lk}=${v}`);
-      }
-    }
-    kept.sort();
-    return kept.length ? `${u.origin}${u.pathname}?${kept.join('&')}` : `${u.origin}${u.pathname}`;
-  } catch {
-    return String(rawUrl || '');
-  }
+function fetchAsset(url, session, signal) {
+  const opts = { method: 'GET', cache: 'no-store', signal };
+  return session?.fetch ? session.fetch(url, opts) : net.fetch(url, opts);
 }
 
 const CUSTOM_DIR = '神绊双服助手-asset-cache';
@@ -254,28 +263,26 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
     };
   }
 
-  function hasCached(rawUrl) {
-    const { binPath, metaPath } = getEntryPaths(rawUrl);
+  function readCached(rawUrl, metadataOnly = false) {
+    const { dir, binPath, metaPath } = getEntryPaths(rawUrl);
     try {
-      return isDir(path.dirname(binPath)) && isFile(binPath) && isFile(metaPath);
-    } catch { return false; }
+      if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(metaPath).isFile()) return null;
+      const st = fs.lstatSync(binPath);
+      if (!st.isFile() || !st.size || st.size > MAX_SINGLE_FILE_BYTES) return null;
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (meta?.size !== st.size || /html|javascript/i.test(meta.contentType)) return null;
+      if (metadataOnly) return meta;
+      const buf = fs.readFileSync(binPath);
+      return usablePayload(rawUrl, buf, meta.contentType) ? { buf, meta } : null;
+    } catch { return null; }
   }
 
-  function readCached(rawUrl) {
-    const { binPath, metaPath } = getEntryPaths(rawUrl);
-    try {
-      if (!hasCached(rawUrl)) return null;
-      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-      const buf = fs.readFileSync(binPath);
-      if (!meta || !Buffer.isBuffer(buf)) return null;
-      return { buf, meta };
-    } catch {
-      return null;
-    }
+  function hasCached(rawUrl) {
+    return Boolean(readCached(rawUrl, true));
   }
 
   function writeCached(rawUrl, buf, contentType) {
-    if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.length > MAX_SINGLE_FILE_BYTES) return false;
+    if (!Buffer.isBuffer(buf) || !usablePayload(rawUrl, buf, contentType)) return false;
     const { dir, binPath, metaPath } = getEntryPaths(rawUrl);
     const existed = fs.existsSync(binPath);
     let prevSize = 0;
@@ -344,7 +351,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
           res.end();
           return;
         }
-        const cached = readCached(targetUrl);
+        const cached = takeHit(normalizeCacheKey(targetUrl)) || readCached(targetUrl);
         if (!cached) {
           res.writeHead(404);
           res.end();
@@ -358,7 +365,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
           'Content-Length': String(cached.buf.length),
           'Access-Control-Allow-Origin': '*',
           'Cross-Origin-Resource-Policy': 'cross-origin',
-          'Cache-Control': 'public, max-age=31536000',
+          'Cache-Control': 'no-store',
           'X-CS-Asset-Cache': 'HIT',
         });
         res.end(cached.buf);
@@ -392,9 +399,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 15000);
         try {
-          const opts = { method: 'GET', signal: ctrl.signal };
-          if (job.session) opts.session = job.session;
-          const res = await net.fetch(job.url, opts);
+          const res = await fetchAsset(job.url, job.session, ctrl.signal);
           if (gen === cacheGeneration && res && res.ok && res.status === 200) {
             const buf = Buffer.from(await res.arrayBuffer());
             const ct = res.headers.get('content-type') || guessContentType(new URL(job.url).pathname);
@@ -414,11 +419,35 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
     }
   }
 
+  const handoff = new Map();
+  let handoffBytes = 0;
+  function takeHit(key) {
+    const hit = handoff.get(key);
+    if (hit) {
+      clearTimeout(hit.timer);
+      handoff.delete(key);
+      handoffBytes -= hit.buf.length;
+    }
+    return hit;
+  }
+
   function getRedirectUrlIfCached(rawUrl) {
     const enabled = typeof isEnabled === 'function' ? Boolean(isEnabled()) : true;
     if (changing || locationError || !enabled || !localPort) return null;
     if (!isCacheableStaticAssetUrl(rawUrl)) return null;
-    if (!hasCached(rawUrl)) return null;
+    const hit = readCached(rawUrl);
+    if (!hit) return null;
+    // Keep a bounded handoff across the redirect, even if the directory changes.
+    const key = normalizeCacheKey(rawUrl);
+    if (!handoff.has(key)) {
+      while (handoff.size && handoffBytes + hit.buf.length > 32 * 1024 * 1024) {
+        takeHit(handoff.keys().next().value);
+      }
+      handoff.set(key, hit);
+      handoffBytes += hit.buf.length;
+      hit.timer = setTimeout(() => takeHit(key), 5000);
+      hit.timer.unref?.();
+    }
     return `http://127.0.0.1:${localPort}/a?t=${serverToken}&u=${encodeURIComponent(rawUrl)}`;
   }
 
@@ -448,18 +477,47 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
     emit(true);
   }
 
+  // Yield after every shard instead of blocking the Electron UI on 60k+ entries.
+  async function scanAtStartup() {
+    const generation = cacheGeneration;
+    const root = cacheRoot;
+    let count = 0, bytes = 0;
+    try {
+      if (!fs.existsSync(root)) return;
+      for (const shard of await fs.promises.readdir(root, { withFileTypes: true })) {
+        if (generation !== cacheGeneration) return;
+        if (!shard.isDirectory() || !/^[a-f0-9]{2}$/.test(shard.name)) continue;
+        const dir = path.join(root, shard.name);
+        const names = new Set((await fs.promises.readdir(dir, {withFileTypes:true})).filter(f=>f.isFile()).map(f=>f.name));
+        for (const name of names) {
+          if (!/^[a-f0-9]{64}\.bin$/.test(name) || !names.has(name.slice(0,-4)+'.json')) continue;
+          try { bytes += fs.statSync(path.join(dir,name)).size; count++; } catch {}
+        }
+      }
+    } catch {} finally {
+      if (generation === cacheGeneration) {
+        Object.assign(stats, {fileCount:count,totalBytes:bytes,scanned:true});
+        emit(true);
+      }
+    }
+  }
+
   function setStatusText(text) {
     preload.text = String(text || '');
     emit(true);
   }
 
-  function startPreload({ urls, scope = 'raid', hostUrl = '', getSession }) {
+  async function startPreload({ urls, scope = 'raid', hostUrl = '', getSession }) {
     if (locationError) return { ok: false, error: locationError };
     if (changing || preload.running) {
       return { ok: false, error: '请等待缓存任务结束' };
     }
     if (hostUrl) registerAssetHost(hostUrl);
 
+    preload.running = true;
+    preload.stopping = false;
+    preload.text = '正在检查本地已有资源…';
+    emit(true);
     const cleanUrls = [];
     const seen = new Set();
     for (const u of urls || []) {
@@ -471,6 +529,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
     }
 
     if (cleanUrls.length === 0) {
+      preload.running = false;
       const msg = '未解析到可预下载的游戏资源清单，请先进入游戏主页后重试';
       preload.text = msg;
       emit(true);
@@ -479,7 +538,16 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
 
     const pending = [];
     let already = 0;
+    let inspected = 0;
     for (const u of cleanUrls) {
+      if (++inspected % 120 === 0) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (preload.stopping) {
+          preload.running = preload.stopping = false;
+          setStatusText('已停止检查本地资源');
+          return {ok:true, stopped:true};
+        }
+      }
       if (hasCached(u)) {
         already += 1;
       } else {
@@ -529,9 +597,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
         signal.addEventListener('abort', onParentAbort, { once: true });
 
         try {
-          const opts = { method: 'GET', signal: reqCtrl.signal };
-          if (targetSession) opts.session = targetSession;
-          const res = await net.fetch(url, opts);
+          const res = await fetchAsset(url, targetSession, reqCtrl.signal);
           if (res && res.ok && res.status === 200) {
             const buf = Buffer.from(await res.arrayBuffer());
             const ct = res.headers.get('content-type') || guessContentType(new URL(url).pathname);
@@ -718,7 +784,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
   startLocalCacheServer();
   try { prepareRoot(cacheRoot, cacheRoot !== defaultRoot); }
   catch (err) { locationError = err.message; }
-  const scanTimer = setTimeout(() => { if (!changing) scanDiskStats(); }, 800);
+  const scanTimer = setTimeout(() => { if (!changing) void scanAtStartup(); }, 800);
   // Detect removal even while the game is idle. Don't create a replacement
   // folder on the system disk when a removable volume is missing.
   const diskTimer = setInterval(() => {
@@ -734,6 +800,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
   diskTimer.unref();
 
   function dispose() {
+    cacheGeneration++;
     clearTimeout(scanTimer);
     clearInterval(diskTimer);
     stopPreload();

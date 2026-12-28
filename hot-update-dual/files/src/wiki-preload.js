@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('wikiApi', {
   getSchedule: (slotId) => ipcRenderer.invoke('wiki:get-schedule', slotId),
   getGachaDetail: (slotId, gachaId) => ipcRenderer.invoke('wiki:get-gacha-detail', slotId, gachaId),
   getNoticeDetail: (slotId, noticeId, fallbackUrl) => ipcRenderer.invoke('wiki:get-notice-detail', slotId, noticeId, fallbackUrl),
+  locate: (slotId) => ipcRenderer.invoke('wiki:locate', slotId),
   getDetail: (slotId, kind, id) => ipcRenderer.invoke('wiki:get-detail', slotId, kind, id),
   searchEffect: (slotId, query) => ipcRenderer.invoke('wiki:search-effect', slotId, query),
   findDrops: (slotId, itemType, itemId) => ipcRenderer.invoke('wiki:find-drops', slotId, itemType, itemId),

@@ -2389,6 +2389,43 @@ function closeDetail() {
 
 const detailCache = new Map();
 
+$('btn-wiki-locate').addEventListener('click', async () => {
+  const button = $('btn-wiki-locate');
+  const slot = currentSlot;
+  const seq = detailSeq;
+  button.disabled = true;
+  try {
+    const result = await window.wikiApi.locate(slot);
+    if (slot !== currentSlot || seq !== detailSeq) return;
+    if (!result?.ok) throw new Error(result?.error || '请先打开游戏内详情');
+    const {kind,id} = result.target;
+    detailCache.delete(`${slot}:${kind}:${id}`);
+    $('wiki-status').textContent = `账号 ${slot} · 已定位游戏详情`;
+    await openDetail(kind, id);
+  } catch (err) {
+    if (slot === currentSlot) {
+      $('wiki-status').textContent = '未定位到详情';
+      window.alert(err.message || String(err));
+    }
+  } finally { button.disabled = false; }
+});
+
+function weaponTable(d) {
+  const stages = d.evolutionStats || [];
+  const rows = d.stats?.isOwnedStats ? [d.stats, ...stages] : stages;
+  if (!rows.length) return '<p>游戏未返回武器面板，请刷新后重试。</p>';
+  const labels = {hp:'HP',atk:'物攻',matk:'魔攻',def:'物防',mdef:'魔防',spd:'速度',mind:'回复',crit:'暴击',total:'战力'};
+  const show = n => Number.isFinite(n) ? fmt(n) : '—';
+  const heads = rows.map((r,i) => {
+    const title = r.isOwnedStats ? '当前持有' : i === rows.length-1 ? '满级满进化' : r.evolution ? '进化 '+show(r.evolution) : '初始';
+    return `<th>${title}<br>Lv.${show(r.level)}</th>`;
+  });
+  return `<div class="weapon-scroll"><table class="weapon-stats"><thead><tr><th>属性</th>${heads.join('')}</tr></thead>
+    <tbody>${Object.entries(labels).filter(([key])=>rows.some(r=>Number.isFinite(r[key]))).map(([key,label]) =>
+      '<tr><th>'+label+'</th>'+rows.map(r=>'<td>'+show(r[key])+'</td>').join('')+'</tr>').join('')}</tbody></table></div>
+    ${!stages.length ? '<p>暂未取得满级数据。</p>' : '<small>各进化阶段按满级比较，数值来自游戏内模型。</small>'}`;
+}
+
 async function openDetail(kind, id) {
   const seq = ++detailSeq;
   currentDetail = null;
@@ -2512,7 +2549,9 @@ function renderDetailPanel(d) {
       </div>
     `;
   }
-  if (d.stats) {
+  if (d.kind === 'equipment') {
+    blocks.push(weaponTable(d));
+  } else if (d.stats) {
     const s = d.stats;
     blocks.push(`
       <div>
