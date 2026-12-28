@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('helperApi', {
   openReleases: () => ipcRenderer.invoke('helper:open-releases'),
   preloadAssets: (scope, slotId) => ipcRenderer.invoke('helper:preload-assets', scope, slotId),
   stopPreloadAssets: () => ipcRenderer.invoke('helper:stop-preload-assets'),
+  chooseAssetCache: (reset = false) => ipcRenderer.invoke('helper:choose-asset-cache', reset),
+  openAssetCache: () => ipcRenderer.invoke('helper:open-asset-cache'),
   clearAssetCache: () => ipcRenderer.invoke('helper:clear-asset-cache'),
   onState: (callback) => {
     const listener = (_event, state) => callback(state);

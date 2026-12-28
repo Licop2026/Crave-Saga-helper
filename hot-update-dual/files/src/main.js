@@ -18,7 +18,6 @@ const {
   powerSaveBlocker,
 } = require('electron');
 const crypto = require('crypto');
-const net = require('net');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
@@ -223,10 +222,10 @@ const DEFAULT_CONFIG = {
   twEntryUrl: DEFAULT_ENTRY_URL, // Optional custom EROLABS mirror URL
   raidReconnect: false,
   twAutoEnterGame: true, // Auto-click "开始线上游戏" on logged-in EROLABS game page
-  proxyMode: 'auto', // Legacy/fallback
-  proxyRules: 'http://127.0.0.1:7897',
-  proxyJp: { mode: 'auto', rules: 'http://127.0.0.1:7897' },
-  proxyTw: { mode: 'auto', rules: 'http://127.0.0.1:7897' },
+  proxyMode: 'system', // Legacy/fallback
+  proxyRules: '',
+  proxyJp: { mode: 'system', rules: '' },
+  proxyTw: { mode: 'system', rules: '' },
   assetCacheEnabled: true, // Local persistent static asset cache shared by all accounts
   pureCanvas: true,
   rawPageZoom: 1, // Page zoom factor (0.5 - 1.5) when pureCanvas is false (non-pure mode)
@@ -1224,18 +1223,19 @@ function loadConfig() {
     const merged = {
       ...DEFAULT_CONFIG,
       ...raw,
+      proxyMode: normalizeProxyMode(raw.proxyMode),
       raidReconnect: raw.raidReconnect === true,
       miniMode: false,
       cnApiKey: decryptedKey,
       uiVersion: 24,
       edition: normalizeEditionId(raw.edition || DEFAULT_EDITION),
       proxyJp: {
-        mode: (raw.proxyJp && raw.proxyJp.mode) || raw.proxyMode || 'auto',
-        rules: (raw.proxyJp && typeof raw.proxyJp.rules === 'string' ? raw.proxyJp.rules : raw.proxyRules) || 'http://127.0.0.1:7897',
+        mode: normalizeProxyMode(raw.proxyJp?.mode || raw.proxyMode),
+        rules: (raw.proxyJp && typeof raw.proxyJp.rules === 'string' ? raw.proxyJp.rules : raw.proxyRules) || '',
       },
       proxyTw: {
-        mode: (raw.proxyTw && raw.proxyTw.mode) || raw.proxyMode || 'auto',
-        rules: (raw.proxyTw && typeof raw.proxyTw.rules === 'string' ? raw.proxyTw.rules : raw.proxyRules) || 'http://127.0.0.1:7897',
+        mode: normalizeProxyMode(raw.proxyTw?.mode || raw.proxyMode),
+        rules: (raw.proxyTw && typeof raw.proxyTw.rules === 'string' ? raw.proxyTw.rules : raw.proxyRules) || '',
       },
       slotCount,
       dualMode: slotCount >= 2,
@@ -1805,14 +1805,14 @@ function sanitizeConfigForExport() {
       slotCount: getSlotCount(),
       twEntryUrl: sanitizeUrlForShare(getTwConfiguredEntryUrl()),
       twAutoEnterGame: config.twAutoEnterGame !== false,
-      proxyMode: config.proxyMode || 'auto',
+      proxyMode: normalizeProxyMode(config.proxyMode),
       proxyRules: sanitizeProxyRulesForShare(config.proxyRules || ''),
       proxyJp: {
-        mode: (config.proxyJp && config.proxyJp.mode) || config.proxyMode || 'auto',
+        mode: normalizeProxyMode(config.proxyJp?.mode || config.proxyMode),
         rules: sanitizeProxyRulesForShare((config.proxyJp && typeof config.proxyJp.rules === 'string' ? config.proxyJp.rules : config.proxyRules) || ''),
       },
       proxyTw: {
-        mode: (config.proxyTw && config.proxyTw.mode) || config.proxyMode || 'auto',
+        mode: normalizeProxyMode(config.proxyTw?.mode || config.proxyMode),
         rules: sanitizeProxyRulesForShare((config.proxyTw && typeof config.proxyTw.rules === 'string' ? config.proxyTw.rules : config.proxyRules) || ''),
       },
       assetCacheEnabled: config.assetCacheEnabled !== false,
@@ -1867,36 +1867,16 @@ function cleanUserAgent(ua) {
     .replace(/\s+cravesaga[-_](?:jp|tw)[-_]helper\/[^\s]+/gi, '');
 }
 
-function probeLocalPort(port, timeoutMs = 220) {
-  return new Promise((resolve) => {
-    const sock = new net.Socket();
-    let done = false;
-    const finish = (ok) => {
-      if (done) return;
-      done = true;
-      sock.destroy();
-      resolve(ok);
-    };
-    sock.setTimeout(timeoutMs);
-    sock.once('connect', () => finish(true));
-    sock.once('timeout', () => finish(false));
-    sock.once('error', () => finish(false));
-    sock.connect(port, '127.0.0.1');
-  });
-}
-
-async function detectLocalProxyPort() {
-  for (const port of [7897, 7890, 10809, 6152, 1087, 10808]) {
-    if (await probeLocalPort(port)) return port;
-  }
-  return null;
+// Legacy 'auto' follows the OS too. Never look for local proxy listeners.
+function normalizeProxyMode(mode) {
+  return mode === 'direct' || mode === 'custom' ? mode : 'system';
 }
 
 function getRegionProxyConfig(regionGroup) {
   const rg = regionGroup === 'jp' ? 'jp' : 'tw';
   const cfg = rg === 'jp' ? config.proxyJp : config.proxyTw;
   return {
-    mode: (cfg && cfg.mode) || config.proxyMode || 'auto',
+    mode: normalizeProxyMode(cfg?.mode || config.proxyMode),
     rules: (cfg && typeof cfg.rules === 'string' ? cfg.rules : config.proxyRules) || '',
   };
 }
@@ -1905,7 +1885,6 @@ async function applyProxyToSingleSession(targetSession, regionGroup = 'tw', anno
   const rg = regionGroup === 'jp' ? 'jp' : 'tw';
   const rgLabel = rg === 'jp' ? '日服' : '台服';
   const { mode, rules } = getRegionProxyConfig(rg);
-  const probeUrl = rg === 'jp' ? EDITIONS.jp_r18.entryUrl : EDITIONS.tw_com.entryUrl;
 
   if (mode === 'direct') {
     await targetSession.setProxy({ mode: 'direct' });
@@ -1920,26 +1899,7 @@ async function applyProxyToSingleSession(targetSession, regionGroup = 'tw', anno
     if (announce) addLog('info', `${rgLabel}自定义代理已启用：${sanitizeProxyRulesForShare(rules.trim())}`);
     return;
   }
-  if (mode === 'auto') {
-    await targetSession.setProxy({ mode: 'system' });
-    const resolved = await targetSession.resolveProxy(probeUrl).catch(() => 'DIRECT');
-    if (resolved && resolved !== 'DIRECT') {
-      if (announce) addLog('info', `${rgLabel}已跟随系统代理 (${resolved})`);
-      return;
-    }
-    const localPort = await detectLocalProxyPort();
-    if (localPort) {
-      const rule = `http://127.0.0.1:${localPort}`;
-      await targetSession.setProxy({
-        proxyRules: rule,
-        proxyBypassRules: 'localhost,127.0.0.1,<local>',
-      });
-      if (announce) addLog('success', `${rgLabel}已自动识别并接入本地代理：${rule}`);
-      return;
-    }
-    if (announce) addLog('info', `${rgLabel}网络模式：智能自动（未检测到本地 7897/7890 端口，走系统/TUN 路由）`);
-    return;
-  }
+
   await targetSession.setProxy({ mode: 'system' });
   if (announce) addLog('info', `${rgLabel}网络模式：跟随系统代理 / TUN`);
 }
@@ -4822,6 +4782,14 @@ async function createMainWindow() {
 
   if (!assetCache) {
     assetCache = createAssetCacheManager({
+      location: config.assetCacheDirectory,
+      saveLocation(directory) {
+        const previous = config.assetCacheDirectory;
+        config.assetCacheDirectory = directory;
+        if (saveConfig()) return true;
+        config.assetCacheDirectory = previous;
+        return false;
+      },
       isEnabled: () => config.assetCacheEnabled !== false,
       onStateChange: () => pushState(),
       onLog: (level, text) => addLog(level, text),
@@ -4879,7 +4847,8 @@ ipcMain.handle('helper:update-config', (_event, patch) => {
   } else if (typeof patch.cnApiKey === 'string' && patch.cnApiKey.trim()) {
     config.cnApiKey = patch.cnApiKey.trim();
   }
-  for (const k of ['proxyMode', 'proxyRules', 'assetCacheEnabled', 'pureCanvas', 'twAutoEnterGame', 'activeTab', 'theme', 'cnPatchEnabled', 'cnProvider', 'cnApiBaseUrl', 'cnApiModel', 'humanizedDelay', 'desktopNotifyEnabled', 'autoGuardEnabled', 'autoGuardIntervalMin', 'autoGuardExpedition', 'autoGuardDailyAp', 'autoGuardRaidRp']) {
+  if ('proxyMode' in patch) config.proxyMode = normalizeProxyMode(patch.proxyMode);
+  for (const k of ['proxyRules', 'assetCacheEnabled', 'pureCanvas', 'twAutoEnterGame', 'activeTab', 'theme', 'cnPatchEnabled', 'cnProvider', 'cnApiBaseUrl', 'cnApiModel', 'humanizedDelay', 'desktopNotifyEnabled', 'autoGuardEnabled', 'autoGuardIntervalMin', 'autoGuardExpedition', 'autoGuardDailyAp', 'autoGuardRaidRp']) {
     if (k in patch) config[k] = k === 'assetCacheEnabled' ? Boolean(patch[k]) : patch[k];
   }
   if (typeof patch.raidReconnect === 'boolean') {
@@ -4956,16 +4925,16 @@ ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
     let willChangeTw = false;
     let willChangeEntry = false;
     if (proxyConfig.proxyJp && typeof proxyConfig.proxyJp === 'object') {
-      const nextMode = proxyConfig.proxyJp.mode || prevJp.mode || 'auto';
+      const nextMode = normalizeProxyMode(proxyConfig.proxyJp.mode || prevJp.mode);
       const nextRules = typeof proxyConfig.proxyJp.rules === 'string' ? proxyConfig.proxyJp.rules.trim() : (prevJp.rules || '');
       if (prevJp.mode !== nextMode || (prevJp.rules || '') !== nextRules) willChangeJp = true;
     }
     if (proxyConfig.proxyTw && typeof proxyConfig.proxyTw === 'object') {
-      const nextMode = proxyConfig.proxyTw.mode || prevTw.mode || 'auto';
+      const nextMode = normalizeProxyMode(proxyConfig.proxyTw.mode || prevTw.mode);
       const nextRules = typeof proxyConfig.proxyTw.rules === 'string' ? proxyConfig.proxyTw.rules.trim() : (prevTw.rules || '');
       if (prevTw.mode !== nextMode || (prevTw.rules || '') !== nextRules) willChangeTw = true;
     }
-    if (proxyConfig.proxyMode && proxyConfig.proxyMode !== config.proxyMode) {
+    if (proxyConfig.proxyMode && normalizeProxyMode(proxyConfig.proxyMode) !== config.proxyMode) {
       willChangeJp = true;
       willChangeTw = true;
     }
@@ -4998,7 +4967,7 @@ ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
     if (proxyConfig.proxyJp && typeof proxyConfig.proxyJp === 'object') {
       const prevJp = config.proxyJp || {};
       const nextJp = {
-        mode: proxyConfig.proxyJp.mode || prevJp.mode || 'auto',
+        mode: normalizeProxyMode(proxyConfig.proxyJp.mode || prevJp.mode),
         rules: typeof proxyConfig.proxyJp.rules === 'string' ? proxyConfig.proxyJp.rules.trim() : (prevJp.rules || ''),
       };
       if (prevJp.mode !== nextJp.mode || (prevJp.rules || '') !== nextJp.rules) jpProxyChanged = true;
@@ -5007,15 +4976,15 @@ ipcMain.handle('helper:apply-proxy', async (_event, proxyConfig) => {
     if (proxyConfig.proxyTw && typeof proxyConfig.proxyTw === 'object') {
       const prevTw = config.proxyTw || {};
       const nextTw = {
-        mode: proxyConfig.proxyTw.mode || prevTw.mode || 'auto',
+        mode: normalizeProxyMode(proxyConfig.proxyTw.mode || prevTw.mode),
         rules: typeof proxyConfig.proxyTw.rules === 'string' ? proxyConfig.proxyTw.rules.trim() : (prevTw.rules || ''),
       };
       if (prevTw.mode !== nextTw.mode || (prevTw.rules || '') !== nextTw.rules) twProxyChanged = true;
       config.proxyTw = nextTw;
     }
     // Backwards compatibility if flat proxyMode/proxyRules passed
-    if (proxyConfig.proxyMode && proxyConfig.proxyMode !== config.proxyMode) {
-      config.proxyMode = proxyConfig.proxyMode;
+    if (proxyConfig.proxyMode && normalizeProxyMode(proxyConfig.proxyMode) !== config.proxyMode) {
+      config.proxyMode = normalizeProxyMode(proxyConfig.proxyMode);
       jpProxyChanged = true;
       twProxyChanged = true;
     }
@@ -5178,17 +5147,17 @@ ipcMain.handle('helper:import-config', async () => {
         nextConfig.twEntryUrl = normalizedTw;
       }
     }
-    if (validProxyModes.includes(s.proxyMode)) nextConfig.proxyMode = s.proxyMode;
+    if (validProxyModes.includes(s.proxyMode)) nextConfig.proxyMode = normalizeProxyMode(s.proxyMode);
     if (typeof s.proxyRules === 'string') nextConfig.proxyRules = s.proxyRules.trim();
     if (s.proxyJp && typeof s.proxyJp === 'object' && !Array.isArray(s.proxyJp)) {
       nextConfig.proxyJp = {
-        mode: validProxyModes.includes(s.proxyJp.mode) ? s.proxyJp.mode : (nextConfig.proxyJp && nextConfig.proxyJp.mode) || 'auto',
+        mode: normalizeProxyMode(validProxyModes.includes(s.proxyJp.mode) ? s.proxyJp.mode : nextConfig.proxyJp?.mode),
         rules: typeof s.proxyJp.rules === 'string' ? s.proxyJp.rules.trim() : ((nextConfig.proxyJp && nextConfig.proxyJp.rules) || ''),
       };
     }
     if (s.proxyTw && typeof s.proxyTw === 'object' && !Array.isArray(s.proxyTw)) {
       nextConfig.proxyTw = {
-        mode: validProxyModes.includes(s.proxyTw.mode) ? s.proxyTw.mode : (nextConfig.proxyTw && nextConfig.proxyTw.mode) || 'auto',
+        mode: normalizeProxyMode(validProxyModes.includes(s.proxyTw.mode) ? s.proxyTw.mode : nextConfig.proxyTw?.mode),
         rules: typeof s.proxyTw.rules === 'string' ? s.proxyTw.rules.trim() : ((nextConfig.proxyTw && nextConfig.proxyTw.rules) || ''),
       };
     }
@@ -5349,12 +5318,12 @@ ipcMain.handle('helper:export-diagnostics', async (_event, slotId) => {
     network: {
       twEntryUrl: sanitizeUrlForShare(getTwConfiguredEntryUrl()),
       twAutoEnterGame: config.twAutoEnterGame !== false,
-      proxyMode: config.proxyMode || 'auto',
+      proxyMode: normalizeProxyMode(config.proxyMode),
       proxyJp: config.proxyJp
-        ? { mode: config.proxyJp.mode || 'auto', rules: sanitizeProxyRulesForShare(config.proxyJp.rules || '') }
+        ? { mode: normalizeProxyMode(config.proxyJp.mode), rules: sanitizeProxyRulesForShare(config.proxyJp.rules || '') }
         : null,
       proxyTw: config.proxyTw
-        ? { mode: config.proxyTw.mode || 'auto', rules: sanitizeProxyRulesForShare(config.proxyTw.rules || '') }
+        ? { mode: normalizeProxyMode(config.proxyTw.mode), rules: sanitizeProxyRulesForShare(config.proxyTw.rules || '') }
         : null,
       slotCount: getSlotCount(),
       assetCacheEnabled: config.assetCacheEnabled !== false,
@@ -7038,6 +7007,7 @@ ipcMain.handle('helper:open-releases', () => {
 
 ipcMain.handle('helper:preload-assets', async (_event, scope, slotId) => {
   if (!assetCache) return { ok: false, error: '资源缓存模块尚未初始化' };
+  if (choosingCacheLocation) return { ok: false, error: '请等待缓存目录切换结束' };
   const preferred = normalizeSlotId(slotId);
   const candidates = [preferred, ...ALL_SLOTS.filter((s) => s !== preferred)];
   let target = preferred;
@@ -7076,6 +7046,52 @@ ipcMain.handle('helper:preload-assets', async (_event, scope, slotId) => {
 ipcMain.handle('helper:stop-preload-assets', () => {
   if (!assetCache) return { ok: true };
   return assetCache.stopPreload();
+});
+
+let choosingCacheLocation = false;
+ipcMain.handle('helper:choose-asset-cache', async (_event, reset) => {
+  if (!assetCache) return { ok: false, error: '资源缓存模块尚未初始化' };
+  if (choosingCacheLocation || assetCache.getPublicState().preload.running) {
+    return { ok: false, error: '请等待缓存任务结束' };
+  }
+  choosingCacheLocation = true;
+  try {
+    let parent = '';
+    if (reset !== true) {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: '选择游戏资源缓存的存放位置',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (result.canceled || !result.filePaths[0]) return { canceled: true };
+      parent = result.filePaths[0];
+    }
+    const target = assetCache.locationFor(parent);
+    if (target === assetCache.cacheRoot) return assetCache.changeLocation(target, false);
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question', title: '游戏资源缓存',
+      message: reset === true ? '恢复默认缓存目录？' : '切换游戏资源缓存目录？',
+      detail: `当前目录：${assetCache.cacheRoot}\n新目录：${target}\n\n迁移会复制并校验资源，成功后删除已迁移的旧缓存。仅切换会保留原目录的文件。两个区服共用此设置。`,
+      buttons: ['迁移并切换', '仅切换', '取消'], defaultId: 1, cancelId: 2,
+    });
+    if (response !== 0 && response !== 1) return { canceled: true };
+    return await assetCache.changeLocation(target, response === 0);
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  } finally {
+    choosingCacheLocation = false;
+  }
+});
+
+ipcMain.handle('helper:open-asset-cache', async () => {
+  const folder = assetCache?.cacheRoot;
+  if (!folder) return { ok: false, error: '资源缓存模块尚未初始化' };
+  try {
+    assetCache.ensureAvailable();
+    const error = await shell.openPath(folder);
+    return error ? { ok: false, error } : { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
 });
 
 ipcMain.handle('helper:clear-asset-cache', () => {

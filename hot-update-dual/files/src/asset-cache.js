@@ -115,8 +115,86 @@ function normalizeCacheKey(rawUrl) {
   }
 }
 
-function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
-  const cacheRoot = path.join(app.getPath('userData'), 'asset-cache');
+const CUSTOM_DIR = '神绊双服助手-asset-cache';
+const OWNER = '.cravesaga-cache-v1';
+const isDir = p => fs.lstatSync(p, { throwIfNoEntry: false })?.isDirectory();
+const isFile = p => fs.lstatSync(p, { throwIfNoEntry: false })?.isFile();
+
+function checkRoot(root, custom) {
+  if (!isDir(root) || (custom && !isFile(path.join(root, OWNER)))) {
+    throw new Error('缓存目录不可用，请检查磁盘连接或重新选择目录');
+  }
+}
+
+function prepareRoot(root, custom, selecting = false) {
+  // Never recreate a missing volume or claim a pre-existing user folder.
+  if (!fs.existsSync(root) && (!custom || selecting)) {
+    fs.mkdirSync(root);
+    if (custom) fs.writeFileSync(path.join(root, OWNER), '1', { flag: 'wx' });
+  }
+  checkRoot(root, custom);
+  const probe = path.join(root, '.write-' + crypto.randomBytes(8).toString('hex'));
+  fs.writeFileSync(probe, '', { flag: 'wx' });
+  fs.unlinkSync(probe);
+}
+
+// Only complete cache pairs are eligible for migration and removal.
+function* entries(root) {
+  for (const shard of fs.readdirSync(root)) {
+    const dir = path.join(root, shard);
+    if (!/^[a-f0-9]{2}$/.test(shard) || !isDir(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^[a-f0-9]{64}\.bin$/.test(name) || !name.startsWith(shard)) continue;
+      const bin = path.join(dir, name);
+      const meta = bin.slice(0, -4) + '.json';
+      if (!isFile(bin) || !isFile(meta)) continue;
+      const size = fs.statSync(bin).size;
+      if (size > MAX_SINGLE_FILE_BYTES || fs.statSync(meta).size > 65536) continue;
+      yield { shard, bin, meta, size };
+    }
+  }
+}
+
+function ownedPair(entry) {
+  let data;
+  try { data = JSON.parse(fs.readFileSync(entry.meta, 'utf8')); } catch { return false; }
+  return data?.size === entry.size && typeof data.contentType === 'string' && Number.isFinite(data.savedAt);
+}
+
+async function copyPair(entry, target, created) {
+  const dir = path.join(target, entry.shard);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+  if (!isDir(dir)) throw new Error('目标缓存分区不可用');
+  const bin = path.join(dir, path.basename(entry.bin));
+  const meta = path.join(dir, path.basename(entry.meta));
+  if (fs.existsSync(bin) || fs.existsSync(meta)) {
+    // A previous run may already have populated this location. Keep conflicts on both disks.
+    if (!isFile(bin) || !isFile(meta) || fs.statSync(bin).size !== entry.size ||
+        fs.statSync(meta).size > 65536 || !ownedPair({bin,meta,size:entry.size})) return false;
+    return (await fs.promises.readFile(bin)).equals(await fs.promises.readFile(entry.bin));
+  }
+  for (const [src, dest] of [[entry.bin, bin], [entry.meta, meta]]) {
+    const data = await fs.promises.readFile(src);
+    const file = await fs.promises.open(dest, 'wx');
+    created.push(dest);
+    try { await file.writeFile(data); } finally { await file.close(); }
+    if (!(await fs.promises.readFile(dest)).equals(data)) throw new Error('缓存复制校验失败');
+  }
+  return true;
+}
+
+function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, saveLocation }) {
+  const defaultRoot = path.join(app.getPath('userData'), 'asset-cache');
+  let cacheRoot = typeof location === 'string' && path.isAbsolute(location) && path.basename(location) === CUSTOM_DIR
+    ? location : defaultRoot;
+  let changing = false;
+  let locationError = '';
+  function storageError(err) {
+    const message = '缓存不可用，请检查磁盘连接、权限或空间。' + err.message;
+    if (message === locationError) return;
+    locationError = message;
+    emit(true);
+  }
   const serverToken = crypto.randomBytes(12).toString('hex');
   const bgSavingKeys = new Set();
   const bgSaveQueue = [];
@@ -178,13 +256,15 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
 
   function hasCached(rawUrl) {
     const { binPath, metaPath } = getEntryPaths(rawUrl);
-    return fs.existsSync(binPath) && fs.existsSync(metaPath);
+    try {
+      return isDir(path.dirname(binPath)) && isFile(binPath) && isFile(metaPath);
+    } catch { return false; }
   }
 
   function readCached(rawUrl) {
     const { binPath, metaPath } = getEntryPaths(rawUrl);
     try {
-      if (!fs.existsSync(binPath) || !fs.existsSync(metaPath)) return null;
+      if (!hasCached(rawUrl)) return null;
       const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
       const buf = fs.readFileSync(binPath);
       if (!meta || !Buffer.isBuffer(buf)) return null;
@@ -206,7 +286,9 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
     }
 
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      checkRoot(cacheRoot, cacheRoot !== defaultRoot);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+      if (!isDir(dir)) throw new Error('缓存分区不可用');
       const tmpBin = `${binPath}.${process.pid}.${Math.random().toString(16).slice(2, 8)}.tmp`;
       const tmpMeta = `${metaPath}.${process.pid}.${Math.random().toString(16).slice(2, 8)}.tmp`;
       fs.writeFileSync(tmpBin, buf);
@@ -229,7 +311,8 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
         stats.totalBytes = Math.max(0, stats.totalBytes - prevSize + buf.length);
       }
       return true;
-    } catch {
+    } catch (err) {
+      storageError(err);
       return false;
     }
   }
@@ -323,7 +406,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
           // Silently ignore background mirror errors
         } finally {
           clearTimeout(timer);
-          bgSavingKeys.delete(job.key);
+          if (gen === cacheGeneration) bgSavingKeys.delete(job.key);
           bgSaveActive -= 1;
           pumpBackgroundSaves();
         }
@@ -333,7 +416,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
 
   function getRedirectUrlIfCached(rawUrl) {
     const enabled = typeof isEnabled === 'function' ? Boolean(isEnabled()) : true;
-    if (!enabled || !localPort) return null;
+    if (changing || locationError || !enabled || !localPort) return null;
     if (!isCacheableStaticAssetUrl(rawUrl)) return null;
     if (!hasCached(rawUrl)) return null;
     return `http://127.0.0.1:${localPort}/a?t=${serverToken}&u=${encodeURIComponent(rawUrl)}`;
@@ -341,7 +424,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
 
   function recordCompletedAsset(rawUrl, slotSession) {
     const enabled = typeof isEnabled === 'function' ? Boolean(isEnabled()) : true;
-    if (!enabled || preload.running) return;
+    if (changing || locationError || !enabled || preload.running) return;
     if (!isCacheableStaticAssetUrl(rawUrl)) return;
     const key = normalizeCacheKey(rawUrl);
     if (bgSavingKeys.has(key) || hasCached(rawUrl)) return;
@@ -351,37 +434,18 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
     pumpBackgroundSaves();
   }
 
-  function scanDiskStatsAsync() {
-    setTimeout(() => {
-      let count = 0;
-      let bytes = 0;
-      try {
-        if (fs.existsSync(cacheRoot)) {
-          for (const shard of fs.readdirSync(cacheRoot)) {
-            const shardDir = path.join(cacheRoot, shard);
-            let st;
-            try {
-              st = fs.statSync(shardDir);
-            } catch {
-              continue;
-            }
-            if (!st.isDirectory()) continue;
-            for (const name of fs.readdirSync(shardDir)) {
-              if (!name.endsWith('.bin')) continue;
-              try {
-                const fst = fs.statSync(path.join(shardDir, name));
-                count += 1;
-                bytes += fst.size;
-              } catch {}
-            }
-          }
-        }
-      } catch {}
-      stats.fileCount = count;
-      stats.totalBytes = bytes;
-      stats.scanned = true;
-      emit(true);
-    }, 800);
+  function scanDiskStats() {
+    stats.fileCount = stats.totalBytes = 0;
+    try {
+      prepareRoot(cacheRoot, cacheRoot !== defaultRoot);
+      for (const entry of entries(cacheRoot)) {
+        stats.fileCount++;
+        stats.totalBytes += entry.size;
+      }
+      locationError = '';
+    } catch (err) { storageError(err); }
+    stats.scanned = true;
+    emit(true);
   }
 
   function setStatusText(text) {
@@ -390,8 +454,9 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
   }
 
   function startPreload({ urls, scope = 'raid', hostUrl = '', getSession }) {
-    if (preload.running) {
-      return { ok: false, error: '资源预下载正在进行中' };
+    if (locationError) return { ok: false, error: locationError };
+    if (changing || preload.running) {
+      return { ok: false, error: '请等待缓存任务结束' };
     }
     if (hostUrl) registerAssetHost(hostUrl);
 
@@ -537,32 +602,110 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
     return { ok: true };
   }
 
-  function clearCache() {
-    if (preload.running) {
-      return { ok: false, error: '请先停止正在进行的预下载任务再清空缓存' };
+  function cancelSaves() {
+    cacheGeneration++;
+    bgSaveQueue.length = 0;
+    bgSavingKeys.clear();
+  }
+
+  function locationFor(parent) {
+    if (!parent) return defaultRoot;
+    const base = fs.realpathSync(parent);
+    if (fs.existsSync(defaultRoot) && base === fs.realpathSync(defaultRoot)) return defaultRoot;
+    return path.basename(base) === CUSTOM_DIR ? base : path.join(base, CUSTOM_DIR);
+  }
+
+  async function changeLocation(target, migrate) {
+    if (changing || preload.running) return { ok: false, error: '请等待缓存任务结束' };
+    if (target === cacheRoot) {
+      scanDiskStats();
+      return locationError ? { ok: false, error: locationError } : { ok: true, unchanged: true };
     }
+    const source = cacheRoot;
+    const created = [];
+    const moved = [];
+    let skipped = 0;
+    changing = true;
+    cancelSaves();
+    preload.text = migrate ? '正在校验并迁移缓存…' : '正在切换目录…';
+    emit(true);
     try {
-      cacheGeneration += 1;
-      bgSaveQueue.length = 0;
-      bgSavingKeys.clear();
-      fs.rmSync(cacheRoot, { recursive: true, force: true });
-      stats.fileCount = 0;
-      stats.totalBytes = 0;
-      stats.sessionHits = 0;
-      stats.sessionSavedBytes = 0;
-      stats.scanned = true;
+      prepareRoot(target, target !== defaultRoot, true);
+      if (fs.existsSync(source) && fs.realpathSync(source) === fs.realpathSync(target)) {
+        return { ok: true, unchanged: true };
+      }
+      if (migrate) {
+        checkRoot(source, source !== defaultRoot);
+        for (const entry of entries(source)) {
+          if (!ownedPair(entry) || !(await copyPair(entry, target, created))) {
+            skipped++;
+            continue;
+          }
+          moved.push(entry);
+          preload.text = '已校验 ' + moved.length + ' 个资源…';
+          emit();
+        }
+      }
+      checkRoot(target, target !== defaultRoot);
+      if (migrate) checkRoot(source, source !== defaultRoot);
+      if (!saveLocation(target === defaultRoot ? '' : target)) throw new Error('保存缓存路径失败');
+      cacheRoot = target;
+      stats.sessionHits = stats.sessionSavedBytes = 0;
+      // Only remove verified pairs after committing the new path.
+      for (const entry of moved) {
+        try {
+          const dest = path.join(target, entry.shard, path.basename(entry.bin));
+          if (!isDir(path.dirname(entry.bin)) || !isDir(path.dirname(dest)) ||
+              !isFile(dest) || !isFile(dest.slice(0, -4) + '.json') ||
+              !isFile(entry.bin) || !isFile(entry.meta) || fs.statSync(dest).size !== entry.size ||
+              fs.statSync(entry.bin).size !== entry.size) {
+            skipped++;
+            continue;
+          }
+          fs.unlinkSync(entry.bin);
+          fs.unlinkSync(entry.meta);
+        } catch { skipped++; }
+      }
+      return { ok: true, moved: moved.length, skipped };
+    } catch (err) {
+      for (const file of created) {
+        try { fs.unlinkSync(file); } catch {}
+      }
+      return { ok: false, error: err.message };
+    } finally {
+      changing = false;
+      preload.text = '';
+      scanDiskStats();
+    }
+  }
+
+  function clearCache() {
+    if (changing || preload.running) return { ok: false, error: '请等待缓存任务结束' };
+    try {
+      cancelSaves();
+      checkRoot(cacheRoot, cacheRoot !== defaultRoot);
+      for (const entry of entries(cacheRoot)) {
+        if (!ownedPair(entry)) continue;
+        fs.unlinkSync(entry.bin);
+        fs.unlinkSync(entry.meta);
+      }
+      stats.sessionHits = stats.sessionSavedBytes = 0;
       preload.text = '';
       log('info', '已清空本地游戏静态资源缓存');
-      emit(true);
+      scanDiskStats();
       return { ok: true, state: getPublicState() };
     } catch (err) {
-      return { ok: false, error: (err && err.message) || String(err) };
+      scanDiskStats();
+      return { ok: false, error: err.message };
     }
   }
 
   function getPublicState() {
     return {
       enabled: typeof isEnabled === 'function' ? Boolean(isEnabled()) : true,
+      directory: cacheRoot,
+      isDefault: cacheRoot === defaultRoot,
+      changing, locationError,
       fileCount: stats.fileCount,
       totalBytes: stats.totalBytes,
       sessionHits: stats.sessionHits,
@@ -573,9 +716,26 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
   }
 
   startLocalCacheServer();
-  scanDiskStatsAsync();
+  try { prepareRoot(cacheRoot, cacheRoot !== defaultRoot); }
+  catch (err) { locationError = err.message; }
+  const scanTimer = setTimeout(() => { if (!changing) scanDiskStats(); }, 800);
+  // Detect removal even while the game is idle. Don't create a replacement
+  // folder on the system disk when a removable volume is missing.
+  const diskTimer = setInterval(() => {
+    if (changing || cacheRoot === defaultRoot) return;
+    try {
+      checkRoot(cacheRoot, true);
+      fs.accessSync(cacheRoot, fs.constants.W_OK);
+      if (locationError && !preload.running) scanDiskStats();
+    } catch (err) {
+      if (!locationError) storageError(err);
+    }
+  }, 10000);
+  diskTimer.unref();
 
   function dispose() {
+    clearTimeout(scanTimer);
+    clearInterval(diskTimer);
     stopPreload();
     if (localServer) {
       try {
@@ -594,6 +754,12 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog }) {
     startPreload,
     stopPreload,
     clearCache,
+    get cacheRoot() { return cacheRoot; },
+    locationFor, changeLocation,
+    ensureAvailable() {
+      prepareRoot(cacheRoot, cacheRoot !== defaultRoot);
+      if (locationError) scanDiskStats();
+    },
     getPublicState,
     dispose,
   };

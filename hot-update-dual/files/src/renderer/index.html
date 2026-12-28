@@ -300,7 +300,7 @@
             </label>
             <p class="section-desc">对所有账号即时生效，只刷新掉线窗口。核对账号和原房间后继续，无法确认时暂停。每次最多刷新 3 次，每个账号每小时最多 5 次。</p>
           </div>
-          <p class="section-desc">支持<strong>日服 / 台服独立代理分流</strong>：例如日服走日本节点、台服直连或港台节点，各槽位 Cookie 完全隔离。</p>
+          <p class="section-desc">日服和台服默认<strong>跟随系统代理</strong>，不会自动探测本地代理端口。系统 VPN 或 TUN 仍可能影响网络出口。</p>
 
           <div class="proxy-region-box">
             <div class="proxy-region-head">
@@ -310,8 +310,7 @@
               <label>
                 <span>代理模式</span>
                 <select id="proxy-jp-mode">
-                  <option value="auto">智能自动 (系统 / 7897 / 7890)</option>
-                  <option value="system">跟随系统代理 / TUN</option>
+                  <option value="system">跟随系统代理（默认）</option>
                   <option value="custom">自定义代理</option>
                   <option value="direct">直连</option>
                 </select>
@@ -331,8 +330,7 @@
               <label>
                 <span>代理模式</span>
                 <select id="proxy-tw-mode">
-                  <option value="auto">智能自动 (系统 / 7897 / 7890)</option>
-                  <option value="system">跟随系统代理 / TUN</option>
+                  <option value="system">跟随系统代理（默认）</option>
                   <option value="custom">自定义代理</option>
                   <option value="direct">直连（推荐可直连地区）</option>
                 </select>
@@ -363,7 +361,7 @@
             </label>
           </div>
           <!-- Legacy hidden inputs kept for compatibility -->
-          <select id="proxy-mode" hidden><option value="auto">auto</option></select>
+          <select id="proxy-mode" hidden><option value="system">跟随系统代理</option></select>
           <input id="proxy-rules" type="hidden" value="">
           <div id="proxy-rules-wrap" hidden></div>
 
@@ -385,6 +383,14 @@
               <input type="checkbox" id="opt-assetCacheEnabled" checked>
               <span>开启静态资源本地永久缓存（日台多开共享，省梯子防卡顿）</span>
             </label>
+            <p class="section-desc" style="margin:8px 0 4px">缓存目录（双服共享）</p>
+            <div id="asset-directory" class="section-desc" style="user-select:text;overflow-wrap:anywhere;margin:0">读取中…</div>
+            <p id="asset-directory-error" class="section-desc danger-text" role="alert" hidden></p>
+            <div class="drawer-actions" style="margin:6px 0 12px;flex-wrap:wrap">
+              <button type="button" class="ghost-btn" id="btn-asset-choose">选择目录</button>
+              <button type="button" class="ghost-btn" id="btn-asset-open" title="在系统文件管理器中查看游戏静态资源">打开缓存目录</button>
+              <button type="button" class="ghost-btn" id="btn-asset-reset">恢复默认</button>
+            </div>
             <div class="field-grid compact" style="margin-top:6px;">
               <label class="wide">
                 <span>预下载范围（需先进入游戏主页，支持断点续传）</span>
@@ -395,7 +401,7 @@
               </label>
             </div>
             <p class="section-desc" id="asset-preload-status" hidden style="margin-top:6px;margin-bottom:0;"></p>
-            <div class="drawer-actions" style="margin-top:8px;">
+            <div class="drawer-actions" style="margin-top:8px;flex-wrap:wrap">
               <button class="ghost-btn" id="btn-asset-clear" title="清空本地已缓存的游戏静态资源文件">清空缓存</button>
               <button class="primary-btn compact-primary" id="btn-asset-preload">一键预下载</button>
             </div>

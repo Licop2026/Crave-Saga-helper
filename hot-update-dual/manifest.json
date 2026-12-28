@@ -1,23 +1,22 @@
 {
   "region": "dual",
-  "version": "1.1.14",
+  "version": "1.1.15",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T09:02:38.435Z",
+  "publishedAt": "2026-12-28T09:25:22.855Z",
   "notes": [
-    "自动喝药（RP/AP）全部改为默认关闭，并新增「仅喝限时 / 活动水（不动常驻药）」保护开关（默认开启）",
-    "RAID 新增「跟随游戏内 Boss 筛选」开关（默认开启，不再清空游戏内勾选的指定 Boss）并补全难度筛选说明",
-    "挂机运行期间自动锁定当前账号任务参数防止误触，并新增全局 Toast 即时提示与允许喝常驻药前的确认弹窗",
-    "顶部「今日战报」升级为可点击展开汇总，新增本次 RAID 挂机战报（参战/结算/MVP与准MVP获取率/用药/支持手动清零）与掉线重连时间线记录"
+    "新增自定义游戏缓存目录功能：支持选择其他磁盘或移动硬盘存放缓存，显示当前缓存路径、文件数与占用空间",
+    "切换目录支持「迁移并切换」「仅切换」「一键恢复默认目录」，迁移失败自动回滚且清空缓存保留其他无关文件",
+    "外接磁盘断开时自动暂停缓存、重新接入后自动恢复"
   ],
   "files": {
     "package.json": {
-      "sha256": "4d684aa023b55eb69ba14a9ec18ee234c1ac3e4e361e53e1f09a34cefae2bf46",
+      "sha256": "f2c00efbc33273f804703cf67519007c08708835f4773ec573bcda635e2d0ee8",
       "size": 283
     },
     "src/asset-cache.js": {
-      "sha256": "995bf09a6130657aa0537d08bd8805a165b85f1a3a2c345037c259b10f1f2753",
-      "size": 18474
+      "sha256": "13aa50bc683c472bd5a5ea920e6314b141b8caa9f11c622ade2a6d8a3247a287",
+      "size": 25566
     },
     "src/bootstrap.js": {
       "sha256": "13f550f59e9c417781382a499cc25d6a96a15c650653e4acc99ca5f1f383ea98",
@@ -32,16 +31,16 @@
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "14aa00126df89e536d2b76108395081c9844286c17f828901e7ec4170d399cc2",
-      "size": 301047
+      "sha256": "c6229c71e1d332e0052975082562cb6a7d73e87417164a4f50047ffb0a9a2442",
+      "size": 302235
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "50aac94da62c4b3d25331632bb91bc16957c111bbfc8e92fa45a39d7a841f7e6",
-      "size": 8143
+      "sha256": "d7f679f2abfa5b18aca8b3a1e82052dff8f639cd4bfae7300be533d737985972",
+      "size": 8309
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -52,12 +51,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "cc2fdccf4775fb1212eb97f3978264bd2c184116eda64276f34deddd90ca41aa",
-      "size": 188023
+      "sha256": "9e47d959be4f68e47976f277befd8917dff92b3b0780f8188420cb762a3c6c4e",
+      "size": 189735
     },
     "src/renderer/index.html": {
-      "sha256": "e582d0a2cf8d049ab7aa61271773885ec9f2480ba875d439f53527a846494f27",
-      "size": 118490
+      "sha256": "6148b5d0d3a629f57ac279dbeeed50a532a6eee97daea1bee7011de3b95f7475",
+      "size": 119149
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",

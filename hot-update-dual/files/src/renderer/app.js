@@ -1804,6 +1804,12 @@ function renderState(state) {
       ? `${ac.fileCount} 文件 / ${mb} MB${hitText}`
       : '扫描中…';
     const pl = ac.preload || {};
+    $('asset-directory').textContent = ac.directory || '读取中…';
+    $('asset-directory-error').hidden = !ac.locationError;
+    $('asset-directory-error').textContent = ac.locationError || '';
+    const busyCache = Boolean(pl.running || ac.changing);
+    $('btn-asset-choose').disabled = busyCache;
+    $('btn-asset-reset').disabled = busyCache || Boolean(ac.isDefault);
     const statusEl = $('asset-preload-status');
     const preloadBtn = $('btn-asset-preload');
     const clearBtn = $('btn-asset-clear');
@@ -1812,11 +1818,12 @@ function renderState(state) {
       if (pl.text) statusEl.textContent = pl.text;
     }
     if (preloadBtn) {
+      preloadBtn.disabled = Boolean(ac.changing || (ac.locationError && !pl.running));
       preloadBtn.textContent = pl.running ? '停止预下载' : '一键预下载';
       preloadBtn.dataset.running = String(Boolean(pl.running));
     }
     if (clearBtn) {
-      clearBtn.disabled = Boolean(pl.running);
+      clearBtn.disabled = busyCache || Boolean(ac.locationError);
     }
   }
   if ($('guard-next-hint')) {
@@ -2116,8 +2123,8 @@ function renderState(state) {
   }
 
   if (firstLoad) {
-    $('proxy-mode').value = config.proxyMode || 'auto';
-    $('proxy-rules').value = config.proxyRules || 'http://127.0.0.1:7897';
+    $('proxy-mode').value = config.proxyMode || 'system';
+    $('proxy-rules').value = config.proxyRules || '';
     $('proxy-rules-wrap').style.display = config.proxyMode === 'custom' ? 'flex' : 'none';
     if ($('cn-provider')) {
       const prov = config.cnProvider || 'free';
@@ -2140,14 +2147,14 @@ function renderState(state) {
       $('opt-humanizedDelay').checked = config.humanizedDelay !== false;
     }
     if ($('proxy-jp-mode') && config.proxyJp) {
-      $('proxy-jp-mode').value = config.proxyJp.mode || 'auto';
+      $('proxy-jp-mode').value = config.proxyJp.mode || 'system';
       $('proxy-jp-rules').value = config.proxyJp.rules || '';
       if ($('proxy-jp-rules-wrap')) {
         $('proxy-jp-rules-wrap').style.display = $('proxy-jp-mode').value === 'custom' ? 'flex' : 'none';
       }
     }
     if ($('proxy-tw-mode') && config.proxyTw) {
-      $('proxy-tw-mode').value = config.proxyTw.mode || 'auto';
+      $('proxy-tw-mode').value = config.proxyTw.mode || 'system';
       $('proxy-tw-rules').value = config.proxyTw.rules || '';
       if ($('proxy-tw-rules-wrap')) {
         $('proxy-tw-rules-wrap').style.display = $('proxy-tw-mode').value === 'custom' ? 'flex' : 'none';
@@ -2253,6 +2260,32 @@ if ($('btn-cn-sync-official')) {
 }
 $('opt-assetCacheEnabled').addEventListener('change', (e) => {
   window.helperApi.updateConfig({ assetCacheEnabled: e.target.checked });
+});
+async function chooseAssetCache(reset) {
+  try {
+    const result = await window.helperApi.chooseAssetCache(reset);
+    if (result?.canceled) return;
+    if (!result?.ok) throw new Error(result?.error || '请稍后重试');
+    if (result.unchanged) return showToast('当前已使用此目录');
+    if (result.skipped) return showToast(`已切换目录，${result.skipped} 个资源未完全迁移，请保留原目录`, 'warn', 6000);
+    showToast(result.moved ? `已迁移 ${result.moved} 个资源并切换目录` : '已切换缓存目录', 'success');
+  } catch (err) {
+    showToast('缓存目录切换失败：' + (err.message || err), 'warn', 6000);
+  }
+}
+$('btn-asset-choose').addEventListener('click', () => chooseAssetCache(false));
+$('btn-asset-reset').addEventListener('click', () => chooseAssetCache(true));
+$('btn-asset-open').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await window.helperApi.openAssetCache();
+    if (!result?.ok) throw new Error(result?.error || '请稍后重试');
+  } catch (err) {
+    showToast('无法打开缓存目录：' + (err.message || err), 'warn');
+  } finally {
+    button.disabled = false;
+  }
 });
 $('btn-asset-clear').addEventListener('click', async () => {
   const res = await window.helperApi.clearAssetCache();
@@ -2536,11 +2569,11 @@ $('btn-proxy-save').addEventListener('click', async () => {
   await window.helperApi.applyProxy({
     twEntryUrl: $('tw-entry-url') ? $('tw-entry-url').value.trim() : '',
     proxyJp: {
-      mode: $('proxy-jp-mode') ? $('proxy-jp-mode').value : 'auto',
+      mode: $('proxy-jp-mode') ? $('proxy-jp-mode').value : 'system',
       rules: $('proxy-jp-rules') ? $('proxy-jp-rules').value.trim() : '',
     },
     proxyTw: {
-      mode: $('proxy-tw-mode') ? $('proxy-tw-mode').value : 'auto',
+      mode: $('proxy-tw-mode') ? $('proxy-tw-mode').value : 'system',
       rules: $('proxy-tw-rules') ? $('proxy-tw-rules').value.trim() : '',
     },
   });
