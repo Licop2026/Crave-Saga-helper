@@ -1,17 +1,17 @@
 {
   "region": "dual",
-  "version": "1.1.11",
+  "version": "1.1.12",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-28T05:39:16.012Z",
+  "publishedAt": "2026-12-28T06:12:00.410Z",
   "notes": [
-    "百科新增并升级「版本与日历」：支持当前进行中活动/卡池置顶、独立版本更新日历时间线、往期活动与复刻记录（含活动 Logo 缩略图与详情）、官方公告按最新排序及正文附图查看",
-    "卡池档案区分非付费池与付费限定池，支持点击查看当期 UP 角色、可抽取阵容、已持有状态与归一化概率",
-    "新增台服 EROLABS 已登录自动点击「线上游玩 · Web」直达游戏启动页（设置内可随时开关）"
+    "新增可选 RAID 掉线自动重连，默认关闭，可在设置的网络与区服中开启",
+    "重连只刷新掉线窗口，核实账号和原房间后继续，保留场次与用药预算",
+    "遇到认证失败、维护、战况或扣费结果无法确认时暂停，避免重复提交"
   ],
   "files": {
     "package.json": {
-      "sha256": "abfd6218e5194a8c5fcc1559bf91a2789ec0b0ab0f1ec0f8567e4c7122ddf94d",
+      "sha256": "f820083d6718904b6dacb2b04bec587c64f1835f6362a4838e4e66c01d2ee088",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -23,32 +23,36 @@
       "size": 15769
     },
     "src/engine-bridge.js": {
-      "sha256": "98e184d313aecce2e5ec660651d3b8e62507ebdfe30e7142e0ddb194b73adf2e",
-      "size": 657042
+      "sha256": "c575b7bc01127202bd198f73e670a520e225d5c6b7d72e330210e3f6a89aa7b0",
+      "size": 665656
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "35c3039ac19e86cd4ea027e122db849a5e22bce22f2628a9a5696934b879a15d",
-      "size": 281914
+      "sha256": "374983bdf7227653fda43e85d116f5ec91303c1a166dcba536aca255b1620fad",
+      "size": 290352
     },
     "src/preload.js": {
       "sha256": "46975483e103f35d838791111983949cc4c21343ed1159c8a99c362b2d13536e",
       "size": 8018
+    },
+    "src/reconnect.js": {
+      "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
+      "size": 3818
     },
     "src/region-config.js": {
       "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "ae2a94ff191bb7fee71b03e164431a9b3d5278f9f5aaa25d719c47c6e4c4696d",
-      "size": 174625
+      "sha256": "229f4a0a4c9b6c077a0d2fac639e79dccf848af1f48f7823cdc50fcf19535ae1",
+      "size": 174856
     },
     "src/renderer/index.html": {
-      "sha256": "8e80c1989c478594e590b3f7ebb5e6819549c9b3bfc606510004e31c68da19fe",
-      "size": 114713
+      "sha256": "8d1b43a58a30ac5d3c0571a953eb8dec09e98fbfb6968a5425b2f05d788e3308",
+      "size": 115164
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",

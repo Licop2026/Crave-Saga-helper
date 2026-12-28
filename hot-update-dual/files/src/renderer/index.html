@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.1.10</span>
+          <span id="ver-label">v1.1.12</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -293,6 +293,13 @@
 
         <!-- Settings Pane 1: Dual-Region Independent Proxy & Account -->
         <div class="settings-pane" data-settings-pane="network">
+          <div class="proxy-region-box">
+            <label class="check-line">
+              <input type="checkbox" id="opt-raidReconnect">
+              <span>RAID 掉线后自动重连</span>
+            </label>
+            <p class="section-desc">对所有账号即时生效，只刷新掉线窗口。核对账号和原房间后继续，无法确认时暂停。每次最多刷新 3 次，每个账号每小时最多 5 次。</p>
+          </div>
           <p class="section-desc">支持<strong>日服 / 台服独立代理分流</strong>：例如日服走日本节点、台服直连或港台节点，各槽位 Cookie 完全隔离。</p>
 
           <div class="proxy-region-box">
@@ -547,7 +554,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.1.10（内置版）</span>
+          <span id="update-current-ver">当前：v1.1.12（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>

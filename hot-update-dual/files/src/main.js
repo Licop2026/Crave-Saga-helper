@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { createUpdater, getRuntimeInfo, markRuntimeHealthy } = require('./updater');
 const { createAssetCacheManager } = require('./asset-cache');
+const reconnect = require('./reconnect');
 const { classifyFault, createRunBudget, buildActionPreview } = require('./safety-guard');
 const { evaluateRingBatch, computeBatchOvershoot, compareRingAbilities } = require('./ring-matcher');
 const { toSimplifiedZh } = require('./zh-convert');
@@ -215,6 +216,7 @@ const DEFAULT_CONFIG = {
   globalStopShortcut: 'CommandOrControl+Shift+S',
   edition: 'tw_com', // Slot 1 edition: 'tw_com' | 'tw_cloud' | 'jp_r18' | 'jp_all'
   twEntryUrl: DEFAULT_ENTRY_URL, // Optional custom EROLABS mirror URL
+  raidReconnect: false,
   twAutoEnterGame: true, // Auto-click "开始线上游戏" on logged-in EROLABS game page
   proxyMode: 'auto', // Legacy/fallback
   proxyRules: 'http://127.0.0.1:7897',
@@ -1199,6 +1201,7 @@ function loadConfig() {
     const merged = {
       ...DEFAULT_CONFIG,
       ...raw,
+      raidReconnect: raw.raidReconnect === true,
       miniMode: false,
       cnApiKey: decryptedKey,
       uiVersion: 24,
@@ -2257,7 +2260,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.9")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.12")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -2283,12 +2286,16 @@ class DispatchStoppedError extends Error {}
 async function execInEngine(slotId, expression, beforeDispatch) {
   const rs = slots[slotId] && slots[slotId].runningState;
   const isReadonly = READONLY_ENGINE_EXPR_RE.test(String(expression || ''));
+  const token = rs?.running ? rs.runToken : null;
   const checkStop = () => {
-    if (rs?.stopping && !isReadonly) throw new DispatchStoppedError('已收到停止指令，不再向游戏发送新的操作请求');
+    if (!isReadonly && (rs?.stopping || (token != null && (!rs.running || token !== rs.runToken)))) throw new DispatchStoppedError('已收到停止指令，不再向游戏发送新的操作请求');
   };
   checkStop();
+  const watching = config?.raidReconnect && rs?.running && rs.mode === 'raid' && rs.accountFingerprint;
+  const poll = watching && expression.startsWith('window.__CS_HELPER__.pollActiveBattle(');
   const frame = findGameClientFrame(slotId);
   if (!frame) {
+    if (poll && !slots[slotId].rendererGone) return {state:'loading'};
     throw new Error(`账号 ${slotId} 尚未检测到 ${getEditionLabel(slotId)} 游戏画面，请先在对应窗口登录并进入游戏。`);
   }
   await ensureEngineBridgeInjected(frame);
@@ -2298,8 +2305,16 @@ async function execInEngine(slotId, expression, beforeDispatch) {
     const liveId = await frame
       .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.getAccountIdentity ? window.__CS_HELPER__.getAccountIdentity() : null', true)
       .catch(() => null);
+    checkStop();
     const liveFp = liveId?.ready === true && typeof liveId.accountFingerprint === 'string' ? liveId.accountFingerprint.trim() : '';
     if (!liveFp) {
+      // No identity means no dispatch. Only propagate a read-only connection signal.
+      if (poll && liveId?.connection === 'loading') return {state:'loading'};
+      if (watching && ['title','disconnected'].includes(liveId?.connection)) {
+        const reason = '战斗连接中断或已返回标题';
+        if (poll) return {state:'disconnected', reason};
+        if (expression.startsWith('window.__CS_HELPER__.raidNextStep(')) return {action:'disconnected',summary:reason};
+      }
       stopSlotRunInternal(slotId, '执行前无法确认当前账号身份');
       throw new Error('执行前无法确认当前账号身份，已暂停操作以防跨号误操作');
     }
@@ -2566,6 +2581,11 @@ async function ensureSlotViewCreated(slotId) {
     });
 
     slotSession.webRequest.onCompleted((details) => {
+      if (ctx.partition === targetPartition && details.resourceType === 'xhr' &&
+          details.statusCode >= 200 && details.statusCode < 400 && !details.fromCache &&
+          (!details.webContentsId || details.webContentsId === ctx.view?.webContents.id)) {
+        ctx.lastResponse = Date.now();
+      }
       if (assetCache && details.method === 'GET' && details.statusCode === 200) {
         assetCache.recordCompletedAsset(details.url, slotSession);
       }
@@ -2637,7 +2657,21 @@ async function ensureSlotViewCreated(slotId) {
     return { action: 'deny' };
   });
 
+  view.webContents.on('render-process-gone', () => {
+    if (ctx.view !== view) return;
+    const msg = '游戏渲染进程已退出，已停止本窗口任务，请重新打开游戏并核对战况';
+    ctx.rendererGone = true;
+    ctx.rendererAbort?.abort(new Error(msg));
+    ctx.runAbort?.abort(new Error(msg));
+    stopSlotRunInternal(slotId, msg);
+    addLog('error', msg, slotId);
+    sendDesktopNotice('游戏窗口已退出', msg, slotId);
+  });
+
   view.webContents.on('did-finish-load', () => {
+    if (ctx.view !== view) return;
+    ctx.rendererGone = false;
+    ctx.loadGeneration = (ctx.loadGeneration || 0) + 1;
     applyPureCanvasFormatting(slotId).catch(() => {});
     pollSingleSlotState(slotId).then(pushState).catch(() => {});
   });
@@ -2651,6 +2685,7 @@ async function ensureSlotViewCreated(slotId) {
     if (isMainFrame && errorCode !== -3 && !String(validatedURL).startsWith('data:')) {
       const edLbl = getEditionLabel(slotId);
       addLog('warn', `${edLbl} 页面加载失败 (${errorDescription})：请检查对应区服的网络代理设置后点击刷新。`, slotId);
+      if (ctx.reconnecting) return; // 保留原入口，禁止把错误说明页当作刷新目标。
       const errHtml = encodeURIComponent(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><style>
   body { margin:0; height:100vh; display:grid; place-items:center; background:#070b0f; color:#e7f1f6;
@@ -2752,6 +2787,7 @@ function destroySlotView(slotId) {
     } catch {}
     ctx.view = null;
   }
+  ctx.rendererAbort?.abort(new DispatchStoppedError('窗口已关闭'));
   ctx.runSeq = (ctx.runSeq || 0) + 1;
   ctx.engine = makeEmptySnapshot(`账号 ${sid} 进程已关闭（重新切换多开将自动恢复登录态）`);
   ctx.runningState = makeEmptyRunningState();
@@ -2832,6 +2868,9 @@ function beginSlotRun(slotId, mode, progressText = '') {
   if (rs.running || rs.stopping) {
     throw new Error(`账号 ${slotId} 已有自动化任务正在执行中，请等待完成或先点击「停止」。`);
   }
+  if (ctx.rendererGone) throw new Error('游戏窗口已退出，请先重新打开游戏');
+  ctx.runAbort = reconnect.controller();
+  ctx.rendererAbort = reconnect.controller();
   const runToken = (ctx.runSeq || 0) + 1;
   ctx.runSeq = runToken;
   rs.runToken = runToken;
@@ -2877,12 +2916,16 @@ async function finishSlotRun(slotId, runToken = null) {
   rs.mode = null;
   rs.currentTask = null;
   rs.progressText = '';
-  const frame = findGameClientFrame(slotId);
+  ctx.runAbort?.abort();
+  ctx.runAbort = null;
+  ctx.rendererAbort?.abort();
+  ctx.rendererAbort = null;
+  const frame = ctx.rendererGone ? null : findGameClientFrame(slotId);
   if (frame) {
-    await frame.executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.clearStop && window.__CS_HELPER__.clearStop()', true).catch(() => {});
+    await reconnect.bounded(() => frame.executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.clearStop && window.__CS_HELPER__.clearStop()', true), 2500, null, '清理任务').catch(() => {});
   }
   updatePowerBlocker();
-  await pollSingleSlotState(slotId);
+  if (!ctx.rendererGone) await reconnect.bounded(() => pollSingleSlotState(slotId), 4000, null, '同步状态').catch(() => {});
   pushState();
 }
 
@@ -3378,11 +3421,84 @@ async function executeStoryMiningFlow(slotId) {
  * Shared Battle Wait Loop (Per-Slot Independent!)
  */
 let raidPollSequence = 0;
+// Never replay a lost raidNextStep. Only a confirmed read failure or a battle
+// monitor with an exact room key may enter this path.
+async function reconnectRaid(slotId, reason, prior, deadline) {
+  const ctx = slots[slotId];
+  const {view, runningState:rs, runAbort} = ctx;
+  const {runToken, accountFingerprint:fp} = rs;
+  const edition = getSlotEdition(slotId);
+  const epoch = ctx.cacheEpoch;
+  if (!config.raidReconnect || !fp || (prior && (!prior.room || !prior.stage))) {
+    throw new Error(reason + '，未启用重连或无法核实原账号及房间，请手动检查');
+  }
+  let generation;
+  const check = () => {
+    if (ctx.rendererGone || !view || view.webContents.isDestroyed()) throw new Error('游戏窗口已退出');
+    if (rs.stopping || !rs.running || rs.runToken !== runToken || !config.raidReconnect) throw new DispatchStoppedError('已取消重连');
+    if (ctx.view !== view || ctx.cacheEpoch !== epoch || getSlotEdition(slotId) !== edition || rs.accountFingerprint !== fp) {
+      throw new Error('重连期间窗口、区服或账号已变化');
+    }
+    if (/\/(?:login|signin|signup|captcha|register|checkout|payment)(?:[/?#]|$)|accounts\.dmm\./i.test(view.webContents.getURL())) {
+      throw new Error('已回到登录或验证页，请手动处理');
+    }
+  };
+  const progress = text => {
+    rs.progressText = text;
+    addLog('warn', text, slotId);
+    pushState();
+  };
+  const result = await reconnect.recover(ctx, {
+    check, signal: runAbort?.signal, deadline,
+    wait: ms => interruptibleSleep(slotId, ms),
+    reload(attempt) {
+      generation = ctx.loadGeneration || 0;
+      progress('RAID 重连 ' + attempt + '/3 · ' + reason);
+      view.webContents.reload();
+      recordRecovery(slotId, 'reload', attempt);
+    },
+    report: seconds => progress('RAID 重连中，已等待 ' + seconds + ' 秒，正在核实原账号'),
+    async probe() {
+      if ((ctx.loadGeneration || 0) === generation) return null;
+      const frame = await findGameClientFrameAsync(slotId);
+      if (!frame) return null;
+      check();
+      await ensureEngineBridgeInjected(frame);
+      check();
+      return frame.executeJavaScript('window.__CS_HELPER__.recoveryProbe(' + JSON.stringify(fp) + ')', true);
+    },
+    reconcile: expiresAt => execInEngine(slotId,
+      'window.__CS_HELPER__.reconcileRaid(' + JSON.stringify(fp) + ',' + JSON.stringify(prior) + ',' + expiresAt + ')', check),
+  }).catch(err => {
+    recordRecovery(slotId, rs.stopping ? 'stopped' : 'failed');
+    throw err;
+  });
+  recordRecovery(slotId, result);
+  addLog('info', result === 'resumed' ? '已恢复原 RAID，继续监控' :
+    result === 'ended' ? '原房间战历已确认，等待结算' : '账号已核实，继续原救援扫描', slotId);
+  return result;
+}
+
+function recordRecovery(slotId, event, attempt) {
+  try {
+    const file = path.join(app.getPath('userData'), 'raid-reconnect.json');
+    const previous = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+    const rows = Array.isArray(previous) ? previous.slice(-1999) : [];
+    rows.push({at:Date.now(), slotId, region:getSlotRegion(slotId), event, attempt});
+    fs.writeFileSync(file + '.tmp', JSON.stringify(rows));
+    fs.renameSync(file + '.tmp', file);
+  } catch { addLog('warn','重连记录写入失败',slotId); }
+}
+
 async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = {}) {
   const rs = slots[slotId].runningState;
   if (rs.stopping) return { outcome: 'stopped' };
   const startedAt = Date.now();
   const maxBattleMs = 12 * 60 * 1000;
+  const ctx = slots[slotId];
+  let enteredAt = startedAt;
+  let stall = reconnect.watchdog();
+  const deadline = Math.min(startedAt + maxBattleMs, battleOptions.runDeadline || Infinity);
   let lastReportTurn = 0;
   let lastLoggedNetRetry = 0;
   let settlingSince = null;
@@ -3391,10 +3507,32 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
 
   while (Date.now() - startedAt < maxBattleMs) {
     if (rs.stopping) return { outcome: 'stopped' };
-    const poll = await execInEngine(
-      slotId,
-      `window.__CS_HELPER__.pollActiveBattle(${JSON.stringify({ exitRoot, ...battleOptions })})`
-    );
+    let poll;
+    try {
+      poll = await reconnect.bounded(() => execInEngine(
+        slotId,
+        `window.__CS_HELPER__.pollActiveBattle(${JSON.stringify({ exitRoot, ...battleOptions })})`
+      ), 30000, ctx.runAbort?.signal, '战斗监控回调');
+    } catch (err) {
+      if (rs.stopping && !ctx.rendererGone) return { outcome: 'stopped' };
+      throw err;
+    }
+    const stalled = stall(poll, ctx.lastResponse);
+    const issue = poll?.state === 'disconnected' || poll?.recoverable ? poll.reason : stalled;
+    if (issue) {
+      if (exitRoot !== 'RAID' || settlingSince !== null || !config.raidReconnect) {
+        return {outcome:'desync_title',reason:issue};
+      }
+      const status = await reconnectRaid(slotId, issue, {
+        room:battleOptions.room, stage:battleOptions.expectedStageId, event:battleOptions.isEventRaid,
+        autoRescue:battleOptions.raidAutoRescue,
+      }, deadline);
+      if (status === 'ended') return {outcome:'ended'};
+      enteredAt = Date.now();
+      stall = reconnect.watchdog();
+      lastLoggedNetRetry = 0;
+      continue;
+    }
     if (rs.stopping) return { outcome: 'stopped' };
 
     if (!poll) {
@@ -3407,7 +3545,7 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
     if (poll.state === 'desync_title') return { outcome: 'desync_title', reason: poll.reason || '发生数据不一致' };
     if (poll.state === 'suspended_wipe') return { outcome: 'suspended_wipe', turn: poll.turn };
     if (poll.state === 'suspended_turn') return { outcome: 'suspended_turn', turn: poll.turn, damage: poll.damage };
-    if (poll.state === 'not_in_battle' && Date.now() - startedAt > 6000) {
+    if (poll.state === 'not_in_battle' && Date.now() - enteredAt > 6000) {
       return { outcome: 'not_in_battle' };
     }
 
@@ -3658,8 +3796,12 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ? '先自发后抢车'
         : '自动抢救援车';
 
-  beginSlotRun(slotId, 'raid', `准备启动 ${catLabel} · ${modeLabel}…`);
+  const runToken = beginSlotRun(slotId, 'raid', `准备启动 ${catLabel} · ${modeLabel}…`);
 
+  // Keep waiting for an in-flight spending receipt on manual stop. A dead renderer
+  // cannot deliver one, and an unknown result must never be replayed.
+  const raidAction = expr => reconnect.bounded(() => execInEngine(slotId, expr),
+    120000, slots[slotId].rendererAbort.signal, 'RAID 操作回执');
   const budgetState = { bpPotionsUsed: 0, apPotionsUsed: 0 };
   const runBudget = createRunBudget(opts);
   const maxDurationMin = Math.max(0, Math.floor(Number(opts.raidMaxDurationMin) || 0));
@@ -3674,7 +3816,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
   let loggedFallbackTip = false;
 
   try {
-    await execInEngine(slotId, 'window.__CS_HELPER__.ensureInGame({ requireInGame: true })');
+    await raidAction('window.__CS_HELPER__.ensureInGame({ requireInGame: true })');
     const extraCaps = [];
     if (maxDurationMin > 0) extraCaps.push(`限时 ${maxDurationMin} 分钟`);
     if (maxConsecutiveLosses > 0) extraCaps.push(`连败 ${maxConsecutiveLosses} 次停手`);
@@ -3712,6 +3854,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ...liveOpts,
         ...guardOverrides,
         ...eventOverrides,
+        recoverRead: config.raidReconnect === true,
         raidUseApPotion: Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
         raidUseBpPotion: Boolean(opts.raidUseBpPotion !== false && liveOpts.raidUseBpPotion !== false),
         raidMaxApPotions: runBudget.caps.apPotions > 0 ? Math.min(rawApCap, runBudget.caps.apPotions) : rawApCap,
@@ -3719,12 +3862,15 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       };
 
       phase = modeLabel + ' · 扫描、结算或入场';
-      const step = await execInEngine(
-        slotId,
+      const step = await raidAction(
         `window.__CS_HELPER__.raidNextStep(${JSON.stringify(stepOpts)}, ${JSON.stringify(budgetState)})`
       );
 
       if (!step) throw new Error('RAID 操作没有返回结果');
+      if (step.action === 'disconnected' && !rs.stopping) {
+        await reconnectRaid(slotId, step.summary, null, maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : Infinity);
+        continue;
+      }
 
       if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0) {
         budgetState.bpPotionsUsed += step.bpPotionsUsed || 0;
@@ -3758,7 +3904,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       if (step.action === 'claimed_results') {
         resultsClaimed += step.claimedCount || 0;
         addLog('success', `🎁 ${step.summary}`, slotId);
-        await pollSingleSlotState(slotId);
+        await reconnect.bounded(() => pollSingleSlotState(slotId), 15000, slots[slotId].runAbort.signal, '同步 RAID 状态');
         pushState();
         await humanizedSleep(slotId, 400, 900, 2000);
         continue;
@@ -3794,6 +3940,8 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
       const battleOutcome = await waitForActiveBattle(slotId, step.stageName, 'RAID', {
         raidPollId: ++raidPollSequence,
+        room: step.room,
+        runDeadline: maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : null,
         expectedStageId: step.stageId,
         isEventRaid: Boolean(step.isEventRaid),
         raidAutoRescue: opts.raidAutoRescue !== false,
@@ -3808,14 +3956,17 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         addLog('warn', '已停止 RAID 战斗监控，请在游戏内核对战况。', slotId);
         return;
       }
-      if (!['win', 'lose', 'suspended_wipe', 'suspended_turn'].includes(battleOutcome.outcome)) {
+      if (!['win', 'lose', 'ended', 'suspended_wipe', 'suspended_turn'].includes(battleOutcome.outcome)) {
         throw new Error('未确认讨伐结果（' + (battleOutcome.outcome || 'unknown') + '）');
       }
 
       battlesDone++;
       recordDailyStat({ raidBattles: 1 });
 
-      if (battleOutcome.outcome === 'suspended_wipe') {
+      if (battleOutcome.outcome === 'ended') {
+        addLog('warn','原 RAID 已结束，计入参战次数，不推定胜利',slotId);
+        if (maxConsecutiveLosses > 0) break;
+      } else if (battleOutcome.outcome === 'suspended_wipe') {
         consecutiveLosses++;
         addLog('warn', `⚡「${step.stageName}」队伍全灭，已切至后台等待结算。`, slotId);
       } else if (battleOutcome.outcome === 'suspended_turn') {
@@ -3833,7 +3984,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         addLog('success', `✅ 讨伐完成：「${step.stageName}」（进度 ${battlesDone}/${maxBattles}）`, slotId);
       }
 
-      await pollSingleSlotState(slotId);
+      await reconnect.bounded(() => pollSingleSlotState(slotId), 15000, slots[slotId].runAbort.signal, '同步 RAID 状态');
       if (checkGemCircuitBreaker(slotId, gemSnap, `${catLabel}「${step.stageName}」`)) break;
       gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
       pushState();
@@ -3843,8 +3994,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
     if (!rs.stopping && battlesDone > 0) {
       phase = '收尾领奖';
-      const finalSweep = await execInEngine(
-        slotId,
+      const finalSweep = await raidAction(
         'window.__CS_HELPER__.claimRaidResultsOnly(' + JSON.stringify({ raidCategory: lastBattleCategory }) + ')'
       );
       if (rs.stopping || finalSweep?.action === 'stopped') return;
@@ -3866,6 +4016,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       sendDesktopNotice(`${catLabel} 挂机完成`, raidSummary, slotId);
     }
   } catch (err) {
+    if (slots[slotId].runningState !== rs || rs.runToken !== runToken) return;
     const errMsg = (err && err.message) || String(err);
     if (rs.stopping && err instanceof DispatchStoppedError) {
       addLog('warn', catLabel + ' 已按请求停止，未发送后续操作。', slotId);
@@ -3876,12 +4027,11 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     const lost = /JavaScriptExecuteRequestForTestsHandler|destroyed without running the callback|execution context was destroyed|render frame was disposed/i.test(errMsg);
     const reason = lost ? '游戏页面回调丢失，操作结果未知' : sanitizeLogText(errMsg);
     const message = 'RAID 挂机异常中止（' + phase + '）：' + reason;
-    rs.stopping = true;
-    pauseSlotGuard(slotId, message);
+    stopSlotRunInternal(slotId, message);
     addLog('error', message + '。本账号托管已暂停，请手动核对战况、消耗和结算。', slotId);
     sendDesktopNotice('RAID 异常已安全停止', message, slotId);
   } finally {
-    await finishSlotRun(slotId);
+    await finishSlotRun(slotId, runToken);
   }
 }
 
@@ -4568,6 +4718,14 @@ ipcMain.handle('helper:update-config', (_event, patch) => {
   }
   for (const k of ['proxyMode', 'proxyRules', 'assetCacheEnabled', 'pureCanvas', 'twAutoEnterGame', 'activeTab', 'theme', 'cnPatchEnabled', 'cnProvider', 'cnApiBaseUrl', 'cnApiModel', 'humanizedDelay', 'desktopNotifyEnabled', 'autoGuardEnabled', 'autoGuardIntervalMin', 'autoGuardExpedition', 'autoGuardDailyAp', 'autoGuardRaidRp']) {
     if (k in patch) config[k] = k === 'assetCacheEnabled' ? Boolean(patch[k]) : patch[k];
+  }
+  if (typeof patch.raidReconnect === 'boolean') {
+    config.raidReconnect = patch.raidReconnect;
+    if (!patch.raidReconnect) {
+      for (const id of ALL_SLOTS) {
+        if (slots[id].reconnecting) stopSlotRunInternal(id, '自动重连已关闭');
+      }
+    }
   }
   if ('autoGuardEnabled' in patch || 'autoGuardIntervalMin' in patch) {
     rescheduleAutoGuard();
@@ -6205,9 +6363,10 @@ function stopSlotRunInternal(slotId, reason = '用户手动停止') {
   const rs = ctx.runningState;
   if (rs.running && !rs.stopping) {
     rs.stopping = true;
+    ctx.runAbort?.abort(new DispatchStoppedError('已停止当前等待'));
     rs.progressText = '正在安全停止当前步骤…';
     addLog('warn', `已收到停止指令（${reason}），将在当前动作返回后立即停止…`, target);
-    const frame = findGameClientFrame(target);
+    const frame = ctx.rendererGone ? null : findGameClientFrame(target);
     if (frame) {
       frame.executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.requestStop && window.__CS_HELPER__.requestStop()', true).catch(() => {});
     }

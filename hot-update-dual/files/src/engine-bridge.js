@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.6') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.12') {
     return true;
   }
 
@@ -280,6 +280,9 @@
       if (node && (node.active === false || node.activeInHierarchy === false)) continue;
       if (comp && comp.enabled === false) continue;
       const text = collectNodeText(node);
+      if (/维护中|維護中|系统维护|系統維護|メンテナンス中/i.test(text)) {
+        return { kind: 'maintenance', text: '游戏正在维护中，请稍后手动确认' };
+      }
       if (/ErrorPopup/i.test(name)) {
         const hType = getErrorPopupHandlingType(comp);
         if (hType !== null) {
@@ -314,6 +317,117 @@
     return null;
   }
 
+  // Read only active dialogs. A retry marker never overrides a terminal message.
+  function connectionIssue(core, allowRetry = false) {
+    const fatal = detectFatalTitlePopup(core);
+    if (fatal) return { status: 'blocked', reason: fatal.text };
+    if (getCurrentPlace(core).onTitle) return { status: 'title', reason: '游戏已返回标题画面' };
+    const retry = req('ErrorHandlingType')?.RETRY ?? 3;
+    for (const {name, comp, node} of countOpenPopups(core)) {
+      if (node.active === false || node.activeInHierarchy === false || comp.enabled === false) continue;
+      const text = collectNodeText(node);
+      if (/連線已中斷|连接已中断|连线已中断|接続が切断|通信が切断|接続が切れ|連線環境不佳|系统错误|系統錯誤|システムエラー/.test(text)) {
+        return {status:'disconnected',reason:'连接中断或系统错误'};
+      }
+      if (/ErrorPopup/i.test(name)) {
+        if (allowRetry && getErrorPopupHandlingType(comp) === Number(retry) && typeof comp._onTapButtonEvent === 'function') continue;
+        return {status:'disconnected',reason:'错误弹窗无法安全重试'};
+      }
+      if (/網路發生錯誤|网络发生错误|通信エラー|ネットワークエラー/.test(text)) {
+        return {status:'disconnected',reason:'网络错误，未找到可核实的重试按钮'};
+      }
+    }
+    return null;
+  }
+
+  function roomKey(cd) {
+    return cd && ['string','number'].includes(typeof cd) ? sha256Hex('raid-room:' + cd) : '';
+  }
+
+  function recoveryProbeWithoutTap(core) {
+    const place = getCurrentPlace(core);
+    return core.ready && core.scene && place.inGame && place.key !== (core.SceneConst.ROOT_NAME.BATTLE || 'BATTLE') &&
+      !core.sceneMgr?.isDuringTransition?.() && !connectionIssue(core) &&
+      !countOpenPopups(core).some(p=>/ErrorPopup|ConfirmPopup|BattleEndResult/.test(p.name) && p.comp.enabled !== false);
+  }
+
+  let lastTitleTap = 0;
+  function recoveryProbe(expectedAccount) {
+    const core = getCore();
+    if (stopRequested) return {status:'blocked',reason:'用户已停止'};
+    if (!core.ready || !core.scene || core.sceneMgr?.isDuringTransition?.()) return {status:'loading'};
+    const issue = connectionIssue(core);
+    if (issue?.status === 'blocked') return issue;
+    const fp = computeAccountFingerprint(core.basic);
+    if (!expectedAccount || (fp && fp !== expectedAccount)) return {status:'blocked',reason:'重连后账号不一致，已停止'};
+    if (issue?.status === 'title') {
+      // Only TAP START. Never confirm an unknown dialog or a login prompt.
+      if (!countOpenPopups(core).length && Date.now()-lastTitleTap >= 2500) {
+        const anim = walkSceneComponents(core.scene, n=>/TitleAnimation$/.test(n))[0]?.comp;
+        if (anim?._isLoaded && !anim._isTaped && typeof anim._onTapScreen === 'function') {
+          lastTitleTap = Date.now();
+          anim._onTapScreen();
+        }
+      }
+      return {status:'loading'};
+    }
+    if (issue || !core.basic || !getCurrentPlace(core).inGame) return {status:'loading'};
+    if (!fp) return {status:'loading'};
+    if (!recoveryProbeWithoutTap(core)) {
+      return {status:'blocked',reason:'请先核对游戏内确认或结算弹窗'};
+    }
+    return {status:'ready'};
+  }
+
+  // Recovery deliberately has no path to joinBattle, appearBattle, use or receiveResult.
+  async function reconcileRaid(expectedAccount, prior, expiresAt) {
+    const epoch = stopEpoch;
+    const core = getCore();
+    const blocked = reason => ({status:'blocked',reason});
+    const valid = () => {
+      const live = getCore();
+      return epoch === stopEpoch && !stopRequested && Date.now() < expiresAt &&
+        live.dao === core.dao && live.sceneMgr === core.sceneMgr &&
+        computeAccountFingerprint(live.basic) === expectedAccount &&
+        recoveryProbeWithoutTap(live);
+    };
+    if (!expectedAccount || !valid()) return blocked('重连身份或画面无法核实');
+    const {GameConst,Singleton,SingletonConst,SceneConst} = core;
+    if (!prior) return raidSessionReleased(core) ? {status:'ready'} : blocked('发现其他未结战斗，停止扫描');
+    if (!prior.room || !prior.stage) return blocked('缺少原房间信息，禁止重新入场');
+    const service = Singleton[prior.event ? SingletonConst.SERVICE_EVENT_RAID : SingletonConst.SERVICE_RAID];
+    if (!service) return blocked('无法读取原 RAID 服务');
+    if (service.getUserData) await withTimeout(callCb(service.getUserData,service),12000,'核实 RAID 记录');
+    if (!valid()) return blocked('核对战况时账号或画面变化');
+    const session = core.dao.BattleSession;
+    if (raidSessionReleased(core)) {
+      const list = await withTimeout(callCb(service.getList,service),15000,'核实原房间战历');
+      if (valid() && raidSessionReleased(core) && list?.unreceivedResultList?.some(item=>roomKey(item.raidCd)===prior.room)) {
+        return {status:'ended'};
+      }
+      return blocked('未确认原房间战果，禁止重复入场');
+    }
+    const type = prior.event ? GameConst.BATTLE_TYPE.EVENT_RAID : GameConst.BATTLE_TYPE.RAID;
+    const cd = session?.getRaidCd?.();
+    if (type == null || session?.canResume?.() !== true || session.getBattleType?.() !== type || roomKey(cd)!==prior.room) {
+      return blocked('战斗类型或房间已更换，已停止');
+    }
+    const result = await withTimeout(new Promise(resolve => service.resumeBattle(cd,
+      (err,stage,users,logs)=>resolve({err,stage,users,logs}))),15000,'恢复原 RAID');
+    const active = core.dao.BattleSession;
+    if (!valid() || result.err ||
+        (!raidSessionReleased(core) && (active?.getBattleType?.() !== type || roomKey(active?.getRaidCd?.()) !== prior.room)) ||
+        String(result.stage?.stageId)!==String(prior.stage) ||
+        (result.stage?.battleType != null && result.stage.battleType !== type) ||
+        (result.stage?.raidCd && roomKey(result.stage.raidCd)!==prior.room)) {
+      return blocked('原 RAID 恢复回执未通过核验');
+    }
+    core.sceneMgr.transition(SceneConst.ROOT_NAME.BATTLE,SceneConst.WINDOW_NO.TOP,false,
+      getFullAutoBattleParams({stageModel:result.stage,joinedUsers:result.users||[],actionLogs:result.logs||[],
+        autoRescueType:prior.autoRescue ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF}),undefined,true);
+    return {status:'resumed'};
+  }
+
   let battleNetRetryState = { key: null, count: 0, lastAt: 0 };
   function tryHandleBattleNetworkRetryPopup(core, pollKey) {
     if (!core?.ready || !core.scene || stopRequested) return null;
@@ -343,6 +457,7 @@
     if (battleNetRetryState.count >= maxRetries) {
       return {
         state: 'desync_title',
+        recoverable: true,
         reason: `战斗中网络波动自动重试已达上限（${maxRetries}次），已安全中止挂机，请检查网络或代理`,
       };
     }
@@ -352,7 +467,7 @@
       try {
         comp._onTapButtonEvent();
       } catch {
-        return { state: 'desync_title', reason: '尝试点击网络重试弹窗失败，已安全中止挂机' };
+        return { state: 'desync_title', recoverable: true, reason: '尝试点击网络重试弹窗失败，已安全中止挂机' };
       }
       return { state: 'retrying_network', retryCount: battleNetRetryState.count, maxRetries };
     }
@@ -360,8 +475,8 @@
   }
 
   function assertRaidPage(core = getCore()) {
-    const fatal = detectFatalTitlePopup(core);
-    if (fatal) throw new Error(fatal.text);
+    const issue = connectionIssue(core);
+    if (issue && issue.status !== 'title') throw new Error(issue.reason);
     if (!core.ready || !getCurrentPlace(core).inGame) {
       throw new Error('RAID 游戏画面已离开或未就绪，请手动进入游戏核实');
     }
@@ -537,8 +652,10 @@
    * Shared Potion Recovery Helpers (strictly recovery items only — NEVER spends Gems!)
    */
   let stopRequested = false;
+  let stopEpoch = 0;
 
   function requestStop() {
+    stopEpoch++;
     stopRequested = true;
     return true;
   }
@@ -1185,7 +1302,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.6',
+      bridgeVersion: '3.0.0-tw.12',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -1682,7 +1799,10 @@
 
   function getAccountIdentity() {
     const core = getCore();
-    if (!core.ready || !core.basic) return { ready: false, name: '', accountFingerprint: '' };
+    if (!core.ready || !core.basic) {
+      const issue = core.ready && connectionIssue(core);
+      return {ready:false, name:'', accountFingerprint:'', connection:issue?.status || 'loading'};
+    }
     return {
       ready: true,
       name: typeof core.basic.getUserName === 'function' ? String(core.basic.getUserName() || '').trim() : '',
@@ -3849,13 +3969,14 @@
   }
 
   async function suspendRaidOnce(exit, battleType, stageModel, isEvent, outcome) {
+    const epoch = stopEpoch;
     if (stopRequested || exit.leaving) return { state: 'settling' };
     const service = req('BattleServiceLogic');
     if (typeof service?.suspendRaidBattle !== 'function') throw new Error('无法确认 RAID 切后台功能');
     exit.leaving = true;
     const response = await withTimeout(new Promise(resolve => service.suspendRaidBattle(battleType, resolve)), 15000, 'RAID 切后台');
     if (response === false || response?.errStatus) throw new Error('RAID 切后台未成功');
-    if (stopRequested) return { state: 'settling' };
+    if (stopRequested || epoch !== stopEpoch) return { state: 'settling' };
     const current = getCore();
     assertRaidPage(current);
     exit.outcome = outcome;
@@ -3869,16 +3990,19 @@
     const core = getCore();
     if (!core.ready) return { state: 'loading' };
     const place = getCurrentPlace(core);
-    const fatalPopup = detectFatalTitlePopup(core);
-    if (fatalPopup) {
-      return { state: 'desync_title', reason: fatalPopup.text };
+    if (!core.scene || place.key === 'BOOT') return {state:'loading'};
+    if (options.exitRoot === 'RAID' && options.room && hasResumableBattleSession(core)) {
+      const currentRoom = roomKey(core.dao.BattleSession.getRaidCd?.());
+      if (currentRoom && currentRoom !== options.room) throw new Error('RAID 战斗房间已变化，停止监控');
     }
+    const issue = connectionIssue(core, true);
+    if (issue) return {
+      state: issue.status === 'disconnected' ? 'disconnected' : 'desync_title',
+      recoverable: issue.status === 'title', reason: issue.reason,
+    };
     const netRetry = tryHandleBattleNetworkRetryPopup(core, options.raidPollId ?? options.expectedStageId ?? options.exitRoot);
     if (netRetry) {
       return netRetry;
-    }
-    if (place.onTitle) {
-      return { state: 'desync_title', reason: '检测到游戏已返回标题画面' };
     }
     const BattleEndResultConst = req('BattleEndResultConst');
     const BattleConst = req('BattleConst');
@@ -4002,7 +4126,12 @@
     const continuePopups = raid ? [] : walkSceneComponents(core.scene, (cname) => /ContinueConfirmPopup|RaidBattleRescueRequestPopup/i.test(cname));
 
     if (raid && !stageModel) return { state: 'loading_battle' };
-    if (raid && !isRaid) throw new Error('当前战斗类型与 RAID 不符');
+    if (raid && (!isRaid || (typeof options.isEventRaid === 'boolean' && options.isEventRaid !== isEventRaidBattle))) {
+      throw new Error('当前战斗类型与 RAID 不符');
+    }
+    if (raid && options.room && stageModel.raidCd && roomKey(stageModel.raidCd) !== options.room) {
+      throw new Error('RAID 房间与目标不符');
+    }
     if (raid && options.expectedStageId != null && stageModel?.stageId != null &&
         String(options.expectedStageId) !== String(stageModel.stageId)) {
       throw new Error('RAID 战斗关卡与目标不符');
@@ -4584,6 +4713,9 @@
    */
   async function raidNextStep(options = {}, budgetState = {}) {
     if (stopRequested) return { action: 'stopped' };
+    const issue = connectionIssue(getCore());
+    if (issue?.status === 'disconnected' || issue?.status === 'title') return {action:'disconnected',summary:issue.reason};
+    if (issue) throw new Error(issue.reason);
     await ensureInGame({ requireInGame: true });
     await waitNotTransitioning();
     assertRaidPage();
@@ -4643,7 +4775,14 @@
 
     // Sync RAID user progress (UserRegularRaids / UserEventRaids)
     if (typeof raidService.getUserData === 'function') {
-      await withTimeout(callCb(raidService.getUserData, raidService), 12000, '同步 RAID 挑战记录');
+      try {
+        await withTimeout(callCb(raidService.getUserData, raidService), 12000, '同步 RAID 挑战记录');
+      } catch (err) {
+        if (options.recoverRead && /同步 RAID 挑战记录.*超时|ERR_NETWORK|ECONNRESET/i.test(err.message) && !detectFatalTitlePopup(getCore())) {
+          return {action:'disconnected',summary:'同步 RAID 挑战记录时网络无响应'};
+        }
+        throw err;
+      }
       assertRaidPage();
       if (stopRequested) {
         return { action: 'stopped', summary: '已按请求停止 RAID 同步' };
@@ -4695,6 +4834,7 @@
             isEventRaid: sType === GameConst.BATTLE_TYPE.EVENT_RAID,
             stageName: '恢复进行中的 RAID 战斗',
             isResume: true,
+            room: roomKey(existingSession.getRaidCd()),
             stageId: resumeRes.stageModel.stageId,
             fallbackTip,
           };
@@ -4791,7 +4931,16 @@
       };
     }
 
-    const listModel = await withTimeout(callCb(raidService.getList, raidService), 15000, '刷新 RAID 列表');
+    // This call is a list read. Never extend this retry path to a purchase, reward or entry.
+    let listModel;
+    try {
+      listModel = await withTimeout(callCb(raidService.getList, raidService), 15000, '刷新 RAID 列表');
+    } catch (err) {
+      if (options.recoverRead && /刷新 RAID 列表.*超时|ERR_NETWORK|ECONNRESET/i.test(err.message) && !detectFatalTitlePopup(getCore())) {
+        return {action:'disconnected',summary:'读取救援列表时网络无响应'};
+      }
+      throw err;
+    }
     if (stopRequested) {
       return { action: 'stopped', summary: '已按请求停止 RAID 扫描' };
     }
@@ -5078,6 +5227,7 @@
           isHost: false,
           isEventRaid,
           fallbackTip,
+          room: roomKey(room.raidCd),
           stageId: room.stageId,
           stageName: `救援 · ${stageTitle}`,
           deckNote: deckChoice.note,
@@ -5295,6 +5445,7 @@
       return {
         action: 'battle_started',
         isHost: true,
+        room: roomKey(appearRes.battleStage.raidCd || core.dao.BattleSession?.getRaidCd?.()),
         isEventRaid,
         fallbackTip,
         stageId,
@@ -14784,7 +14935,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.9',
+      version: '3.0.0-tw.12',
     getSnapshot,
     requestStop,
     clearStop,
@@ -14793,6 +14944,8 @@
     getPreloadAssetManifest,
     setPowerSaver,
     getAccountIdentity,
+    recoveryProbe,
+    reconcileRaid,
     ensureInGame,
     navigateTo,
     closeSafePopups,

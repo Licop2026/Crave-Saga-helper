@@ -1944,6 +1944,7 @@ function renderState(state) {
       $('cn-api-model-wrap').hidden = !showLlm;
       $('cn-api-key-wrap').hidden = !showLlm;
     }
+    if ($('opt-raidReconnect')) $('opt-raidReconnect').checked = config.raidReconnect === true;
     if ($('opt-humanizedDelay')) {
       $('opt-humanizedDelay').checked = config.humanizedDelay !== false;
     }
@@ -2106,6 +2107,10 @@ if ($('opt-desktopNotifyEnabled')) {
     window.helperApi.updateConfig({ desktopNotifyEnabled: e.target.checked });
   });
 }
+$('opt-raidReconnect')?.addEventListener('change', (e) => {
+  window.helperApi.updateConfig({ raidReconnect: e.target.checked });
+});
+
 if ($('opt-twAutoEnterGame')) {
   $('opt-twAutoEnterGame').addEventListener('change', (e) => {
     window.helperApi.updateConfig({ twAutoEnterGame: e.target.checked });
