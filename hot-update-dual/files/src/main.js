@@ -4498,8 +4498,8 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
       continue;
     }
 
-    if (poll.state === 'win') return { outcome: 'win' };
-    if (poll.state === 'lose') return { outcome: 'lose' };
+    if (poll.state === 'win') return { outcome: 'win', stageId: poll.stageId };
+    if (poll.state === 'lose') return { outcome: 'lose', stageId: poll.stageId };
     if (poll.state === 'desync_title') return { outcome: 'desync_title', reason: poll.reason || '发生数据不一致' };
     if (poll.state === 'suspended_wipe') return { outcome: 'suspended_wipe', turn: poll.turn };
     if (poll.state === 'suspended_turn') return { outcome: 'suspended_turn', turn: poll.turn, damage: poll.damage };
@@ -4521,11 +4521,14 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
     }
 
     if (poll.state === 'settling') {
+      settlingSince ??= Date.now();
       if (exitRoot === 'RAID') {
-        settlingSince ??= Date.now();
         if (Date.now() - settlingSince >= 45000) throw new Error('RAID 结算超过 45 秒仍未确认，请核实战况');
         rs.progressText = stageName + ' · 等待 RAID 结算和战斗会话结束…';
       } else {
+        if (Date.now() - settlingSince >= 45000) {
+          throw new Error(`关卡「${stageName}」结算超过 45 秒仍未完成，已安全停止并保留当前画面供人工核对`);
+        }
         rs.progressText = stageName + ' · 正在自动结算并切换下一关…';
       }
       pushState();
@@ -4740,7 +4743,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
 
         // Event battles exit safely to HOME (avoiding QUEST_TOP black screen when event quest data is active)
         const questExitRoot = step.isEvent ? 'HOME' : 'QUEST_TOP';
-        const battleOutcome = await waitForActiveBattle(slotId, step.stageName, questExitRoot);
+        const battleOutcome = await waitForActiveBattle(slotId, step.stageName, questExitRoot, {
+          expectedStageId: step.stageId,
+          questPollId: step.battlePollId,
+        });
         await pollSingleSlotState(slotId);
         if (checkGemCircuitBreaker(slotId, gemSnap, `推图「${step.stageName}」`)) break;
         gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
@@ -4757,7 +4763,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           break;
         }
 
-        if (battleOutcome.outcome !== 'win') {
+        if (
+          battleOutcome.outcome !== 'win' ||
+          (battleOutcome.stageId != null && step.stageId != null && Number(battleOutcome.stageId) !== Number(step.stageId))
+        ) {
           addLog('warn', `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.outcome || 'unknown'}），已暂停自动推图，请核对关卡进度`, slotId);
           break;
         }

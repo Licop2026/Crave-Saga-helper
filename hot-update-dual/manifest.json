@@ -1,18 +1,18 @@
 {
   "region": "dual",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T09:07:56.504Z",
+  "publishedAt": "2026-12-29T10:33:04.602Z",
   "notes": [
-    "修复补药后库存/AP延迟同步导致每日限额超限的问题（覆盖专武/日常/推图/RAID）",
-    "修复活动交换所修改兑换数量未失焦时旧预览仍可能提交旧数量的问题",
-    "修复攒石规划器同日奖励重复计入、日服混入国际服未来活动及过期自定义奖励仍计入的问题",
-    "欧特房间支持按会员/活动每日喂食上限循环喂满（如会员每日自动喂2次）"
+    "修复活动与普通关卡连战结算弹窗重复关闭及与场景切换冲突导致的黑屏风险",
+    "修复结算退出动作叠加、未落地判胜及旧战果误认问题",
+    "修复开战回执异常仍切入战斗的问题并补充剩余次数与旧接口倍率兼容校验",
+    "新增普通与活动关卡 45 秒结算卡死超时保护"
   ],
   "files": {
     "package.json": {
-      "sha256": "8f04f2cdb1247c9157c11006b8c10f8605cd04e9d85baeb5d3dec69c56ad81a9",
+      "sha256": "3c3bcc02245105c1904e5b0797b08e47c762b4f15203541893f362c0f24fd8fc",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -28,8 +28,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "f4c4c5e0b7f740346d5b76347f22d20db3b166e9644d55e4b75f69f688216ab9",
-      "size": 787580
+      "sha256": "e2ffd0efabab9b8062a4831a8055ab0f513511d71b3e67f5566c1800c3b827e1",
+      "size": 793350
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -40,8 +40,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "e9a0965f942a3757c6507b71b84f3db861d6b42143ddd52de1e6e9174f74c60f",
-      "size": 370016
+      "sha256": "2a1abfcb38870d43777d766ebce1c0de6882b06892384faec1c266a9b82eb5f4",
+      "size": 370504
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",

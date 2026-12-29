@@ -925,15 +925,15 @@
         const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, 1, 0), 12000, '使用体力回复药');
         let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
         let afterAp = UserUtils.getUserBasicData().getCurrentStamina();
-        if (afterOwned >= beforeOwned && afterAp <= beforeAp) {
-          if (isExplicitServiceRejection(useRes)) {
+        if (afterAp <= beforeAp) {
+          if (afterOwned >= beforeOwned && isExplicitServiceRejection(useRes)) {
             break;
           }
           for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
             await sleep(120);
             afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
             afterAp = UserUtils.getUserBasicData().getCurrentStamina();
-            if (afterOwned < beforeOwned || afterAp > beforeAp) break;
+            if (afterAp > beforeAp) break;
           }
           if (afterOwned >= beforeOwned && afterAp <= beforeAp) {
             unconfirmed = true;
@@ -949,6 +949,11 @@
         curAp = afterAp;
         if (typeof onSpent === 'function') {
           onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
+        }
+        if (afterAp <= beforeAp) {
+          // Inventory decreased while AP sync is delayed: stop instead of drinking extra bottles
+          unconfirmed = true;
+          break;
         }
       }
       if (usedHere > 0) {
@@ -4368,6 +4373,219 @@
   }
 
   const raidRewardPopup = /AchieveUserListPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|UserLevelUpPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|ReleaseNewAreaPopup|BattleFriendRequestPopup|FriendRequestPopup|RandomReceiveListPopup|ReceiveItemListPopup|ReceiveListPopup/i;
+  let questExit = null;
+  let questPollSeq = 0;
+  const staleQuestResults = new WeakSet();
+
+  function questExitFor(pollId, expectedStageId = null) {
+    const key = pollId != null ? String(pollId) : `stage:${expectedStageId ?? 'any'}`;
+    if (!questExit || questExit.id !== key) {
+      questExit = {
+        id: key,
+        expectedStageId,
+        leaving: false,
+        outcome: null,
+        resultComp: null,
+        dismissed: new WeakSet(),
+      };
+    }
+    return questExit;
+  }
+
+  function findActiveQuestResults(core) {
+    if (!core.scene) return [];
+    return walkSceneComponents(
+      core.scene,
+      (cname, comp, node) =>
+        node.activeInHierarchy !== false &&
+        comp.enabled !== false &&
+        !staleQuestResults.has(comp) &&
+        /(?:BattleEndResult|^BattleResult|^QuestResult)$/i.test(cname) &&
+        !/DailyBulkSkip|Item$/i.test(cname)
+    );
+  }
+
+  function markCurrentSceneResultsStale(core) {
+    if (!core || !core.scene) return;
+    const existing = walkSceneComponents(
+      core.scene,
+      (cname, comp) => /(?:BattleEndResult|^BattleResult|^QuestResult)$/i.test(cname) && !/DailyBulkSkip|Item$/i.test(cname)
+    );
+    for (const item of existing) {
+      if (item && item.comp) staleQuestResults.add(item.comp);
+    }
+  }
+
+  function getActualSceneRootName(core, place) {
+    const rawCurrent = core && core.sceneMgr && core.sceneMgr._currentRootName;
+    if (rawCurrent) return String(rawCurrent);
+    return (place && place.key) || '';
+  }
+
+  async function pollQuestExit(core, place, options, exit) {
+    const waiting = { state: 'settling' };
+    const actualRoot = getActualSceneRootName(core, place);
+    const settlementPopups = core.scene
+      ? walkSceneComponents(
+          core.scene,
+          (cname, comp, node) =>
+            node.activeInHierarchy !== false &&
+            comp.enabled !== false &&
+            raidRewardPopup.test(cname)
+        )
+      : [];
+    const results = findActiveQuestResults(core);
+
+    if (!exit.outcome && !results.length && !settlementPopups.length) {
+      return null;
+    }
+
+    // Never touch popups, result buttons, or scene transitions while Cocos is mid-transition or loading
+    if (stopRequested || !core.sceneMgr || core.sceneMgr.isDuringTransition() || isClientLoading()) {
+      return waiting;
+    }
+
+    // Handle at most ONE undismissed top-level popup per poll; never overlap closing animation with scene transition
+    if (settlementPopups.length > 0) {
+      for (const p of settlementPopups) {
+        const comp = p && p.comp;
+        if (!comp || exit.dismissed.has(comp)) continue;
+        const closeFn =
+          typeof comp._onTapCloseButton === 'function'
+            ? comp._onTapCloseButton
+            : typeof comp.close === 'function'
+              ? comp.close
+              : null;
+        if (!closeFn) continue;
+        exit.dismissed.add(comp);
+        try {
+          await withTimeout(Promise.resolve(closeFn.call(comp)), 10000, '关闭结算弹窗');
+        } catch {}
+        break;
+      }
+      return waiting;
+    }
+
+    // Do not accept a leftover result component when we are already off BATTLE and never observed this battle's outcome
+    if (actualRoot !== 'BATTLE' && !exit.outcome) {
+      for (const r of results) {
+        if (r && r.comp) staleQuestResults.add(r.comp);
+      }
+      return waiting;
+    }
+
+    // Wait until battle session is released before acting on result or confirming completion
+    if (hasResumableBattleSession(core)) {
+      return waiting;
+    }
+
+    const resEntry = results[0] || null;
+    const resComp = resEntry && resEntry.comp;
+    if (resComp && !exit.outcome) {
+      const expectedId = options.expectedStageId != null ? options.expectedStageId : exit.expectedStageId;
+      if (expectedId != null && resComp._stageId != null && String(expectedId) !== String(resComp._stageId)) {
+        return {
+          state: 'desync_title',
+          reason: `结算关卡(${resComp._stageId})与本场(${expectedId})不一致，已停止自动操作`,
+          stageId: resComp._stageId,
+        };
+      }
+      const bStatus = resComp._battleStatus;
+      const codes = req('BattleEndResultConst')?.BATTLE_STATUS;
+      if (bStatus === undefined || bStatus === null) {
+        return {
+          state: 'unconfirmed_result',
+          reason: '战斗结算胜负状态缺失，未计入通关',
+          stageId: resComp._stageId ?? expectedId ?? null,
+        };
+      }
+      const winCode = codes && codes.WIN != null ? codes.WIN : 1;
+      const loseCodes = codes
+        ? [codes.LOSE, codes.LOSS, codes.DEFEAT, codes.TIME_OUT, codes.TIMEOUT].filter((v) => v != null)
+        : [2];
+      const state =
+        bStatus === winCode
+          ? 'win'
+          : loseCodes.includes(bStatus)
+            ? 'lose'
+            : null;
+      if (!state) {
+        return waiting;
+      }
+      exit.outcome = { state, stageId: resComp._stageId ?? expectedId ?? null };
+      exit.resultComp = resComp;
+    }
+
+    if (!exit.outcome) {
+      return waiting;
+    }
+
+    // If we have already left BATTLE, verify scene settled, loading finished, session released, and result cleared
+    if (actualRoot !== 'BATTLE') {
+      if (results.length > 0 || isClientLoading() || core.sceneMgr.isDuringTransition() || hasResumableBattleSession(core)) {
+        return waiting;
+      }
+      const outcome = exit.outcome;
+      if (exit.resultComp) staleQuestResults.add(exit.resultComp);
+      questExit = null;
+      refreshGlobalHeader();
+      return outcome;
+    }
+
+    // Still on BATTLE: trigger AT MOST ONE exit transition per battle; never stack transition + next button
+    if (exit.leaving) {
+      return waiting;
+    }
+    exit.leaving = true;
+
+    const { sceneMgr, SceneConst } = core;
+    const ButtonUtils = req('ButtonUtils');
+    if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
+      try { ButtonUtils.enableAllButtons(); } catch {}
+    }
+    const LoadingUtils = req('LoadingUtils');
+    if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
+      try { LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
+    }
+
+    const exitRootKey =
+      options.exitRoot && SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME[options.exitRoot]
+        ? SceneConst.ROOT_NAME[options.exitRoot]
+        : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
+    sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
+    await waitNotTransitioning();
+    if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
+      try { LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
+    }
+
+    const liveCore = getCore();
+    const afterPlace = getCurrentPlace(liveCore);
+    const afterIssue = connectionIssue(liveCore, true);
+    if (afterPlace.key === 'TITLE' || afterIssue) {
+      questExit = null;
+      return {
+        state: 'fatal_title',
+        reason: (afterIssue && afterIssue.reason) || '结算退出时游戏返回标题画面，未计入通关',
+      };
+    }
+    const afterActualRoot = getActualSceneRootName(liveCore, afterPlace);
+    const remainingResults = findActiveQuestResults(liveCore);
+    if (
+      afterActualRoot === 'BATTLE' ||
+      (liveCore.sceneMgr && liveCore.sceneMgr.isDuringTransition()) ||
+      isClientLoading() ||
+      hasResumableBattleSession(liveCore) ||
+      remainingResults.length > 0
+    ) {
+      return waiting;
+    }
+
+    const outcome = exit.outcome;
+    if (exit.resultComp) staleQuestResults.add(exit.resultComp);
+    questExit = null;
+    refreshGlobalHeader();
+    return outcome;
+  }
 
   async function pollRaidExit(core, place, options, exit) {
     const waiting = { state: 'settling' };
@@ -4560,97 +4778,9 @@
       const outcome = await pollRaidExit(core, place, options, raid);
       if (outcome) return outcome;
     } else {
-      // Close settlement popups (first-clear reward, level-up, new story/unit/area, friend request, RAID participants)
-      // Prefer _onTapCloseButton() so Cocos Popup fires POPUP_EVENT.CLOSE and advances the settlement waterfall cleanly
-      const settlementPopups = core.scene
-        ? walkSceneComponents(
-            core.scene,
-            (cname, comp, node) =>
-              node.activeInHierarchy !== false &&
-              comp.enabled !== false &&
-              /AchieveUserListPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|UserLevelUpPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|ReleaseNewAreaPopup|BattleFriendRequestPopup|FriendRequestPopup|RandomReceiveListPopup|ReceiveItemListPopup|ReceiveListPopup/i.test(
-                cname
-              )
-          )
-        : [];
-      for (const p of settlementPopups) {
-        try {
-          if (p.comp && typeof p.comp._onTapCloseButton === 'function') p.comp._onTapCloseButton();
-          else if (p.comp && typeof p.comp.close === 'function') p.comp.close();
-        } catch {}
-      }
-
-      const results = core.scene
-        ? walkSceneComponents(
-            core.scene,
-            (cname, comp, node) =>
-              node.activeInHierarchy !== false &&
-              comp.enabled !== false &&
-              /(?:BattleEndResult|BattleResult|QuestResult)/i.test(cname) &&
-              !/DailyBulkSkip/i.test(cname)
-          )
-        : [];
-
-      if (settlementPopups.length > 0 && results.length === 0) {
-        // Wait for settlement waterfall (e.g. level-up / reward popup) to close cleanly before leaving BATTLE;
-        // forcing scene transition mid-popup causes Cocos transition overlay black screens.
-        return { state: 'settling' };
-      }
-
-      if (results.length > 0) {
-        const resEntry = results[0] || null;
-        const resComp = resEntry && resEntry.comp;
-        const bStatus = resComp && resComp._battleStatus !== undefined ? resComp._battleStatus : 1;
-        const rawWinCode =
-          BattleEndResultConst && BattleEndResultConst.BATTLE_STATUS
-            ? BattleEndResultConst.BATTLE_STATUS.WIN
-            : undefined;
-        const WIN_CODE = rawWinCode !== undefined && rawWinCode !== null ? rawWinCode : 1;
-        const isWin = bStatus === WIN_CODE;
-
-        closeSafePopups(true);
-        if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
-          try {
-            ButtonUtils.enableAllButtons();
-          } catch {}
-        }
-        const LoadingUtils = req('LoadingUtils');
-        if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
-          try {
-            LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false);
-          } catch {}
-        }
-
-        const { sceneMgr, SceneConst } = core;
-        if (sceneMgr && !sceneMgr.isDuringTransition()) {
-          const exitRootKey =
-            options.exitRoot && SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME[options.exitRoot]
-              ? SceneConst.ROOT_NAME[options.exitRoot]
-              : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
-          sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
-          await sleep(520);
-          await waitNotTransitioning();
-          if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
-            try {
-              LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false);
-            } catch {}
-          }
-        }
-
-        // If still on BATTLE scene (e.g. animation/popup lock or multi-step "次へ" result), nudge official result buttons & retry next tick
-        const afterPlace = getCurrentPlace(getCore());
-        if (afterPlace.key === 'BATTLE') {
-          nudgeQuestResultNext(resEntry);
-          return { state: 'settling' };
-        }
-
-        refreshGlobalHeader();
-        return {
-          state: isWin ? 'win' : 'lose',
-          stageId: resComp && resComp._stageId,
-        };
-      }
-
+      const qExit = questExitFor(options.questPollId, options.expectedStageId ?? null);
+      const outcome = await pollQuestExit(core, place, options, qExit);
+      if (outcome) return outcome;
     }
 
     if (place.key !== 'BATTLE') {
@@ -5721,7 +5851,23 @@
         });
       }
 
-      const laps = boostPlan.laps;
+      if (safeCall(stageModel, 'isBattleLimit', false)) {
+        const remBattle = safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel);
+        if (remBattle !== null && Number.isFinite(Number(remBattle)) && Number(remBattle) <= 0) {
+          return {
+            action: 'blocked',
+            apPotionsUsed,
+            potionItems,
+            summary: `关卡「${stageName}」今日剩余挑战次数已用完`,
+          };
+        }
+      }
+
+      const supportsLapsArg =
+        typeof service.startBattle !== 'function' ||
+        service.startBattle.length === 0 ||
+        service.startBattle.length >= 6;
+      const laps = supportsLapsArg ? boostPlan.laps : 0;
       const totalApNeeded = apNeeded * (laps + 1);
       if (UserUtils.getUserBasicData().getCurrentStamina() < totalApNeeded + apReserve) {
         return {
@@ -5738,23 +5884,38 @@
         }
       }
 
+      const startArity = typeof service.startBattle === 'function' ? service.startBattle.length : 0;
+      const effectiveLaps = startArity > 0 && startArity <= 5 ? 0 : laps;
+      const effectiveMult = effectiveLaps + 1;
+      const effectiveApCost = apNeeded * effectiveMult;
+
       const battleStage = await withTimeout(
         callCbCompat(service.startBattle, service, [
           stageId,
           deckChoice.deckId,
           isScoreAttack ? '' : friendChoice.friendUserCd,
           isScoreAttack ? '' : friendChoice.friendSummonCd,
-          laps,
+          effectiveLaps,
         ]),
         20000,
         `进入关卡 ${stageName}`
       );
-      if (!battleStage || battleStage === false) {
+      const retStageId =
+        battleStage && typeof battleStage === 'object'
+          ? (safeCall(battleStage, 'getStageId', null) ?? (battleStage.stageId ?? null))
+          : null;
+      const validBattleReply =
+        Boolean(battleStage) &&
+        typeof battleStage === 'object' &&
+        isServiceReplyOk(battleStage) &&
+        !(battleStage.errStatus != null && Number(battleStage.errStatus) !== 0) &&
+        (retStageId === null || Number(retStageId) === Number(stageId));
+      if (!validBattleReply) {
         throw new Error(`启动关卡「${stageName}」失败，服务器未返回有效战斗数据`);
       }
 
       if (stopRequested) {
-        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: totalApNeeded, apBoostMult: laps + 1,
+        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: effectiveApCost, apBoostMult: effectiveMult,
           apPotionsUsed, potionItems, summary: `关卡「${stageName}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
       }
       const ButtonUtils = req('ButtonUtils');
@@ -5766,6 +5927,12 @@
         try { LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
       }
       await waitNotTransitioning();
+
+      // Mark any leftover result component from prior battles as stale before entering BATTLE
+      markCurrentSceneResultsStale(getCore());
+      const battlePollId = `q_${++questPollSeq}_${stageId}`;
+      questExit = null;
+      questExitFor(battlePollId, stageId);
 
       core.sceneMgr.transition(
         SceneConst.ROOT_NAME.BATTLE,
@@ -5782,12 +5949,13 @@
 
       return {
         action: 'battle_started',
+        battlePollId,
         stageId,
         stageName,
         isEvent: Boolean(isEvent),
-        apCost: totalApNeeded,
-        apBoostLaps: laps,
-        apBoostMult: laps + 1,
+        apCost: effectiveApCost,
+        apBoostLaps: effectiveLaps,
+        apBoostMult: effectiveMult,
         apPotionsUsed,
         potionItems,
         deckNote: deckChoice.note,
