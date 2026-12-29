@@ -1,23 +1,22 @@
 {
   "region": "dual",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T10:33:04.602Z",
+  "publishedAt": "2026-12-29T15:17:30.501Z",
   "notes": [
-    "修复活动与普通关卡连战结算弹窗重复关闭及与场景切换冲突导致的黑屏风险",
-    "修复结算退出动作叠加、未落地判胜及旧战果误认问题",
-    "修复开战回执异常仍切入战斗的问题并补充剩余次数与旧接口倍率兼容校验",
-    "新增普通与活动关卡 45 秒结算卡死超时保护"
+    "修复一键配武器触发系统错误回到启动页的问题（改用官方原子配装接口）",
+    "修复汉化富文本标签被机翻破坏溢出按钮及IDコピー误译问题，并加粗汉化中文字体观感",
+    "修复本地资源缓存缺少私有网络访问头及回环失败时可能导致的进游戏黑屏转圈问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "3c3bcc02245105c1904e5b0797b08e47c762b4f15203541893f362c0f24fd8fc",
+      "sha256": "d05eb1009e8da1d372b52b76c14626aae37ecd0fc59ed6825765477ee8ffeae3",
       "size": 282
     },
     "src/asset-cache.js": {
-      "sha256": "3899eb7e4554ed44468efe4a060466517a594c3ff325ad8416c0b2cf322b17fb",
-      "size": 28931
+      "sha256": "22f5e502e5318cc866a2f7289cdcbcf64d4c1d895afa50b6599691d9c74db734",
+      "size": 29230
     },
     "src/bootstrap.js": {
       "sha256": "42fe3002686ff58ed9c9a54eceac1f70132354e8466fb16058e211f123cb8910",
@@ -28,20 +27,20 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "e2ffd0efabab9b8062a4831a8055ab0f513511d71b3e67f5566c1800c3b827e1",
-      "size": 793350
+      "sha256": "ea552600a40579e04eb91fb8c33b6f7442c3c3f407df8e2152a5bf10f85aea51",
+      "size": 795742
     },
     "src/i18n-dict.js": {
-      "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
-      "size": 22020
+      "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
+      "size": 22203
     },
     "src/ledger-activity.js": {
       "sha256": "e8c43fb4742bc9c4873467d0c5d7fa135c6910b448415ebe19b7420e7c88afa4",
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "2a1abfcb38870d43777d766ebce1c0de6882b06892384faec1c266a9b82eb5f4",
-      "size": 370504
+      "sha256": "c3c362e0af3306be52ef3baa08e9b434b1450ff405a6b00e3b8cda85bf2ff78c",
+      "size": 371159
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",

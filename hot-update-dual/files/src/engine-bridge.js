@@ -9324,15 +9324,35 @@
       throw new Error('当前编队没有上阵魂友，无法配装武器');
     }
 
-    for (const c of chars) {
-      const cd = c.userData && c.userData.getCharacterCd ? c.userData.getCharacterCd() : '';
-      if (!cd) continue;
-      checkWriteContext(options);
-      await withTimeout(
-        writeCb(deckService.organizeEquipments, deckService, deckId, cd),
-        15000,
-        '自动装配角色武器'
+    const policies = Array.isArray(options.policies)
+      ? options.policies.map(Number).filter((x) => x >= 1)
+      : [];
+    checkWriteContext(options);
+    if (typeof deckService.organizeUnits === 'function') {
+      const orgReply = await withTimeout(
+        writeCb(deckService.organizeUnits, deckService, deckId, [3], [], policies, [], [], []),
+        20000,
+        '自动装配编队武器'
       );
+      if (!isServiceReplyOk(orgReply) || (orgReply && orgReply.errStatus != null && Number(orgReply.errStatus) !== 0)) {
+        throw new Error('服务端自动配装武器返回异常，请在游戏内确认编队状态');
+      }
+    } else if (typeof deckService.organizeEquipments === 'function') {
+      for (const c of chars) {
+        const cd = c.userData && c.userData.getCharacterCd ? c.userData.getCharacterCd() : '';
+        if (!cd) continue;
+        checkWriteContext(options);
+        const eqReply = await withTimeout(
+          writeCb(deckService.organizeEquipments, deckService, deckId, cd),
+          15000,
+          '自动装配角色武器'
+        );
+        if (!isServiceReplyOk(eqReply) || (eqReply && eqReply.errStatus != null && Number(eqReply.errStatus) !== 0)) {
+          throw new Error('自动装配角色武器返回异常，已中止剩余装配');
+        }
+      }
+    } else {
+      throw new Error('当前客户端未开放自动配装武器接口');
     }
 
     refreshGlobalHeader();
@@ -9609,14 +9629,25 @@
       return { status: 'done', deckId, summary: '已生成扫荡队 #' + deckId + '，加成角色 ' + matchedCharCount + ' 名、神器 ' + matchedSummonCount + ' 件' };
     }
 
-    // Auto-equip optimal weapons for each picked character
-    for (const c of deckCharacters) {
+    // Auto-equip optimal weapons for the deck via official atomic organizeUnits([3])
+    if (deckCharacters.length > 0) {
       checkWriteContext(options);
-      await withTimeout(
-        writeCb(deckService.organizeEquipments, deckService, deckId, c.characterCd),
-        15000,
-        '为活动队角色自动配装武器'
-      );
+      if (typeof deckService.organizeUnits === 'function') {
+        await withTimeout(
+          writeCb(deckService.organizeUnits, deckService, deckId, [3], [], [], [], [], []),
+          20000,
+          '为活动队自动配装武器'
+        );
+      } else if (typeof deckService.organizeEquipments === 'function') {
+        for (const c of deckCharacters) {
+          checkWriteContext(options);
+          await withTimeout(
+            writeCb(deckService.organizeEquipments, deckService, deckId, c.characterCd),
+            15000,
+            '为活动队角色自动配装武器'
+          );
+        }
+      }
     }
 
     refreshGlobalHeader();
@@ -9935,6 +9966,8 @@
     if (!i18nState.autoTranslate) return false;
     const trimmed = str.trim();
     if (trimmed.length < 2 || trimmed.length > MAX_SINGLE_TRANSLATE_LEN) return false;
+    // Never send Cocos RichText / HTML markup tags to external translation APIs (prevents tag corruption like <img src="visible_all">)
+    if (/<\/?[a-zA-Z][^>]*>/.test(trimmed)) return false;
     // Privacy guard: never send account names, user IDs, guild names, emails, or tokens to external translation APIs
     if (containsAccountPrivateText(trimmed)) return false;
     // Allow Japanese kana OR 2+ CJK kanji (so pure-kanji JP buttons/terms like 出撃確認/獲得報酬 also get translated!)
@@ -9952,6 +9985,10 @@
 
   function translatePlainText(raw) {
     if (typeof raw !== 'string' || !raw) return raw;
+    // If a string contains Cocos RichText markup tags (e.g. <img src="visible_all">全員), always preserve tags via translateRichText
+    if (raw.indexOf('<') !== -1 && /<\/?[a-zA-Z][^>]*>/.test(raw)) {
+      return translateRichText(raw);
+    }
     const trimmed = raw.trim();
     if (!trimmed) return raw;
 
@@ -10032,6 +10069,7 @@
         comp._csOrigFont = comp.font;
         comp._csOrigFontFamily = comp.fontFamily;
         comp._csOrigUseSysFont = comp.useSystemFont;
+        comp._csOrigEnableBold = comp.enableBold;
         comp._csFontPatched = true;
       }
       if (!comp.useSystemFont) {
@@ -10040,6 +10078,10 @@
       }
       if (comp.fontFamily !== CN_FONT_FAMILY) {
         comp.fontFamily = CN_FONT_FAMILY;
+      }
+      // Match the original bold Japanese game UI weight instead of hairline-thin system sans-serif
+      if (typeof comp.enableBold === 'boolean' && !comp.enableBold) {
+        comp.enableBold = true;
       }
     } catch {}
   }
@@ -10051,6 +10093,9 @@
       comp.font = comp._csOrigFont || null;
       if (comp._csOrigFontFamily !== undefined) {
         comp.fontFamily = comp._csOrigFontFamily;
+      }
+      if (comp._csOrigEnableBold !== undefined && typeof comp.enableBold === 'boolean') {
+        comp.enableBold = Boolean(comp._csOrigEnableBold);
       }
       comp._csFontPatched = false;
     } catch {}

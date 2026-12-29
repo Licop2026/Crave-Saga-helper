@@ -3433,6 +3433,18 @@ async function ensureSlotViewCreated(slotId) {
         assetCache.recordCompletedAsset(details.url, slotSession);
       }
     });
+
+    if (typeof slotSession.webRequest.onErrorOccurred === 'function') {
+      slotSession.webRequest.onErrorOccurred((details) => {
+        if (assetCache && typeof assetCache.isLocalCacheUrl === 'function' && assetCache.isLocalCacheUrl(details.url)) {
+          const now = Date.now();
+          if (!(ctx.bypassAssetsUntil > now)) {
+            ctx.bypassAssetsUntil = now + 10 * 60 * 1000;
+            addLog('warn', `检测到本地资源缓存回环加载失败（${details.error || 'network_error'}），已自动绕过本地缓存直连官方资源 10 分钟；如画面卡住请点右上角刷新`, slotId);
+          }
+        }
+      });
+    }
   }
 
   await applyProxyToSingleSession(slotSession, slotRegion, slotId === 1);

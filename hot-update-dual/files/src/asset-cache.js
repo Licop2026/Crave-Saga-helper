@@ -340,6 +340,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Methods': 'GET, OPTIONS',
             'Access-Control-Allow-Headers': '*',
+            'Access-Control-Allow-Private-Network': 'true',
             'Cross-Origin-Resource-Policy': 'cross-origin',
           });
           res.end();
@@ -364,6 +365,7 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
           'Content-Type': cached.meta.contentType || guessContentType(new URL(targetUrl).pathname),
           'Content-Length': String(cached.buf.length),
           'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Private-Network': 'true',
           'Cross-Origin-Resource-Policy': 'cross-origin',
           'Cache-Control': 'no-store',
           'X-CS-Asset-Cache': 'HIT',
@@ -813,8 +815,13 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
     }
   }
 
+  function isLocalCacheUrl(rawUrl) {
+    return Boolean(localPort && typeof rawUrl === 'string' && rawUrl.startsWith(`http://127.0.0.1:${localPort}/a?`));
+  }
+
   return {
     getRedirectUrlIfCached,
+    isLocalCacheUrl,
     recordCompletedAsset,
     registerAssetHost,
     setStatusText,
