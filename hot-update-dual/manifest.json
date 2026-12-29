@@ -1,17 +1,16 @@
 {
   "region": "dual",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T17:26:48.122Z",
+  "publishedAt": "2026-12-29T17:42:36.042Z",
   "notes": [
-    "新增四开支持并修复 4 号关闭、备份导出/导入串号、重启保留已关闭槽位及旧版暂停记录迁移",
-    "优化省电模式与内存回收节流守卫，修复百科切号旧头像残留、图标缓存超限及静态资源中转上限",
-    "修复活动 4 倍刷关场景就绪校验、四开切换指定关卡串号、活动商店兑换锁死及队伍状态窗口切号显示问题"
+    "清理百科左侧导航与账号首页杂乱图标及全部彩色 emoji，保持界面清爽统一",
+    "仅保留导师名片区来自游戏的代表魂友头像，避免道具图标错配与重复"
   ],
   "files": {
     "package.json": {
-      "sha256": "eb37297c6c3d8b28d6bb0bf54d2049271790b9ec61e627847647cf0ecbac2566",
+      "sha256": "05d3174fdbf5fe5a7f94a2c432c53b9d9e83303ae39e73c23a62644e79068929",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -91,12 +90,12 @@
       "size": 40310
     },
     "src/renderer/wiki.html": {
-      "sha256": "de59c05c7a80150ab05eb7ca33da97350a73a4947f96ae559fffa759dd8d6844",
-      "size": 12973
+      "sha256": "479b521219ead3eb1924f4beb40b0fd8df326f739863021cc36951d0874e106b",
+      "size": 9109
     },
     "src/renderer/wiki.js": {
-      "sha256": "f5670e381c3a822e041459996baa48d83a2b516807928fefc1a5c3c0e00fac22",
-      "size": 221429
+      "sha256": "f56b6325d0579639529d873d9f9fd8ff09f4db0b5a0fc1441fe7c5fbe3ab7760",
+      "size": 218190
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",

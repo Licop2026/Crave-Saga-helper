@@ -600,40 +600,9 @@ function resolveWikiGameIcons(data) {
 }
 
 function hydrateWikiNavIcons() {
-  const icons = resolveWikiGameIcons(wikiData);
-  const map = {
-    account: icons.leadChar,
-    characters: icons.topChar,
-    summons: icons.topSummon,
-    equipments: icons.topEquip,
-    rings: icons.ringBook,
-    items: icons.apPotion || icons.material,
-    events: icons.eventItem || icons.gold,
-    ledgerGacha: icons.gachaTicket || icons.gem,
-    weaponPieces: icons.weaponPiece || icons.topEquip,
-    pieces: icons.unitPiece || icons.topChar,
-  };
-  for (const el of document.querySelectorAll('.wiki-nav [data-nav-icon]')) {
-    const key = el.dataset.navIcon;
-    const url = buildIconUrl(map[key] || '');
-    if (!url) {
-      el.dataset.iconReqSeq = String((Number(el.dataset.iconReqSeq) || 0) + 1);
-      delete el.dataset.iconUrl;
-      delete el.dataset.loaded;
-      delete el.dataset.loadedSlot;
-      delete el.dataset.loadedUrl;
-      resetIconBoxVisual(el);
-      continue;
-    }
-    if (el.dataset.iconUrl !== url || el.dataset.loadedSlot !== String(currentSlot)) {
-      resetIconBoxVisual(el);
-      el.dataset.iconUrl = url;
-      delete el.dataset.loaded;
-      delete el.dataset.loadedSlot;
-      delete el.dataset.loadedUrl;
-    }
-    void hydrateIconContainer(el);
-  }
+  // Keep all 13 sidebar navigation icons as a clean, uniform vector SVG set
+  // instead of mixing mismatched 22px game thumbnails with monochrome SVGs.
+  clearWikiNavIcons();
 }
 
 function iconBoxHtml(iconPath, cls, fallbackSvg) {
@@ -757,16 +726,13 @@ function renderAccountSection() {
   };
 
   const icons = resolveWikiGameIcons(wikiData);
-  const svgUser = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.5" r="2.7"/><path d="M3 13.5c.8-2.4 2.7-3.5 5-3.5s4.2 1.1 5 3.5"/></svg>';
-  const svgGem = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2l4.8 4.2L8 13.8 3.2 6.4z"/><path d="M3.2 6.4h9.6"/></svg>';
-  const svgPotion = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6.2 2.2h3.6M7 2.2v2.4l-3.3 4.8a2.8 2.8 0 0 0 2.3 4.4h4a2.8 2.8 0 0 0 2.3-4.4L9 4.6V2.2"/></svg>';
-  const svgGift = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="6.2" width="11" height="7.5" rx="1.2"/><path d="M2 6.2h12M8 6.2v7.5M8 6.2c-.8-1.8-2.8-2.4-3.3-1.2-.4 1 .8 1.2 3.3 1.2zm0 0c.8-1.8 2.8-2.4 3.3-1.2.4 1-.8 1.2-3.3 1.2z"/></svg>';
+  const leadAvatarHtml = icons.leadChar ? iconBoxHtml(icons.leadChar, 'kpi-icon', '') : '';
 
   $('wiki-content').innerHTML = `
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-head-row">
-          ${iconBoxHtml(icons.leadChar, 'kpi-icon', svgUser)}
+          ${leadAvatarHtml}
           <div class="kpi-body">
             <span class="k-label">导师名 / Rank</span>
             <span class="k-val">${acc.name}</span>
@@ -775,40 +741,25 @@ function renderAccountSection() {
         </div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-head-row">
-          ${iconBoxHtml(icons.gem, 'kpi-icon is-gold', svgGem)}
-          <div class="kpi-body">
-            <span class="k-label">神绊石资产</span>
-            <span class="k-val" style="color:var(--gold);">${fmt(acc.totalGem)}</span>
-            <span class="k-sub">免费 ${fmt(acc.freeGem)} · 付费 ${fmt(acc.paidGem)}</span>
-          </div>
-        </div>
+        <span class="k-label">神绊石资产</span>
+        <span class="k-val" style="color:var(--gold);">${fmt(acc.totalGem)}</span>
+        <span class="k-sub">免费 ${fmt(acc.freeGem)} · 付费 ${fmt(acc.paidGem)}</span>
       </div>
       <div class="kpi-card">
-        <div class="kpi-head-row">
-          ${iconBoxHtml(icons.apPotion, 'kpi-icon', svgPotion)}
-          <div class="kpi-body">
-            <span class="k-label">体力 / 救援 / 药水</span>
-            <span class="k-val">${acc.ap}/${acc.maxAp} · RP ${acc.bp}/${acc.maxBp}</span>
-            <span class="k-sub">AP药 ${fmt(acc.apPotions)} · RP药 ${fmt(acc.bpPotions)} · 扫荡券 ${fmt(acc.skipTickets)}</span>
-          </div>
-        </div>
+        <span class="k-label">体力 / 救援 / 药水</span>
+        <span class="k-val">${acc.ap}/${acc.maxAp} · RP ${acc.bp}/${acc.maxBp}</span>
+        <span class="k-sub">AP药 ${fmt(acc.apPotions)} · RP药 ${fmt(acc.bpPotions)} · 扫荡券 ${fmt(acc.skipTickets)}</span>
       </div>
       <div class="kpi-card">
-        <div class="kpi-head-row">
-          ${iconBoxHtml(icons.gem, 'kpi-icon', svgGift)}
-          <div class="kpi-body">
-            <span class="k-label">还可免费获取神绊石</span>
-            <span class="k-val" style="color:var(--accent);">+${fmt(fg.totalGems)}</span>
-            <span class="k-sub">立即可挖/领 ≈ ${fmt(fg.claimableNowGems)} 石 · 金币 ${fmt(acc.gold)}</span>
-          </div>
-        </div>
+        <span class="k-label">还可免费获取神绊石</span>
+        <span class="k-val" style="color:var(--accent);">+${fmt(fg.totalGems)}</span>
+        <span class="k-sub">立即可挖/领 ≈ ${fmt(fg.claimableNowGems)} 石 · 金币 ${fmt(acc.gold)}</span>
       </div>
     </div>
 
     <div class="section-card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
-        <h2 style="margin:0;" class="sec-title-row">${iconBoxHtml(icons.gem, 'sec-icon', svgGem)}<span>还可免费获取神绊石统计（按来源明细）</span></h2>
+        <h2 style="margin:0;">还可免费获取神绊石统计（按来源明细）</h2>
         <span class="tag tag-ssr" style="font-size:12px;">总计可获 +${fmt(fg.totalGems)} 石（约 ${Math.floor(fg.totalGems / 300)} 抽）</span>
       </div>
       ${freeGemRowsHtml}
@@ -817,37 +768,37 @@ function renderAccountSection() {
     ${renderGemHistoryCard()}
 
     <div class="section-card">
-      <h2 class="sec-title-row">${iconBoxHtml(icons.topChar, 'sec-icon', svgUser)}<span>图鉴收集进度</span></h2>
+      <h2>图鉴收集进度</h2>
       <div class="progress-row">
-        <span class="progress-label-wrap">${iconBoxHtml(icons.topChar, 'progress-icon', '')}<span class="p-name">全魂友图鉴</span></span>
+        <span class="p-name">全魂友图鉴</span>
         <div class="progress-bar"><div class="progress-fill" style="width:${charPct}%"></div></div>
         <span class="p-num">${acc.charOwned} / ${acc.charTotal} (${charPct}%)</span>
       </div>
       <div class="progress-row">
-        <span class="progress-label-wrap">${iconBoxHtml(icons.leadChar, 'progress-icon', '')}<span class="p-name">SSR 魂友</span></span>
+        <span class="p-name">SSR 魂友</span>
         <div class="progress-bar"><div class="progress-fill" style="width:${pct(ssrChar.owned, ssrChar.total)}%;background:var(--gold)"></div></div>
         <span class="p-num">${ssrChar.owned} / ${ssrChar.total} (${pct(ssrChar.owned, ssrChar.total)}%)</span>
       </div>
       <div class="progress-row">
-        <span class="progress-label-wrap">${iconBoxHtml(icons.topSummon, 'progress-icon', '')}<span class="p-name">全神器图鉴</span></span>
+        <span class="p-name">全神器图鉴</span>
         <div class="progress-bar"><div class="progress-fill" style="width:${sumPct}%"></div></div>
         <span class="p-num">${acc.summonOwned} / ${acc.summonTotal} (${sumPct}%)</span>
       </div>
       <div class="progress-row">
-        <span class="progress-label-wrap">${iconBoxHtml(icons.topSummon, 'progress-icon', '')}<span class="p-name">SSR 神器</span></span>
+        <span class="p-name">SSR 神器</span>
         <div class="progress-bar"><div class="progress-fill" style="width:${pct(ssrSum.owned, ssrSum.total)}%;background:var(--gold)"></div></div>
         <span class="p-num">${ssrSum.owned} / ${ssrSum.total} (${pct(ssrSum.owned, ssrSum.total)}%)</span>
       </div>
     </div>
 
     <div class="section-card">
-      <h2 class="sec-title-row">${iconBoxHtml(icons.topEquip, 'sec-icon', '')}<span>已持有魂友六属性分布 & 仓库资产</span></h2>
+      <h2>已持有魂友六属性分布 & 仓库资产</h2>
       <div class="attr-grid" style="margin-bottom:11px;">
         ${attrs.map(([code, label]) => `<div class="attr-pill attr-pill-${code}">${label}<strong>${acc.charByAttr[code] || 0}</strong></div>`).join('')}
       </div>
       <div style="font-size:12px;color:var(--ink-sub);display:flex;gap:16px;flex-wrap:wrap;line-height:1.7;">
-        <span class="mini-res-item">${iconBoxHtml(icons.topEquip, 'mini-res-ico', '')}武器仓库：<strong>${acc.equipOwnedCount} / ${acc.equipMaxCount || '--'}</strong>（SSR×${eqc[4] || 0} / SR×${eqc[3] || 0} / R×${eqc[2] || 0} / N×${eqc[1] || 0}）</span>
-        <span class="mini-res-item">${iconBoxHtml(icons.ringBook, 'mini-res-ico', '')}洗练书：<strong>${fmt(acc.ringBooksTotal)}</strong> 本（攻${acc.ringBooksByGroup[1] || 0} / 防${acc.ringBooksByGroup[2] || 0} / 支${acc.ringBooksByGroup[3] || 0} / 他${acc.ringBooksByGroup[4] || 0}）</span>
+        <span>武器仓库：<strong>${acc.equipOwnedCount} / ${acc.equipMaxCount || '--'}</strong>（SSR×${eqc[4] || 0} / SR×${eqc[3] || 0} / R×${eqc[2] || 0} / N×${eqc[1] || 0}）</span>
+        <span>洗练书：<strong>${fmt(acc.ringBooksTotal)}</strong> 本（攻${acc.ringBooksByGroup[1] || 0} / 防${acc.ringBooksByGroup[2] || 0} / 支${acc.ringBooksByGroup[3] || 0} / 他${acc.ringBooksByGroup[4] || 0}）</span>
         <span>背包高阶词条(R3+)：<strong>${fmt(acc.ownedHighRankAbilities)}</strong> 个</span>
       </div>
     </div>
@@ -1217,7 +1168,7 @@ function renderEventsSection() {
             totalNeed === 0
               ? '请勾选下方需要兑换的目标商品，系统将自动计算代币缺口与毕业场次。'
               : shortage === 0 && ownedTokens != null
-                ? `✅ 当前持有 ${fmt(ownedTokens)} 枚${tokenName}（扣除预留 ${fmt(reserve)}），已足够兑换全部 ${selectedCount} 项目标！`
+                ? `当前持有 ${fmt(ownedTokens)} 枚${tokenName}（扣除预留 ${fmt(reserve)}），已足够兑换全部 ${selectedCount} 项目标！`
                 : `尚缺 <strong>${fmt(shortage)}</strong> 枚${tokenName}` +
                   (avgDrop > 0
                     ? ` · 约需 <strong>${fmt(runsNeeded)}</strong> 场` +
@@ -1234,7 +1185,7 @@ function renderEventsSection() {
               <div class="ex-plan-ops">
                 <button type="button" class="cmp-mini-btn" data-ex-pick-high="${ex.exchangeId}">全选必换品</button>
                 <button type="button" class="cmp-mini-btn" data-ex-clear="${ex.exchangeId}">清空勾选</button>
-                <button type="button" class="btn-primary ex-exec-btn" data-ex-preview="${ex.exchangeId}" ${selectedCount === 0 ? 'disabled' : ''}>🛒 预览并兑换 (${selectedCount})</button>
+                <button type="button" class="btn-primary ex-exec-btn" data-ex-preview="${ex.exchangeId}" ${selectedCount === 0 ? 'disabled' : ''}>预览并兑换 (${selectedCount})</button>
               </div>
             </div>
             <div class="ex-grad-bar">
@@ -2710,9 +2661,9 @@ function renderDualCompareSection() {
         <div>
           <h2 class="dual-hero-title">双服对照 & 日服未来视攒石规划</h2>
           <div class="dual-snap-row">
-            <span class="dual-snap-pill ${cmp.hasJp ? 'is-ok' : 'is-miss'}">🇯🇵 日服快照：${formatSnapTime(cmp.jpUpdatedAt)}${hasOnlineJp ? ' · 在线' : ''}</span>
-            <span class="dual-snap-pill ${cmp.hasTw ? 'is-ok' : 'is-miss'}">🌐 国际服快照：${formatSnapTime(cmp.twUpdatedAt)}${hasOnlineTw ? ' · 在线' : ''}</span>
-            <span class="dual-snap-pill">⏱ 版本间隔：<strong>${cmp.effectiveLagDays || 180} 天</strong>（${dualOverrideLagDays > 0 ? '手动指定' : lag.source === 'measured' ? `实测 ${lag.sampleCount} 项中位数` : '默认估算'}）</span>
+            <span class="dual-snap-pill ${cmp.hasJp ? 'is-ok' : 'is-miss'}">日服快照：${formatSnapTime(cmp.jpUpdatedAt)}${hasOnlineJp ? ' · 在线' : ''}</span>
+            <span class="dual-snap-pill ${cmp.hasTw ? 'is-ok' : 'is-miss'}">国际服快照：${formatSnapTime(cmp.twUpdatedAt)}${hasOnlineTw ? ' · 在线' : ''}</span>
+            <span class="dual-snap-pill">版本间隔：<strong>${cmp.effectiveLagDays || 180} 天</strong>（${dualOverrideLagDays > 0 ? '手动指定' : lag.source === 'measured' ? `实测 ${lag.sampleCount} 项中位数` : '默认估算'}）</span>
           </div>
         </div>
         <div class="dual-hero-actions">
@@ -2721,7 +2672,7 @@ function renderDualCompareSection() {
             <input id="dual-lag-days" type="number" min="0" max="1095" value="${dualOverrideLagDays > 0 ? dualOverrideLagDays : ''}" placeholder="${lag.lagDays}">
           </label>
           <button type="button" class="btn-primary" id="btn-dual-sync" ${dualSyncing ? 'disabled' : ''}>
-            ${dualSyncing ? '同步中…' : '🔄 一键同步双服'}
+            ${dualSyncing ? '同步中…' : '一键同步双服'}
           </button>
         </div>
       </div>
@@ -2743,10 +2694,10 @@ function renderDualCompareSection() {
 
     <div class="schedule-subbar" style="margin-top:12px;">
       <div class="schedule-tabs">
-        <button type="button" class="portrait-tab-btn" data-dual-tab="futureUnits" data-active="${dualCompareSubTab === 'futureUnits'}">🔮 未来视单位 (${(cmp.futureUnits || []).length})</button>
-        <button type="button" class="portrait-tab-btn" data-dual-tab="futureSchedule" data-active="${dualCompareSubTab === 'futureSchedule'}">📅 未来卡池与活动 (${(cmp.futureGachas || []).length})</button>
-        <button type="button" class="portrait-tab-btn" data-dual-tab="boxDiff" data-active="${dualCompareSubTab === 'boxDiff'}">⚖️ 双服持有对照 (${(cmp.bothUnits || []).length})</button>
-        <button type="button" class="portrait-tab-btn" data-dual-tab="gemPlan" data-active="${dualCompareSubTab === 'gemPlan'}">💎 攒石规划器 (${gemPlanPrefs.targets.length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="futureUnits" data-active="${dualCompareSubTab === 'futureUnits'}">未来视单位 (${(cmp.futureUnits || []).length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="futureSchedule" data-active="${dualCompareSubTab === 'futureSchedule'}">未来卡池与活动 (${(cmp.futureGachas || []).length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="boxDiff" data-active="${dualCompareSubTab === 'boxDiff'}">双服持有对照 (${(cmp.bothUnits || []).length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="gemPlan" data-active="${dualCompareSubTab === 'gemPlan'}">攒石规划器 (${gemPlanPrefs.targets.length})</button>
       </div>
       <div class="schedule-filters" ${dualCompareSubTab === 'gemPlan' ? 'hidden' : ''}>
         <input id="dual-search" type="search" value="${escHtml(dualSearchQuery)}" placeholder="搜索角色 / 卡池 / 活动名…">
@@ -2867,7 +2818,7 @@ function renderDualCompareSection() {
                       data-plan-id="${escHtml(planId)}"
                       data-plan-name="${escHtml(trLocalPlain(g.displayName || g.name))}"
                       data-plan-date="${escHtml(g.estTwDate || '')}">
-                      ${picked ? '已设目标 ✓' : '🎯 设为攒石目标'}
+                      ${picked ? '已设目标' : '设为攒石目标'}
                     </button>
                   </div>
                 </div>
@@ -2935,7 +2886,7 @@ function renderDualCompareSection() {
               </div>
             </div>
             <div class="dual-unit-foot">
-              <span class="dual-unit-est">🇯🇵 ${u.jpOwned === true ? `已持有${u.jpLevel ? ` Lv.${u.jpLevel}` : ''}` : u.jpOwned === false ? '未持有' : '未知'} · 🌐 ${u.twOwned === true ? `已持有${u.twLevel ? ` Lv.${u.twLevel}` : ''}` : u.twOwned === false ? '未持有' : '未知'}</span>
+              <span class="dual-unit-est">日服 ${u.jpOwned === true ? `已持有${u.jpLevel ? ` Lv.${u.jpLevel}` : ''}` : u.jpOwned === false ? '未持有' : '未知'} · 国际服 ${u.twOwned === true ? `已持有${u.twLevel ? ` Lv.${u.twLevel}` : ''}` : u.twOwned === false ? '未持有' : '未知'}</span>
             </div>
           </div>`).join('')}</div>`}
     `;
@@ -2968,7 +2919,7 @@ function renderDualCompareSection() {
       <div class="section-card dual-plan-box">
         <div class="dual-plan-head">
           <div>
-            <h3 style="margin:0 0 4px;">💎 未来新增神绊石规划器（账号 ${currentSlot} · ${isJpTarget ? '日服' : '国际服'}）</h3>
+            <h3 style="margin:0 0 4px;">未来新增神绊石规划器（账号 ${currentSlot} · ${isJpTarget ? '日服' : '国际服'}）</h3>
             <div class="dual-unit-est">${isJpTarget ? '按日服当前与即将开放的活动排期统计（不混入国际服未来视活动），默认不计入已有剧情矿与旧任务' : '按国际服预计实装的日服未来视活动 + 固定日常 + 自定义福利统计（默认不计入已有剧情矿与旧任务）'}</div>
           </div>
           <div class="dual-pool-stack">
@@ -3012,7 +2963,7 @@ function renderDualCompareSection() {
       <div class="dual-income-grid">
         <div class="dual-income-panel">
           <div class="dual-income-panel-head">
-            <h4>📅 ${isJpTarget ? '日服进行中/即将开放活动石头' : '国际服未来新增活动石头'}（已选 ${plan.enabledEventCount}/${plan.eventItems.length} 场 · 窗口内 +${fmt(plan.horizonEventGems)} 石）</h4>
+            <h4>${isJpTarget ? '日服进行中/即将开放活动石头' : '国际服未来新增活动石头'}（已选 ${plan.enabledEventCount}/${plan.eventItems.length} 场 · 窗口内 +${fmt(plan.horizonEventGems)} 石）</h4>
             <div class="dual-income-ops">
               <button type="button" class="cmp-mini-btn" id="btn-plan-ev-all">全选</button>
               <button type="button" class="cmp-mini-btn" id="btn-plan-ev-none">全不选</button>
@@ -3043,7 +2994,7 @@ function renderDualCompareSection() {
 
         <div class="dual-income-panel">
           <div class="dual-income-panel-head">
-            <h4>🎁 自定义未来奖励（维护补偿 / 周年福利 / 签到 / 新主线 · +${fmt(plan.horizonCustomGems)} 石）</h4>
+            <h4>自定义未来奖励（维护补偿 / 周年福利 / 签到 / 新主线 · +${fmt(plan.horizonCustomGems)} 石）</h4>
           </div>
           <form class="dual-custom-reward-form" id="dual-custom-reward-form">
             <input id="plan-rw-name" type="text" placeholder="如：周年庆登录 / 维护补偿 / 新主线" required>
@@ -3071,7 +3022,7 @@ function renderDualCompareSection() {
       </div>
 
       <div class="section-card dual-plan-box">
-        <h4 style="margin:0 0 8px;">🎯 抽卡目标规划（按目标日精准累计未来新增石头）</h4>
+        <h4 style="margin:0 0 8px;">抽卡目标规划（按目标日精准累计未来新增石头）</h4>
         <form class="dual-add-form" id="dual-plan-add-form">
           <input id="plan-new-name" type="text" placeholder="自定义目标卡池或角色名（也可从「未来视」页一键加入）" required>
           <input id="plan-new-date" type="date" value="${defaultDate}" required>
@@ -3081,12 +3032,12 @@ function renderDualCompareSection() {
       </div>
 
       ${plan.rows.length === 0
-        ? '<div class="empty-state">尚未添加任何抽卡目标。可去「🔮 未来视单位」或「📅 未来卡池」点「+ 攒石目标」，或在上方手动添加。</div>'
+        ? '<div class="empty-state">尚未添加任何抽卡目标。可去「未来视单位」或「未来卡池」点「+ 攒石目标」，或在上方手动添加。</div>'
         : `<div class="dual-plan-list">${plan.rows.map((r) => {
             const statusBadge =
               r.status === 'safe'
-                ? '<span class="tag tag-owned">✅ 未来新增足够</span>'
-                : `<span class="tag tag-paid">⚠️ 缺口 ${fmt(r.deficit)} 石（约 ${r.deficitPulls} 抽）</span>`;
+                ? '<span class="tag tag-owned">未来新增足够</span>'
+                : `<span class="tag tag-paid">缺口 ${fmt(r.deficit)} 石（约 ${r.deficitPulls} 抽）</span>`;
             return `<div class="dual-plan-row" data-plan-row="${escHtml(r.id)}">
               <div class="dual-plan-row-top">
                 <div>
@@ -3367,12 +3318,12 @@ function renderLedgerGachaSection() {
     <div class="dual-hero-card">
       <div class="dual-hero-top">
         <div>
-          <h2 class="dual-hero-title">📊 资源账本 & 本地抽卡记录（账号 ${currentSlot} · ${regionText}）</h2>
+          <h2 class="dual-hero-title">资源账本 & 本地抽卡记录（账号 ${currentSlot} · ${regionText}）</h2>
           <div class="dual-unit-est">${escHtml(g.coverageNote || '')}</div>
         </div>
         <div class="dual-hero-actions">
           <button type="button" class="btn-ghost" id="btn-ledger-refresh">刷新记录</button>
-          <button type="button" class="btn-primary" id="btn-gacha-export-csv" ${(g.totalRecords || 0) === 0 ? 'disabled' : ''}>📤 导出抽卡 CSV</button>
+          <button type="button" class="btn-primary" id="btn-gacha-export-csv" ${(g.totalRecords || 0) === 0 ? 'disabled' : ''}>导出抽卡 CSV</button>
         </div>
       </div>
       <div class="schedule-kpi-grid" style="margin-top:10px;margin-bottom:0;">
@@ -3385,8 +3336,8 @@ function renderLedgerGachaSection() {
 
     <div class="schedule-subbar" style="margin-top:12px;">
       <div class="schedule-tabs">
-        <button type="button" class="portrait-tab-btn" data-lg-tab="gacha" data-active="${ledgerGachaSubTab === 'gacha'}">🎰 抽卡记录统计 (${g.totalRecords || 0})</button>
-        <button type="button" class="portrait-tab-btn" data-lg-tab="ledger" data-active="${ledgerGachaSubTab === 'ledger'}">📒 每日配额与资源账本</button>
+        <button type="button" class="portrait-tab-btn" data-lg-tab="gacha" data-active="${ledgerGachaSubTab === 'gacha'}">抽卡记录统计 (${g.totalRecords || 0})</button>
+        <button type="button" class="portrait-tab-btn" data-lg-tab="ledger" data-active="${ledgerGachaSubTab === 'ledger'}">每日配额与资源账本</button>
       </div>
     </div>
   `;
@@ -3398,7 +3349,7 @@ function renderLedgerGachaSection() {
     const recent = Array.isArray(g.recentRecords) ? g.recentRecords : [];
     bodyHtml = `
       <div class="section-card">
-        <h3 style="margin:0 0 8px;">✍️ 手动补录抽卡记录</h3>
+        <h3 style="margin:0 0 8px;">手动补录抽卡记录</h3>
         <form class="gacha-manual-form" id="form-manual-gacha">
           <input id="mg-name" type="text" placeholder="卡池名称（如：周年限定池）" required>
           <input id="mg-date" type="date" value="${todayIso}" required>
@@ -3461,7 +3412,7 @@ function renderLedgerGachaSection() {
     bodyHtml = `
       <div class="section-card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <h3 style="margin:0;">🛡️ 今日全局消耗红线（${escHtml(l.resetDate || '--')}）</h3>
+          <h3 style="margin:0;">今日全局消耗红线（${escHtml(l.resetDate || '--')}）</h3>
           <span class="dual-unit-est">${escHtml(l.resetRule || '')} · 可在主窗口「设置 → 守护与诊断」调整每日上限</span>
         </div>
         <div class="dual-unit-grid">
