@@ -180,6 +180,17 @@
     return true;
   }
 
+  function isExplicitServiceRejection(reply) {
+    if (reply === false) return true;
+    if (reply && typeof reply === 'object') {
+      if (reply.ok === false || reply.success === false || reply.result === false) return true;
+      if (reply.error || reply.err) return true;
+      if (reply.errStatus != null && Number(reply.errStatus) !== 0) return true;
+      if (typeof reply.errorCode === 'number' && reply.errorCode !== 0) return true;
+    }
+    return false;
+  }
+
   function getWeaponBagStatus(core) {
     const basic = core && core.basic;
     const dao = core && core.dao;
@@ -896,9 +907,12 @@
 
     let usedTotal = 0;
     const usedLabels = [];
+    let unconfirmed = false;
+    let submittedUnknown = false;
+    let unconfirmedCount = 0;
 
     for (const master of candidates) {
-      if (stopRequested || curAp >= minApNeeded || usedTotal >= maxAllowed) break;
+      if (stopRequested || curAp >= minApNeeded || usedTotal >= maxAllowed || unconfirmed) break;
       const itemId = master.getItemId();
       let owned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
       let usedHere = 0;
@@ -909,17 +923,32 @@
         const blocked = getBlockedBattleStateReason();
         if (blocked) throw new Error(blocked);
         const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, 1, 0), 12000, '使用体力回复药');
-        const afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
-        const afterAp = UserUtils.getUserBasicData().getCurrentStamina();
+        let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
+        let afterAp = UserUtils.getUserBasicData().getCurrentStamina();
         if (afterOwned >= beforeOwned && afterAp <= beforeAp) {
-          break;
+          if (isExplicitServiceRejection(useRes)) {
+            break;
+          }
+          for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
+            await sleep(120);
+            afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
+            afterAp = UserUtils.getUserBasicData().getCurrentStamina();
+            if (afterOwned < beforeOwned || afterAp > beforeAp) break;
+          }
+          if (afterOwned >= beforeOwned && afterAp <= beforeAp) {
+            unconfirmed = true;
+            submittedUnknown = true;
+            unconfirmedCount += 1;
+            break;
+          }
         }
-        usedTotal++;
-        usedHere++;
-        owned = Math.max(0, owned - 1);
+        const confirmedUsed = afterOwned < beforeOwned ? Math.max(1, beforeOwned - afterOwned) : 1;
+        usedTotal += confirmedUsed;
+        usedHere += confirmedUsed;
+        owned = Math.max(0, afterOwned < beforeOwned ? afterOwned : owned - confirmedUsed);
         curAp = afterAp;
         if (typeof onSpent === 'function') {
-          onSpent(1, `${master.getName()}×1`);
+          onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
         }
       }
       if (usedHere > 0) {
@@ -928,7 +957,7 @@
     }
 
     if (usedTotal > 0) refreshGlobalHeader();
-    return { used: usedTotal, ap: curAp, items: usedLabels };
+    return { used: usedTotal, ap: curAp, items: usedLabels, unconfirmed, submittedUnknown, unconfirmedCount };
   }
 
   async function recoverBpIfNeeded(minBpNeeded, maxPotionsAllowed = 5, onSpent = null, limitedOnly = false) {
@@ -961,9 +990,12 @@
 
     let usedTotal = 0;
     const usedLabels = [];
+    let unconfirmed = false;
+    let submittedUnknown = false;
+    let unconfirmedCount = 0;
 
     for (const master of candidates) {
-      if (stopRequested || curBp >= minBpNeeded || usedTotal >= maxAllowed) break;
+      if (stopRequested || curBp >= minBpNeeded || usedTotal >= maxAllowed || unconfirmed) break;
       const itemId = master.getItemId();
       let owned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
       let usedHere = 0;
@@ -988,17 +1020,32 @@
         const blocked = getBlockedBattleStateReason();
         if (blocked) throw new Error(blocked);
         const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, batch, 0), 12000, '使用救援BP回复药');
-        const afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
-        const afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
+        let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
+        let afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
         if (afterOwned >= beforeOwned && afterBp <= beforeBp) {
-          break;
+          if (isExplicitServiceRejection(useRes)) {
+            break;
+          }
+          for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
+            await sleep(120);
+            afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
+            afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
+            if (afterOwned < beforeOwned || afterBp > beforeBp) break;
+          }
+          if (afterOwned >= beforeOwned && afterBp <= beforeBp) {
+            unconfirmed = true;
+            submittedUnknown = true;
+            unconfirmedCount += batch;
+            break;
+          }
         }
-        usedTotal += batch;
-        usedHere += batch;
-        owned = Math.max(0, owned - batch);
+        const confirmedUsed = afterOwned < beforeOwned ? Math.max(1, beforeOwned - afterOwned) : batch;
+        usedTotal += confirmedUsed;
+        usedHere += confirmedUsed;
+        owned = Math.max(0, afterOwned < beforeOwned ? afterOwned : owned - confirmedUsed);
         curBp = afterBp;
         if (typeof onSpent === 'function') {
-          onSpent(batch, `${master.getName()}×${batch}`);
+          onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
         }
       }
       if (usedHere > 0) {
@@ -1007,7 +1054,7 @@
     }
 
     if (usedTotal > 0) refreshGlobalHeader();
-    return { used: usedTotal, bp: curBp, items: usedLabels };
+    return { used: usedTotal, bp: curBp, items: usedLabels, unconfirmed, submittedUnknown, unconfirmedCount };
   }
 
   /**
@@ -2777,6 +2824,15 @@
         apPotionsUsed = rec.used;
         potionSummary = `（自动使用 ${rec.items.join('、')}）`;
       }
+      if (rec && (rec.unconfirmed || rec.submittedUnknown)) {
+        return {
+          status: 'unconfirmed',
+          ticketsSpent: 0,
+          apPotionsUsed,
+          submittedUnknown: true,
+          summary: '日常训练本补药后库存/AP尚未同步，已停止并锁定配额待核对',
+        };
+      }
     }
 
     const curAp = readAP();
@@ -3142,67 +3198,113 @@
       }
 
       now = DateTimeUtils.getCurrentDate();
-      const giftLimit = mainMaster.getGiftCount() + (CampaignUtils && CampaignUtils.getLimitBreakOrutoPresent ? CampaignUtils.getLimitBreakOrutoPresent() : 0);
-      const canCareToday =
-        uh.getTodayCount() < giftLimit ||
-        DateTimeUtils.getCheckDate(uh.getHarvestDate(), resetTime) < DateTimeUtils.getCheckDate(now, resetTime);
+      const campaignBonus =
+        CampaignUtils && typeof CampaignUtils.getLimitBreakOrutoPresent === 'function'
+          ? Number(CampaignUtils.getLimitBreakOrutoPresent() || 0)
+          : 0;
+      const giftLimit = Math.max(1, Number(mainMaster.getGiftCount() || 1) + Math.max(0, campaignBonus));
+      const readTodayCareUsed = (entry, curTime) => {
+        if (!entry) return giftLimit;
+        const hd = entry.getHarvestDate();
+        if (!hd || DateTimeUtils.getCheckDate(hd, resetTime) < DateTimeUtils.getCheckDate(curTime, resetTime)) {
+          return 0;
+        }
+        return Math.max(0, Number(entry.getTodayCount() || 0));
+      };
+      const careMaster = HarvestMasterUtils.getCareMaster(itemMaster.getNormalCareItemId());
+      const maxLevel = itemMaster.getHarvestItemLevelMax();
 
-      if (canCareToday) {
-        const careMaster = HarvestMasterUtils.getCareMaster(itemMaster.getNormalCareItemId());
-        if (careMaster) {
-          if (stopRequested) { stoppedMidway = true; break; }
+      let curUh = uh;
+      let caredTimes = 0;
+      let careUnconfirmed = false;
+      const maxCareAttempts = Math.max(1, Math.min(10, giftLimit));
+
+      if (careMaster) {
+        for (let attempt = 0; attempt < maxCareAttempts; attempt++) {
+          now = DateTimeUtils.getCurrentDate();
+          if (!curUh || !curUh.getItemId()) break;
+          if (curUh.getLevel() >= maxLevel) break;
+          const beforeUsed = readTodayCareUsed(curUh, now);
+          if (beforeUsed >= giftLimit) break;
+
+          if (stopRequested) {
+            stoppedMidway = true;
+            break;
+          }
+          const beforeLevel = curUh.getLevel();
           const careRes = await withTimeout(
             writeCb(harvestService.increaseIntimacy, harvestService, slotId, careMaster.getItemId(), careMaster.getUseCount()),
             15000,
             `抚摸欧特槽位${slotId}`
           );
           if (!isServiceReplyOk(careRes)) {
-            unconfirmedNotes.push(`槽${slotId}抚摸回执未确认，已跳过后续收获`);
-            continue;
+            unconfirmedNotes.push(`槽${slotId}抚摸回执未确认，已跳过后续操作`);
+            careUnconfirmed = true;
+            break;
           }
           const syncAfterCare = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新好感度');
-          const updated = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
           if (!isServiceReplyOk(syncAfterCare)) {
-            unconfirmedNotes.push(`槽${slotId}抚摸后状态未同步，未执行收获`);
+            unconfirmedNotes.push(`槽${slotId}抚摸后状态未同步，未执行后续操作`);
+            careUnconfirmed = true;
+            break;
+          }
+          const updated = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
+          curUh = updated || curUh;
+          caredTimes++;
+
+          now = DateTimeUtils.getCurrentDate();
+          const afterUsed = readTodayCareUsed(updated, now);
+          const progressed =
+            !updated ||
+            afterUsed > beforeUsed ||
+            updated.getLevel() > beforeLevel;
+          if (!progressed || !updated || updated.getLevel() >= maxLevel || afterUsed >= giftLimit) {
+            break;
+          }
+          await sleep(300);
+        }
+      }
+
+      if (stoppedMidway) break;
+
+      if (caredTimes > 0) {
+        const lvStr = curUh ? `Lv.${curUh.getLevel()}/${maxLevel}` : '';
+        actions.push(`槽${slotId}免费抚摸${caredTimes > 1 ? `×${caredTimes}` : ''}(${lvStr})`);
+
+        if (
+          !careUnconfirmed &&
+          curUh &&
+          autoReceive &&
+          curUh.getLevel() >= maxLevel &&
+          (!curUh.getReceiveDate() ||
+            DateTimeUtils.getCheckDate(curUh.getReceiveDate(), resetTime) < DateTimeUtils.getCheckDate(now, resetTime))
+        ) {
+          const guard = canSafelyReceiveReward();
+          if (!guard.ok) {
+            notes.push(`槽${slotId}${guard.reason}`);
             continue;
           }
-          const lvStr = updated ? `Lv.${updated.getLevel()}/${itemMaster.getHarvestItemLevelMax()}` : '';
-          actions.push(`槽${slotId}免费抚摸(${lvStr})`);
-
-          if (
-            updated &&
-            autoReceive &&
-            updated.getLevel() >= itemMaster.getHarvestItemLevelMax() &&
-            (!updated.getReceiveDate() ||
-              DateTimeUtils.getCheckDate(updated.getReceiveDate(), resetTime) < DateTimeUtils.getCheckDate(now, resetTime))
-          ) {
-            const guard = canSafelyReceiveReward();
-            if (!guard.ok) {
-              notes.push(`槽${slotId}${guard.reason}`);
-              continue;
-            }
-            if (stopRequested) { stoppedMidway = true; break; }
-            const recvRes2 = await withTimeout(writeCb(harvestService.receive, harvestService, slotId), 15000, `收获满级槽位${slotId}`);
-            if (!isServiceReplyOk(recvRes2)) {
-              unconfirmedNotes.push(`槽${slotId}升满收获回执未确认，请在游戏内核对`);
-              continue;
-            }
-            const syncAfterRecv2 = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新收获状态');
-            const afterUh2 = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
-            const recv2Confirmed =
-              isServiceReplyOk(syncAfterRecv2) &&
-              (!afterUh2 ||
-                !afterUh2.getItemId() ||
-                (afterUh2.getReceiveDate() && DateTimeUtils.getCheckDate(afterUh2.getReceiveDate(), resetTime) >= DateTimeUtils.getCheckDate(now, resetTime)));
-            if (!recv2Confirmed) {
-              unconfirmedNotes.push(`槽${slotId}升满收获结果未确认，请在游戏内核对`);
-              continue;
-            }
-            actions.push(`槽${slotId}升满并直接收获`);
+          if (stopRequested) { stoppedMidway = true; break; }
+          const recvRes2 = await withTimeout(writeCb(harvestService.receive, harvestService, slotId), 15000, `收获满级槽位${slotId}`);
+          if (!isServiceReplyOk(recvRes2)) {
+            unconfirmedNotes.push(`槽${slotId}升满收获回执未确认，请在游戏内核对`);
+            continue;
           }
+          const syncAfterRecv2 = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新收获状态');
+          const afterUh2 = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
+          const recv2Confirmed =
+            isServiceReplyOk(syncAfterRecv2) &&
+            (!afterUh2 ||
+              !afterUh2.getItemId() ||
+              (afterUh2.getReceiveDate() && DateTimeUtils.getCheckDate(afterUh2.getReceiveDate(), resetTime) >= DateTimeUtils.getCheckDate(now, resetTime)));
+          if (!recv2Confirmed) {
+            unconfirmedNotes.push(`槽${slotId}升满收获结果未确认，请在游戏内核对`);
+            continue;
+          }
+          actions.push(`槽${slotId}升满并直接收获`);
         }
-      } else {
-        notes.push(`槽${slotId}今日已抚摸(Lv.${uh.getLevel()}/${itemMaster.getHarvestItemLevelMax()})`);
+      } else if (!careUnconfirmed) {
+        notes.push(`槽${slotId}今日已抚摸(Lv.${uh.getLevel()}/${maxLevel})`);
       }
     }
 
@@ -5505,10 +5607,19 @@
     try {
       if (UserUtils.getUserBasicData().getCurrentStamina() < required) {
         if (useApPotion && maxApPotions > 0 && !stopRequested) {
-          await recoverApIfNeeded(required, maxApPotions, (cnt, label) => {
+          const rec = await recoverApIfNeeded(required, maxApPotions, (cnt, label) => {
             apPotionsUsed += cnt;
             potionItems.push(label);
           }, Boolean(apLimitedOnly));
+          if (rec && (rec.unconfirmed || rec.submittedUnknown)) {
+            return {
+              action: 'unconfirmed',
+              apPotionsUsed,
+              potionItems,
+              submittedUnknown: true,
+              summary: '自动推图补药后库存/AP尚未同步，已停止并锁定配额待核对',
+            };
+          }
         }
         if (stopRequested) {
           return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
@@ -5580,10 +5691,19 @@
 
       if (!isScoreAttack && useApPotion && maxApPotions > apPotionsUsed && boostPlan.targetLaps > boostPlan.laps && !stopRequested) {
         const wantAp = apNeeded * (boostPlan.targetLaps + 1) + apReserve;
-        await recoverApIfNeeded(wantAp, maxApPotions - apPotionsUsed, (cnt, label) => {
+        const recBoost = await recoverApIfNeeded(wantAp, maxApPotions - apPotionsUsed, (cnt, label) => {
           apPotionsUsed += cnt;
           potionItems.push(label);
         }, Boolean(apLimitedOnly));
+        if (recBoost && (recBoost.unconfirmed || recBoost.submittedUnknown)) {
+          return {
+            action: 'unconfirmed',
+            apPotionsUsed,
+            potionItems,
+            submittedUnknown: true,
+            summary: '自动推图补药后库存/AP尚未同步，已停止并锁定配额待核对',
+          };
+        }
         if (stopRequested) {
           return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
         }
@@ -6257,11 +6377,18 @@
         if (!bpEnough) {
           const bpCost = Math.max(1, sm.getBattlePoint ? sm.getBattlePoint() : 1);
           if (useBpPotion && remainingBpPotions > 0 && !stopRequested) {
-            await recoverBpIfNeeded(bpCost, remainingBpPotions, (cnt, label) => {
+            const recBp = await recoverBpIfNeeded(bpCost, remainingBpPotions, (cnt, label) => {
               stepSpent.bpPotionsUsed += cnt;
               remainingBpPotions = Math.max(0, remainingBpPotions - cnt);
               stepSpent.potionItems.push(label);
             }, Boolean(options.raidBpLimitedOnly));
+            if (recBp && (recBp.unconfirmed || recBp.submittedUnknown)) {
+              return withSpent({
+                action: 'unconfirmed',
+                submittedUnknown: true,
+                summary: 'RAID 救援补 RP 药后库存/RP尚未同步，已停止并锁定配额待核对',
+              });
+            }
             bpEnough = rUtils.isAvailableJoinBattlePoint(room.stageId, isFriendRoom, isGuildRoom);
           }
           if (stopRequested) {
@@ -6564,6 +6691,15 @@
           }, Boolean(options.raidApLimitedOnly));
           apPotionsUsed = Number(rec && rec.used) || 0;
           potionItems = (rec && rec.items) || [];
+          if (rec && (rec.unconfirmed || rec.submittedUnknown)) {
+            return {
+              action: 'unconfirmed',
+              apPotionsUsed: totalApPotionsUsedThisStep,
+              potionItems: totalPotionItems,
+              submittedUnknown: true,
+              summary: 'RAID 自发补 AP 药后库存/AP尚未同步，已停止并锁定配额待核对',
+            };
+          }
         }
         if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
         if (UserUtils.getUserBasicData().getCurrentStamina() < apCost) continue;
@@ -14571,9 +14707,15 @@
           if (availAp < unitAp && useApPotion && maxApPotions > apPotionsUsed && !stopRequested) {
             if (liveAp !== apBudget) { reasons.add('等待 AP 同步'); unconfirmedStop = true; break; }
             const needAp = apReserve + unitAp * Math.min(runs, 5);
-            await recoverApIfNeeded(needAp, maxApPotions - apPotionsUsed, (cnt) => {
+            const rec = await recoverApIfNeeded(needAp, maxApPotions - apPotionsUsed, (cnt) => {
               apPotionsUsed += cnt;
             }, Boolean(options.pushApLimitedOnly || options.dailyApLimitedOnly));
+            if (rec && (rec.unconfirmed || rec.submittedUnknown)) {
+              reasons.add('补药回执未确认，已停止');
+              unconfirmedStop = true;
+              submittedUnconfirmed = true;
+              break;
+            }
             apBudget = readAP();
             if (apBudget === null) { reasons.add('无法确认补药后 AP 余额'); unconfirmedStop = true; break; }
             availAp = Math.max(0, apBudget - apReserve);
@@ -14639,7 +14781,7 @@
 
     refreshGlobalHeader();
     const why = [...reasons].join('、');
-    const status = reasons.has('扫荡未确认，已停止') ? 'unconfirmed' : stopRequested ? 'stopped' : 'done';
+    const status = (submittedUnconfirmed || reasons.has('扫荡未确认，已停止') || reasons.has('补药回执未确认，已停止')) ? 'unconfirmed' : stopRequested ? 'stopped' : 'done';
     if (totalRuns <= 0) {
       return { status: status === 'done' ? 'skipped' : status,
         summary: why || (stopRequested ? '已按请求停止' : '暂无可扫荡的武器碎片关卡'),
@@ -15358,6 +15500,44 @@
       }
     } catch {}
 
+    // Precompute exact free-gem rewards per event worldId (quest clear + quest achieve + raid first clear)
+    const evQuestClearGemsByWorld = new Map();
+    const evQuestAchieveGemsByWorld = new Map();
+    const evRaidClearGemsByWorld = new Map();
+    try {
+      const isFreeGemType = (tp) => Number(tp) === 2 || Number(tp) === 4; // FREE_GEM=2, BALANCE_GEM=4
+      const sumGemRewardMap = (rows, idGetter = 'getRewardId') => {
+        const m = new Map();
+        for (const r of rows || []) {
+          if (!isFreeGemType(safeCall(r, 'getItemType', 0))) continue;
+          const rid = Number(safeCall(r, idGetter, 0));
+          const cnt = Number(safeCall(r, 'getCount', 0));
+          if (rid && cnt > 0) m.set(rid, (m.get(rid) || 0) + cnt);
+        }
+        return m;
+      };
+      const eqClearMap = sumGemRewardMap(dao.EventQuestClearRewardMasters);
+      const eqAchMap = sumGemRewardMap(dao.EventQuestAchieveMasters, 'getAchieveId');
+      for (const st of dao.EventQuestStageMasters || []) {
+        const wid = Number(safeCall(st, 'getWorldId', 0));
+        if (!wid) continue;
+        const cg = eqClearMap.get(Number(safeCall(st, 'getClearRewardId', 0))) || 0;
+        if (cg > 0) evQuestClearGemsByWorld.set(wid, (evQuestClearGemsByWorld.get(wid) || 0) + cg);
+        const ag =
+          (eqAchMap.get(Number(safeCall(st, 'getAchieveId1', 0))) || 0) +
+          (eqAchMap.get(Number(safeCall(st, 'getAchieveId2', 0))) || 0) +
+          (eqAchMap.get(Number(safeCall(st, 'getAchieveId3', 0))) || 0);
+        if (ag > 0) evQuestAchieveGemsByWorld.set(wid, (evQuestAchieveGemsByWorld.get(wid) || 0) + ag);
+      }
+      const erClearMap = sumGemRewardMap(dao.EventRaidClearRewardMasters);
+      for (const st of dao.EventRaidStageMasters || []) {
+        const wid = Number(safeCall(st, 'getWorldId', 0));
+        if (!wid) continue;
+        const rg = erClearMap.get(Number(safeCall(st, 'getFirstClearRewardId', 0))) || 0;
+        if (rg > 0) evRaidClearGemsByWorld.set(wid, (evRaidClearGemsByWorld.get(wid) || 0) + rg);
+      }
+    } catch {}
+
     const rawEvents =
       (EventMasterUtils && typeof EventMasterUtils.getEventMasters === 'function' ? EventMasterUtils.getEventMasters() : null) ||
       dao.EventMainMasters ||
@@ -15504,6 +15684,12 @@
         newUnits.sort((a, b) => b.rarity - a.rarity || a.fromTs - b.fromTs || a.id - b.id);
       }
 
+      const questClearGems = worldId ? (evQuestClearGemsByWorld.get(worldId) || 0) : 0;
+      const questAchieveGems = worldId ? (evQuestAchieveGemsByWorld.get(worldId) || 0) : 0;
+      const raidClearGems = worldId ? (evRaidClearGemsByWorld.get(worldId) || 0) : 0;
+      const storyGems = linkedStories.length * 50;
+      const totalRewardGems = questClearGems + questAchieveGems + raidClearGems + storyGems;
+
       parsedEvents.push({
         eventId,
         worldId,
@@ -15533,6 +15719,14 @@
         stories: linkedStories,
         exchange: linkedExchange,
         seriesRuns: [],
+        rewardGems: {
+          total: totalRewardGems,
+          questClear: questClearGems,
+          questAchieve: questAchieveGems,
+          raidClear: raidClearGems,
+          story: storyGems,
+          source: totalRewardGems > 0 ? 'dao' : 'none',
+        },
       });
     }
 

@@ -237,6 +237,16 @@
     }
   }
 
+  function assertExpectedAccount(helper, expectedAccountKey, contextLabel) {
+    const acct = getAccountContext(helper);
+    if (expectedAccountKey) {
+      if (!acct.ready || !acct.expectedAccountKey || acct.expectedAccountKey !== expectedAccountKey) {
+        throw new Error(`确认后目标账号身份已变化或丢失，已中止${contextLabel || '当前操作'}`);
+      }
+    }
+    return acct;
+  }
+
   function captureGemSnapshot(helper) {
     try {
       const snap = helper && typeof helper.getSnapshot === 'function' ? helper.getSnapshot() : null;
@@ -1328,6 +1338,15 @@
     }
 
     if (mode === 'first' || mode === 'battle') {
+      const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+      try {
+        assertExpectedAccount(helper, expectedAccountKey, '武器碎片关卡');
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        addLog('error', msg);
+        postToast('error', msg);
+        return;
+      }
       await executeQuestPush({
         options: {
           pushTarget: mode === 'battle' ? 'weapon_repeat' : 'weapon_first',
@@ -1346,7 +1365,7 @@
       try {
         if (typeof helper.getWeaponQuestOverview === 'function') {
           const refreshedOv = await Promise.resolve(helper.getWeaponQuestOverview());
-          postEvent('weaponQuestOverview', compactWeaponOverview(refreshedOv));
+          postEvent('weaponQuestOverview', { ...compactWeaponOverview(refreshedOv), silent: true });
         }
       } catch {}
       return;
@@ -1362,7 +1381,10 @@
     pushRunning();
 
     try {
+      const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+      assertExpectedAccount(helper, expectedAccountKey, '武器碎片扫荡');
       await helper.ensureInGame();
+      assertExpectedAccount(helper, expectedAccountKey, '武器碎片扫荡');
       const gemSnap = captureGemSnapshot(helper);
       const res = await helper.runWeaponQuestFarm({
         targets,
@@ -1390,7 +1412,7 @@
       try {
         if (typeof helper.getWeaponQuestOverview === 'function') {
           const refreshedOv = await Promise.resolve(helper.getWeaponQuestOverview());
-          postEvent('weaponQuestOverview', compactWeaponOverview(refreshedOv));
+          postEvent('weaponQuestOverview', { ...compactWeaponOverview(refreshedOv), silent: true });
         }
       } catch {}
     } catch (err) {
@@ -1565,11 +1587,15 @@
     const recentGained = [];
 
     try {
+      const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+      assertExpectedAccount(helper, expectedAccountKey, `${unitLabel}洗练`);
       await helper.ensureInGame();
-      const acct = getAccountContext(helper);
+      const acct = assertExpectedAccount(helper, expectedAccountKey, `${unitLabel}洗练`);
+      const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
       let gemSnap = captureGemSnapshot(helper);
       const overview = await helper.getRingOverview({ unitType });
-      postEvent('ringOverview', compactRingOverview(overview));
+      assertExpectedAccount(helper, boundAccountKey, `${unitLabel}洗练`);
+      postEvent('ringOverview', { ...compactRingOverview(overview), silent: true });
       const books = (overview && overview.books) || [];
       const targetBook = books.find((b) => `${b.itemType}:${b.itemId}` === bookKey);
       if (!targetBook || targetBook.count <= 0) {
@@ -1587,6 +1613,7 @@
           addLog('warn', `已按请求停止洗练（累计已抽 ${totalDrawn} 次）`);
           break;
         }
+        assertExpectedAccount(helper, boundAccountKey, `${unitLabel}洗练`);
         const remain = targetCap - totalDrawn;
         const curBatch = Math.min(batchSize, remain);
         batchNo++;
@@ -1599,7 +1626,7 @@
           itemId: targetBook.itemId,
           drawCount: curBatch,
           expectedBookCount: targetBook.count - totalDrawn,
-          ...(acct.expectedAccountKey ? { expectedAccountKey: acct.expectedAccountKey } : {}),
+          ...(boundAccountKey ? { expectedAccountKey: boundAccountKey } : {}),
         });
         if (checkGemCircuitBreaker(helper, gemSnap, `${unitLabel}洗练`)) {
           stopReason = '神绊石安全熔断';
@@ -1649,7 +1676,7 @@
       }
       try {
         const refreshed = await helper.getRingOverview({ unitType });
-        postEvent('ringOverview', compactRingOverview(refreshed));
+        postEvent('ringOverview', { ...compactRingOverview(refreshed), silent: true });
       } catch {}
     } catch (err) {
       const msg = `洗练抽取异常中止：${err && err.message ? err.message : err}`;
@@ -2089,11 +2116,14 @@
         break;
       case 'installRingAbility':
         runGuardedQuickAction('安装洗练词条', 'ring', async (helper) => {
-          const acct = getAccountContext(helper);
+          const p = cmd.payload || {};
+          const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+          const acct = assertExpectedAccount(helper, expectedAccountKey, '安装洗练词条');
+          const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
           const gemSnap = captureGemSnapshot(helper);
           const res = await helper.installRingAbility({
-            ...(cmd.payload || {}),
-            ...(acct.expectedAccountKey ? { expectedAccountKey: acct.expectedAccountKey } : {}),
+            ...p,
+            ...(boundAccountKey ? { expectedAccountKey: boundAccountKey } : {}),
           });
           if (checkGemCircuitBreaker(helper, gemSnap, '安装洗练词条')) {
             return;
@@ -2103,9 +2133,9 @@
           postToast('success', msg);
           if (typeof helper.getRingOverview === 'function') {
             const ov = await Promise.resolve(
-              helper.getRingOverview({ unitType: cmd.payload && cmd.payload.unitType === 'summon' ? 'summon' : 'character' })
+              helper.getRingOverview({ unitType: p.unitType === 'summon' ? 'summon' : 'character' })
             );
-            if (ov) postEvent('ringOverview', compactRingOverview(ov));
+            if (ov) postEvent('ringOverview', { ...compactRingOverview(ov), silent: true });
           }
         });
         break;

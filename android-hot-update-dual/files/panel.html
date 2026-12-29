@@ -353,7 +353,7 @@
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊双服助手 v2.0.0</span>
+        <span class="brand" id="brand-title">神绊双服助手 v2.0.2</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -1053,7 +1053,7 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v2.0.0</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v2.0.2</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
@@ -1956,22 +1956,33 @@
     }
 
     let toastTimer = null;
+    let criticalAlarmActive = false;
     function showToast(level, text) {
       const el = $('toast-bar');
       if (!el || !text) return;
-      el.className = 'toast-bar show ' + (level || 'success');
+      const lvl = level || 'success';
+      const isCritical = lvl === 'error' && /熔断/.test(String(text));
+      if (criticalAlarmActive && !isCritical && lvl !== 'error') {
+        return;
+      }
+      criticalAlarmActive = isCritical;
+      el.className = 'toast-bar show ' + lvl;
       el.textContent = text;
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         el.classList.remove('show');
-      }, 6500);
+        criticalAlarmActive = false;
+      }, isCritical ? 15000 : 6500);
     }
 
     window.__ON_NATIVE_EVENT__ = function (ev) {
       if (!ev || !ev.type) return;
       const p = ev.payload;
       if (ev.type === 'snapshot') renderSnapshot(p);
-      else if (ev.type === 'running') renderRunning(p);
+      else if (ev.type === 'running') {
+        if (p && p.active && !runningState.active) criticalAlarmActive = false;
+        renderRunning(p);
+      }
       else if (ev.type === 'toast') showToast(p && p.level, p && p.text);
       else if (ev.type === 'log') {
         logs.push(p);
@@ -2017,7 +2028,9 @@
           if (!validKeys.has(k)) selectedWeaponKeys.delete(k);
         }
         renderWeaponQuestList();
-        showToast('success', `已扫描 ${(p.areas || []).length} 位角色的武器碎片关卡`);
+        if (!p.silent) {
+          showToast('success', `已扫描 ${(p.areas || []).length} 位角色的武器碎片关卡`);
+        }
       } else if (ev.type === 'raidBossCatalog' && p) {
         raidBossCatalogCache = Array.isArray(p.groups) ? p.groups : [];
         const sel = $('sel-raid-boss');
@@ -2037,7 +2050,9 @@
       } else if (ev.type === 'ringOverview' && p) {
         ringOverviewCache = p;
         renderRingOverview();
-        showToast('success', `洗练数据已刷新（洗练书 ${p.totalBooks || 0} 本，词条 ${p.totalOwnedAbilities || 0} 个）`);
+        if (!p.silent) {
+          showToast('success', `洗练数据已刷新（洗练书 ${p.totalBooks || 0} 本，词条 ${p.totalOwnedAbilities || 0} 个）`);
+        }
       } else if (ev.type === 'partyStatus' && p) {
         renderPartyStatus(p);
       } else if (ev.type === 'scheduleOverview' && p) {
@@ -2203,10 +2218,12 @@
         showToast('warn', '请至少勾选一位角色');
         return;
       }
+      const expectedAccountKey = currentExpectedAccountKey();
       sendCommand('runWeaponQuest', {
         payload: {
           mode: config.options.wqMode || 'farm',
           targets,
+          expectedAccountKey,
           apBoostMult: Number(config.options.wqMult) || 6,
           maxRuns: Number(config.options.wqMaxRuns) || 10,
           allowSkipTickets: Boolean(config.options.wqAllowTickets),
@@ -2288,17 +2305,24 @@
         showToast('warn', '请先刷新洗练数据并选择洗练书');
         return;
       }
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再洗练');
+        return;
+      }
       const bookText = $('sel-ring-book').options[$('sel-ring-book').selectedIndex].text;
       const maxDraws = Number(config.options.ringMaxDraws) || 100;
       const batchSize = Number(config.options.ringBatchSize) || 50;
+      const unitType = config.options.ringUnitType || 'character';
       openConfirmModal(
         '确认开始批量洗练？',
         `将消耗「${bookText}」，最多抽 ${maxDraws} 次（每批 ${batchSize} 抽，命中条件自动停手），消耗不可撤销，确认继续吗？`,
         () => {
           sendCommand('runRingDraw', {
             payload: {
-              unitType: config.options.ringUnitType || 'character',
+              unitType,
               bookKey,
+              expectedAccountKey,
               batchSize,
               maxDraws,
               stopMinRank: Number(config.options.ringStopMinRank) || 0,
@@ -2318,11 +2342,17 @@
         showToast('warn', '请先选择完整的单位、已解锁槽位与待装词条');
         return;
       }
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再安装词条');
+        return;
+      }
+      const unitType = config.options.ringUnitType || 'character';
       const unitName = $('sel-ring-unit').options[$('sel-ring-unit').selectedIndex].text;
       const abName = $('sel-ring-ability').options[$('sel-ring-ability').selectedIndex].text;
       openConfirmModal('确认安装洗练词条？', `将把「${abName}」安装到「${unitName}」的槽位 ${slotNum}（原槽位词条会被覆盖），确认继续吗？`, () => {
         sendCommand('installRingAbility', {
-          payload: { unitType: config.options.ringUnitType || 'character', unitId, slotNum, ringEffectId },
+          payload: { unitType, unitId, slotNum, ringEffectId, expectedAccountKey },
         });
       });
     });
@@ -2654,7 +2684,7 @@
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '2.0.0';
+          const v = init.runtime.version || '2.0.2';
           if (init.runtime.siteEdition) {
             config.siteEdition = normalizeEditionId(init.runtime.siteEdition);
           }
