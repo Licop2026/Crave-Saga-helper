@@ -378,7 +378,7 @@ function createLogLi(entry) {
   time.textContent = entry.time;
   li.append(time);
 
-  if (entry.slotId === 1 || entry.slotId === 2 || entry.slotId === 3) {
+  if ([1, 2, 3, 4].includes(Number(entry.slotId))) {
     const tag = document.createElement('span');
     tag.className = 'log-slot-tag';
     tag.dataset.slot = String(entry.slotId);
@@ -844,6 +844,7 @@ function populateActiveEvents(activeSlot, events, selectedEventId) {
 function getSlotCountFromConfig(cfg) {
   if (!cfg) return 1;
   const n = Number(cfg.slotCount);
+  if (n === 4) return 4;
   if (n === 3) return 3;
   if (n === 2) return 2;
   return cfg.dualMode ? 2 : 1;
@@ -866,7 +867,7 @@ function renderDualControls(state) {
   const slotsInfo = state.slots || {};
 
   $('btn-dual').dataset.active = String(multiMode);
-  $('dual-label').textContent = visibleCount === 3 ? '三开中' : visibleCount === 2 ? '双开中' : '多开';
+  $('dual-label').textContent = visibleCount === 4 ? '四开中' : visibleCount === 3 ? '三开中' : visibleCount === 2 ? '双开中' : '多开';
   if ($('btn-mute-all')) {
     $('btn-mute-all').hidden = !multiMode;
     let allMuted = true;
@@ -880,16 +881,20 @@ function renderDualControls(state) {
   $('dual-strip').hidden = !multiMode;
   if ($('pane-head-2')) $('pane-head-2').hidden = !visibleSlots.includes(2);
   if ($('dual-strip-sep-2')) $('dual-strip-sep-2').hidden = visibleCount < 3;
-  $('pane-head-3').hidden = !visibleSlots.includes(3);
+  if ($('pane-head-3')) $('pane-head-3').hidden = !visibleSlots.includes(3);
+  if ($('dual-strip-sep-3')) $('dual-strip-sep-3').hidden = visibleCount < 4;
+  if ($('pane-head-4')) $('pane-head-4').hidden = !visibleSlots.includes(4);
   $('game-slot').dataset.slotCount = String(visibleCount);
   $('dual-divider').hidden = !multiMode;
   $('dual-divider-2').hidden = visibleCount < 3;
+  if ($('dual-divider-3')) $('dual-divider-3').hidden = visibleCount < 4;
   $('slot-switcher').hidden = !multiMode;
   $('slot-switcher').dataset.count = String(visibleCount);
   if ($('slot-tab-2')) $('slot-tab-2').hidden = !visibleSlots.includes(2);
-  $('slot-tab-3').hidden = !visibleSlots.includes(3);
+  if ($('slot-tab-3')) $('slot-tab-3').hidden = !visibleSlots.includes(3);
+  if ($('slot-tab-4')) $('slot-tab-4').hidden = !visibleSlots.includes(4);
   $('btn-run-dual-daily').hidden = !multiMode;
-  $('btn-run-dual-daily').textContent = visibleCount === 3 ? '三号齐跑日常' : '双号齐跑日常';
+  $('btn-run-dual-daily').textContent = visibleCount === 4 ? '四号齐跑日常' : visibleCount === 3 ? '三号齐跑日常' : '双号齐跑日常';
 
   const overviewEl = $('multi-slot-overview');
   if (overviewEl) {
@@ -900,7 +905,7 @@ function renderDualControls(state) {
 
   const overviewCards = [];
 
-  const defaultLabels = { 1: '主号', 2: '副号', 3: '三号' };
+  const defaultLabels = { 1: '主号', 2: '副号', 3: '三号', 4: '四号' };
   let anyReady = false;
   for (const slotId of visibleSlots) {
     const s = slotsInfo[slotId] || {};
@@ -2130,7 +2135,9 @@ async function requestRunStop(all = false) {
 function renderState(state) {
   renderStopFeedback(state);
   const firstLoad = !latestState;
+  const previousOwner = repeatStageOwner();
   latestState = state;
+  const accountChanged = previousOwner !== repeatStageOwner();
   const { config, runningState, engine } = state;
   const opts = config.options || {};
   const busy = Boolean(runningState.running);
@@ -2184,7 +2191,7 @@ function renderState(state) {
     $('player-region-badge').textContent = activeEdMeta.badgeText || (activeReg === 'jp' ? '日服' : '台服');
     $('player-region-badge').className = `region-tag ${activeReg === 'jp' ? 'region-jp' : 'region-tw'}`;
   }
-  for (const sid of [1, 2, 3]) {
+  for (const sid of [1, 2, 3, 4]) {
     const sel = $(`pane-edition-${sid}`);
     const sInfo = state.slots && state.slots[sid];
     if (sel && sInfo && sInfo.edition) {
@@ -2438,7 +2445,7 @@ function renderState(state) {
   // Sync Daily inputs
   const setValIfIdle = (id, val) => {
     const el = $(id);
-    if (el && document.activeElement !== el) el.value = String(val);
+    if (el && (accountChanged || document.activeElement !== el)) el.value = String(val);
   };
   $('opt-growthAttr').value = String(opts[state.activeRegion === 'jp' ? 'growthAttrJp' : 'growthAttrTw'] ?? 0);
   setValIfIdle('opt-trainingScope', opts.trainingScope || 'all');
@@ -2456,6 +2463,7 @@ function renderState(state) {
   // Sync Push inputs
   const pTarget = opts.pushTarget || 'main_normal';
   const isRepeatTarget = ['repeat_stage', 'event_repeat', 'weapon_repeat'].includes(pTarget);
+  syncRepeatSelection(opts, firstLoad || accountChanged);
   setValIfIdle('opt-pushTarget', pTarget);
   if ($('opt-pushApBoostMult')) setValIfIdle('opt-pushApBoostMult', opts.pushApBoostMult ?? 6);
   setValIfIdle('opt-pushDeckStrategy', opts.pushDeckStrategy || 'counter');
@@ -2837,6 +2845,11 @@ if ($('btn-close-slot3')) {
     window.helperApi.closeSlot(3);
   });
 }
+if ($('btn-close-slot4')) {
+  $('btn-close-slot4').addEventListener('click', () => {
+    window.helperApi.closeSlot(4);
+  });
+}
 
 $('btn-proxy').addEventListener('click', () => {
   const drawer = $('proxy-drawer');
@@ -3037,6 +3050,16 @@ async function launchTask(kind, events = false) {
   const ctx = captureActiveDeckTargetContext();
   const plan = latestState?.launchPlans?.[kind];
   if (!plan) return showToast('启动配置尚未同步，请稍后重试', 'warn');
+  if (!events && kind === 'push') {
+    if ($('opt-pushTarget').value !== plan.mode ||
+        (plan.repeat && Number($('opt-pushApBoostMult').value) !== Number(plan.repeat.mult))) {
+      return showToast('关卡或倍率设置正在同步，请稍后重新启动', 'warn');
+    }
+    if (plan.mode === 'repeat_stage' &&
+        (repeatScanBusy || !$('opt-repeatStage').value || $('opt-repeatStage').value !== repeatValue(latestState.config.options))) {
+      return showToast('请等待关卡读取完成，并确认当前账号的连战关卡', 'warn');
+    }
+  }
   const snapshot = JSON.stringify(plan);
   const eventId = events ? selectedLaunchEvent(ctx.slotId) : 0;
   const raid = kind === 'raid';
@@ -4274,9 +4297,13 @@ function pushOptionsPatch(evOrId) {
     ? evOrId
     : (evOrId && evOrId.currentTarget && evOrId.currentTarget.id) || (evOrId && evOrId.target && evOrId.target.id) || '';
   if (changedId && OPTION_PATCH_READERS[changedId]) {
-    window.helperApi.updateConfig({
-      options: OPTION_PATCH_READERS[changedId](),
-    });
+    const patch = { options: OPTION_PATCH_READERS[changedId]() };
+    if (changedId.startsWith('opt-push') || changedId === 'opt-repeatStage' || changedId === 'opt-apReserve') {
+      const { slotId, accountKey } = captureActiveDeckTargetContext();
+      patch.slotId = slotId;
+      patch.expectedAccountKey = accountKey;
+    }
+    window.helperApi.updateConfig(patch);
     return;
   }
   const all = {};
@@ -5108,6 +5135,40 @@ if ($('btn-cn-correct')) {
   });
 })();
 
+let repeatScanSeq = 0;
+let repeatScanBusy = false;
+let repeatSelected = '';
+
+function repeatStageOwner() {
+  const { slotId, edition, accountKey } = captureActiveDeckTargetContext();
+  return JSON.stringify([slotId, edition, accountKey]);
+}
+
+function repeatValue(opts) {
+  return opts?.repeatStageId ? `${opts.repeatStageSource === 'event' ? 'event' : 'regular'}:${opts.repeatStageId}` : '';
+}
+
+function syncRepeatSelection(opts, accountChanged) {
+  const sel = $('opt-repeatStage');
+  const btn = $('btn-scan-repeat-stages');
+  if (!sel || !btn) return;
+  const value = repeatValue(opts);
+  if (!accountChanged && value === repeatSelected) return;
+  repeatSelected = value;
+  repeatScanSeq++;
+  repeatScanBusy = false;
+  btn.disabled = false;
+  btn.textContent = '刷新关卡';
+  if (!accountChanged && value && Array.from(sel.options).some(o => o.value === value)) {
+    sel.value = value;
+    return;
+  }
+  const label = value
+    ? `${opts.repeatStageSource === 'event' ? '活动' : '普通'}关卡 #${opts.repeatStageId}（刷新查看名称）`
+    : '点击「刷新关卡」加载已通关关卡…';
+  sel.replaceChildren(new Option(label, value));
+}
+
 (function initRepeatStageScanner() {
   const btn = $('btn-scan-repeat-stages');
   const sel = $('opt-repeatStage');
@@ -5115,15 +5176,20 @@ if ($('btn-cn-correct')) {
   if (!btn || !sel) return;
 
   async function refreshRepeatStages() {
+    const seq = ++repeatScanSeq;
+    const owner = repeatStageOwner();
+    const current = () => seq === repeatScanSeq && owner === repeatStageOwner();
+    repeatScanBusy = true;
     btn.disabled = true;
     const prevText = btn.textContent;
     btn.textContent = '读取中…';
     try {
       const slot = latestState && latestState.config && latestState.config.activeSlot;
       const res = await window.helperApi.scanRepeatStages(slot);
+      if (!current()) return;
       const stages = (res && Array.isArray(res.stages) ? res.stages : []);
       const curOpts = (latestState && latestState.config && latestState.config.options) || {};
-      const curVal = curOpts.repeatStageId ? `${curOpts.repeatStageSource === 'event' ? 'event' : 'regular'}:${curOpts.repeatStageId}` : '';
+      const curVal = repeatValue(curOpts);
 
       sel.replaceChildren();
       if (!stages.length) {
@@ -5145,14 +5211,18 @@ if ($('btn-cn-correct')) {
           sel.append(og);
         }
         const hasPrev = curVal && Array.from(sel.options).some((o) => o.value === curVal);
-        sel.value = hasPrev ? curVal : sel.options[0].value;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        // A read must never replace a saved stage or submit a different account's selection.
+        if (!hasPrev) sel.prepend(new Option(curVal ? '原关卡不可用，请重新选择' : '请选择连战关卡', ''));
+        sel.value = hasPrev ? curVal : '';
       }
     } catch (err) {
-      sel.replaceChildren(new Option((err && err.message) || '读取失败，请确认已进入游戏主页', ''));
+      if (current()) sel.replaceChildren(new Option((err && err.message) || '读取失败，请确认已进入游戏主页', ''));
     } finally {
-      btn.disabled = false;
-      btn.textContent = prevText;
+      if (current()) {
+        repeatScanBusy = false;
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
     }
   }
 

@@ -1,22 +1,22 @@
 {
   "region": "dual",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T15:17:30.501Z",
+  "publishedAt": "2026-12-29T17:26:48.122Z",
   "notes": [
-    "修复一键配武器触发系统错误回到启动页的问题（改用官方原子配装接口）",
-    "修复汉化富文本标签被机翻破坏溢出按钮及IDコピー误译问题，并加粗汉化中文字体观感",
-    "修复本地资源缓存缺少私有网络访问头及回环失败时可能导致的进游戏黑屏转圈问题"
+    "新增四开支持并修复 4 号关闭、备份导出/导入串号、重启保留已关闭槽位及旧版暂停记录迁移",
+    "优化省电模式与内存回收节流守卫，修复百科切号旧头像残留、图标缓存超限及静态资源中转上限",
+    "修复活动 4 倍刷关场景就绪校验、四开切换指定关卡串号、活动商店兑换锁死及队伍状态窗口切号显示问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "d05eb1009e8da1d372b52b76c14626aae37ecd0fc59ed6825765477ee8ffeae3",
+      "sha256": "eb37297c6c3d8b28d6bb0bf54d2049271790b9ec61e627847647cf0ecbac2566",
       "size": 282
     },
     "src/asset-cache.js": {
-      "sha256": "22f5e502e5318cc866a2f7289cdcbcf64d4c1d895afa50b6599691d9c74db734",
-      "size": 29230
+      "sha256": "90ef401a532d5c0e16b3c497951740386043b48c005628192f9c2a8ac59517c0",
+      "size": 29453
     },
     "src/bootstrap.js": {
       "sha256": "42fe3002686ff58ed9c9a54eceac1f70132354e8466fb16058e211f123cb8910",
@@ -27,8 +27,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "ea552600a40579e04eb91fb8c33b6f7442c3c3f407df8e2152a5bf10f85aea51",
-      "size": 795742
+      "sha256": "cbace9ff56cd5b46ed60d3058239c633d5d259e46daabf28c4c6c023940b1dde",
+      "size": 800154
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -39,8 +39,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "c3c362e0af3306be52ef3baa08e9b434b1450ff405a6b00e3b8cda85bf2ff78c",
-      "size": 371159
+      "sha256": "ef60f689b3f6c4f059054e95c2429524d3e2eeaebc79d35e0677cfe785ef1972",
+      "size": 378529
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -55,48 +55,48 @@
       "size": 3818
     },
     "src/region-config.js": {
-      "sha256": "7e392b34c71cccbf74ff595271d53e731b91ec43bf4c152fb8c61ae45cc8db29",
-      "size": 6438
+      "sha256": "46f74b5f065d6c665b17ef8a29cb0fed3b5792ee25804d2d06c656991c2eacec",
+      "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "de1819970da445e1cad65cc1d374e092cd243105b403be7fd935236bb08eedc0",
-      "size": 218829
+      "sha256": "6d59649c7fef1d18430472be87e22687f06070ff57003b16bb095840a82ceeaa",
+      "size": 221924
     },
     "src/renderer/index.html": {
-      "sha256": "3fc5172015ba7540744a76653007223f68d1c472158d9bd09a87ff609d5b01cd",
-      "size": 128094
+      "sha256": "ff76c24ea5d44cdd812e7a4f24ada9721d161ac98158260932ab1d9014953afb",
+      "size": 131073
     },
     "src/renderer/logs.html": {
-      "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
-      "size": 3872
+      "sha256": "f649f43b98cb4b8cd1a274031149fc7f7bd701bd1aab4a1ecc2fe6fb5f3203fe",
+      "size": 3953
     },
     "src/renderer/logs.js": {
-      "sha256": "b05b4086789be7579e95ab57b2ccd458774dc48d78fcd35183c6310ca774a9c8",
-      "size": 4649
+      "sha256": "909563196cff61486ef732817d18a6c75d94f00ab1e9965a62e32ded94a8a9ba",
+      "size": 4619
     },
     "src/renderer/party-status.html": {
-      "sha256": "07b8faabe4030f05f16a9fec6031d35acfaa6292b370d01e7c33a6dfb6553999",
-      "size": 8617
+      "sha256": "0363fe678e88bac847ad1c6f26743682f2048c2fea751af84ec141d917e1f13e",
+      "size": 8661
     },
     "src/renderer/party-status.js": {
-      "sha256": "bccf0308444908e8f6d6b3788887f1d0e78c523a36f205b7ef7d07d700bf566c",
-      "size": 8409
+      "sha256": "e4ab5afad98a62133b10843234790429534d4e3d49fb1d7d375b1ef686888b2c",
+      "size": 10421
     },
     "src/renderer/styles.css": {
-      "sha256": "5c1f3538f612b033b33192e455a5a645647e74ee79fee125bfef5c54b2e9c8ec",
-      "size": 67754
+      "sha256": "c061f2383d96b44fb10ba0f1e6bf479d1b98e345d7c5b14a5cc0c2c7c9a0924a",
+      "size": 68369
     },
     "src/renderer/wiki.css": {
-      "sha256": "d4e2aac4e7dcf2b68bc21b3b2ce9ee180c97a5e92fc9354be0c676601208d729",
-      "size": 37814
+      "sha256": "6f99df393d951a012421933a50caf35e63873143e496c78f25254800ba1118b4",
+      "size": 40310
     },
     "src/renderer/wiki.html": {
-      "sha256": "d2a6ba604e29b04b5b6eb339fc23e55157f3c90a774f9c8564ab6dd9cd84480f",
-      "size": 8994
+      "sha256": "de59c05c7a80150ab05eb7ca33da97350a73a4947f96ae559fffa759dd8d6844",
+      "size": 12973
     },
     "src/renderer/wiki.js": {
-      "sha256": "cdfb887a17d23d6e1d89706e534035d7956883a2b21a7f7426dc16ea7c5e3e05",
-      "size": 212661
+      "sha256": "f5670e381c3a822e041459996baa48d83a2b516807928fefc1a5c3c0e00fac22",
+      "size": 221429
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",

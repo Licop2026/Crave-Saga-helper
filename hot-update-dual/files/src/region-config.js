@@ -148,17 +148,19 @@ const REGION_SLOT_PARTITIONS = {
     1: 'persist:cravesaga-dual-jp-1',
     2: 'persist:cravesaga-dual-jp-2',
     3: 'persist:cravesaga-dual-jp-3',
+    4: 'persist:cravesaga-dual-jp-4',
   },
   tw: {
     1: 'persist:cravesaga-dual-tw-1',
     2: 'persist:cravesaga-dual-tw-2',
     3: 'persist:cravesaga-dual-tw-3',
+    4: 'persist:cravesaga-dual-tw-4',
   },
 };
 
 function getPartitionForSlot(editionId, slotId) {
   const rg = getRegionGroup(editionId);
-  const sid = [1, 2, 3].includes(Number(slotId)) ? Number(slotId) : 1;
+  const sid = [1, 2, 3, 4].includes(Number(slotId)) ? Number(slotId) : 1;
   return REGION_SLOT_PARTITIONS[rg][sid];
 }
 

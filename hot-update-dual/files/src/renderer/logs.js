@@ -25,7 +25,7 @@
     const time = document.createElement('time');
     time.textContent = entry.time || '';
     li.append(time);
-    if (entry.slotId === 1 || entry.slotId === 2 || entry.slotId === 3) {
+    if ([1, 2, 3, 4].includes(Number(entry.slotId))) {
       const badge = document.createElement('span');
       badge.className = 'log-slot-tag';
       badge.dataset.slot = String(entry.slotId);
@@ -99,7 +99,7 @@
     const filtered = allLogs.filter(matchFilter);
     const text = filtered
       .map((e) => {
-        const tag = e.slotId === 1 || e.slotId === 2 || e.slotId === 3 ? `[号${e.slotId}] ` : '';
+        const tag = [1, 2, 3, 4].includes(Number(e.slotId)) ? `[号${e.slotId}] ` : '';
         return `${e.time || ''} ${tag}${e.text || ''}`.trim();
       })
       .join('\n');

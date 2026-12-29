@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.wiki1') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest2') {
     return true;
   }
 
@@ -1558,7 +1558,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.wiki1',
+      bridgeVersion: '3.0.0-tw.14.quest2',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -4422,6 +4422,17 @@
     return (place && place.key) || '';
   }
 
+  // Transition data can describe a future root before the new scene exists.
+  function questSceneReady(core, place, requireHome = false) {
+    if (!core.ready || !core.scene || !core.sceneMgr || !place.inGame ||
+        core.sceneMgr.isDuringTransition() || isClientLoading() || hasResumableBattleSession(core)) return false;
+    const current = core.sceneMgr._currentRootName;
+    if (current === 'BATTLE' || place.key === 'BATTLE') return false;
+    if (!requireHome) return true;
+    const home = core.SceneConst.ROOT_NAME.HOME || 'HOME';
+    return current === home && place.key === home;
+  }
+
   async function pollQuestExit(core, place, options, exit) {
     const waiting = { state: 'settling' };
     const actualRoot = getActualSceneRootName(core, place);
@@ -4483,11 +4494,15 @@
     const resComp = resEntry && resEntry.comp;
     if (resComp && !exit.outcome) {
       const expectedId = options.expectedStageId != null ? options.expectedStageId : exit.expectedStageId;
-      if (expectedId != null && resComp._stageId != null && String(expectedId) !== String(resComp._stageId)) {
+      const resultId = resComp._stageId ?? resComp.stageId ?? safeCall(resComp._stageModel, 'getStageId', null);
+      if (options.verifyRepeatStage && expectedId != null && resultId == null) {
+        return { state: 'unconfirmed_result', reason: '活动结算缺少关卡编号，已停止连战，请核对战果' };
+      }
+      if (expectedId != null && resultId != null && String(expectedId) !== String(resultId)) {
         return {
           state: 'desync_title',
-          reason: `结算关卡(${resComp._stageId})与本场(${expectedId})不一致，已停止自动操作`,
-          stageId: resComp._stageId,
+          reason: `结算关卡(${resultId})与本场(${expectedId})不一致，已停止自动操作`,
+          stageId: resultId,
         };
       }
       const bStatus = resComp._battleStatus;
@@ -4496,7 +4511,7 @@
         return {
           state: 'unconfirmed_result',
           reason: '战斗结算胜负状态缺失，未计入通关',
-          stageId: resComp._stageId ?? expectedId ?? null,
+          stageId: resultId ?? expectedId ?? null,
         };
       }
       const winCode = codes && codes.WIN != null ? codes.WIN : 1;
@@ -4512,7 +4527,7 @@
       if (!state) {
         return waiting;
       }
-      exit.outcome = { state, stageId: resComp._stageId ?? expectedId ?? null };
+      exit.outcome = { state, stageId: resultId ?? expectedId ?? null };
       exit.resultComp = resComp;
     }
 
@@ -4522,7 +4537,7 @@
 
     // If we have already left BATTLE, verify scene settled, loading finished, session released, and result cleared
     if (actualRoot !== 'BATTLE') {
-      if (results.length > 0 || isClientLoading() || core.sceneMgr.isDuringTransition() || hasResumableBattleSession(core)) {
+      if (results.length > 0 || !questSceneReady(core, place, options.exitRoot === 'HOME')) {
         return waiting;
       }
       const outcome = exit.outcome;
@@ -4554,10 +4569,7 @@
         : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
     sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
     await waitNotTransitioning();
-    if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
-      try { LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
-    }
-
+    // The destination owns its loading mask until the scene is ready.
     const liveCore = getCore();
     const afterPlace = getCurrentPlace(liveCore);
     const afterIssue = connectionIssue(liveCore, true);
@@ -4568,15 +4580,10 @@
         reason: (afterIssue && afterIssue.reason) || '结算退出时游戏返回标题画面，未计入通关',
       };
     }
-    const afterActualRoot = getActualSceneRootName(liveCore, afterPlace);
-    const remainingResults = findActiveQuestResults(liveCore);
-    if (
-      afterActualRoot === 'BATTLE' ||
-      (liveCore.sceneMgr && liveCore.sceneMgr.isDuringTransition()) ||
-      isClientLoading() ||
-      hasResumableBattleSession(liveCore) ||
-      remainingResults.length > 0
-    ) {
+    if (!questSceneReady(liveCore, afterPlace, options.exitRoot === 'HOME') ||
+        findActiveQuestResults(liveCore).length > 0 ||
+        walkSceneComponents(liveCore.scene, (name, comp, node) =>
+          node.activeInHierarchy !== false && comp.enabled !== false && raidRewardPopup.test(name)).length > 0) {
       return waiting;
     }
 
@@ -4687,9 +4694,12 @@
 
   async function pollActiveBattle(options = {}) {
     const core = getCore();
-    if (!core.ready) return { state: 'loading' };
     const place = getCurrentPlace(core);
-    if (!core.scene || place.key === 'BOOT') return {state:'loading'};
+    if (!core.ready || !core.scene || place.key === 'BOOT') {
+      const leavingQuest = options.exitRoot !== 'RAID' && questExit?.leaving &&
+        options.questPollId != null && String(options.questPollId) === questExit.id;
+      return { state: leavingQuest ? 'settling' : 'loading' };
+    }
     if (options.exitRoot === 'RAID' && options.room && hasResumableBattleSession(core)) {
       const currentRoom = roomKey(core.dao.BattleSession.getRaidCd?.());
       if (currentRoom && currentRoom !== options.room) throw new Error('RAID 战斗房间已变化，停止监控');
@@ -5889,6 +5899,13 @@
       const effectiveMult = effectiveLaps + 1;
       const effectiveApCost = apNeeded * effectiveMult;
 
+      // The scene may have changed during the asynchronous stage/party/AP checks.
+      if (isEvent && !isScoreAttack) {
+        const live = getCore();
+        if (stopRequested || !questSceneReady(live, getCurrentPlace(live)) || findActiveQuestResults(live).length) {
+          return { action: 'blocked', apPotionsUsed, potionItems, summary: '活动场景尚未就绪或上一场结算未关闭，已停止出击' };
+        }
+      }
       const battleStage = await withTimeout(
         callCbCompat(service.startBattle, service, [
           stageId,
@@ -6232,7 +6249,7 @@
     const filterKey = isEventRaid ? SingletonConst.EVENT_RAID_APPEAR_FILTER : SingletonConst.REGULAR_RAID_APPEAR_FILTER;
     const followGameBossFilter = options.raidFollowGameBossFilter !== false;
     const prevFilter = filterKey && Singleton[filterKey] && typeof Singleton[filterKey] === 'object' ? Singleton[filterKey] : {};
-    const preservedEnemyIds =
+    let preservedEnemyIds =
       followGameBossFilter && Array.isArray(prevFilter.enemyIds) && prevFilter.enemyIds.length > 0
         ? prevFilter.enemyIds.slice()
         : [];
@@ -6240,9 +6257,23 @@
       return { action: 'blocked', summary: '当前游戏无法识别所选救援来源' };
     }
     if (preservedEnemyIds.length && typeof rUtils.getEnemyFiltersInOpen === 'function') {
-      const available = new Set(rUtils.getEnemyFiltersInOpen().map(m => Number(m.getEnemyId())));
-      if (preservedEnemyIds.some(id => !available.has(Number(id)))) {
-        return {action:'blocked', summary:'游戏中的 RAID 首领筛选已过期，请重新选择首领'};
+      let available = new Set();
+      try {
+        const openFilters = rUtils.getEnemyFiltersInOpen() || [];
+        available = new Set(
+          openFilters
+            .map((m) => Number(safeCall(m, 'getEnemyId', 0)))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        );
+      } catch {}
+      if (isEventRaid) {
+        // Event RAID has no multi-boss filter UI; if the game populated enemyIds when entering the lobby,
+        // never deadlock on resume—only prune stale IDs when open filter IDs are actually known.
+        if (available.size > 0) {
+          preservedEnemyIds = preservedEnemyIds.filter((id) => available.has(Number(id)));
+        }
+      } else if (available.size > 0 && preservedEnemyIds.some((id) => !available.has(Number(id)))) {
+        return { action: 'blocked', summary: '游戏中的 RAID 首领筛选已过期，请重新选择首领' };
       }
     }
     function applyRaidFilter() {
@@ -7886,12 +7917,71 @@
     return { decks, activeEvents };
   }
 
+  function reclaimIdleMemory(options = {}) {
+    try {
+      const cc = window.cc;
+      if (!cc) return { ok: false, reason: 'no_cc' };
+      const core = getCore();
+      if (!core || !core.ready) {
+        return { ok: false, skipped: true, reason: 'not_ready' };
+      }
+      const place = getCurrentPlace(core);
+      if (!place || !place.inGame || place.key === 'BOOT' || place.key === 'TITLE' || place.key === 'LOADING') {
+        return { ok: false, skipped: true, reason: 'not_in_game' };
+      }
+      const battleRoot = core.SceneConst && core.SceneConst.ROOT_NAME ? core.SceneConst.ROOT_NAME.BATTLE : 'BATTLE';
+      const actualRoot = core.sceneMgr && core.sceneMgr._currentRootName;
+      const inBattle =
+        place.key === 'BATTLE' ||
+        actualRoot === battleRoot ||
+        actualRoot === 'BATTLE' ||
+        isBattleSceneActive();
+      const transitioning = Boolean(core.sceneMgr && core.sceneMgr.isDuringTransition && core.sceneMgr.isDuringTransition());
+      const resumableBattle = Boolean(
+        core.dao && core.dao.BattleSession && typeof core.dao.BattleSession.canResume === 'function' && core.dao.BattleSession.canResume()
+      );
+      if (inBattle || transitioning || isClientLoading() || resumableBattle) {
+        return { ok: false, skipped: true, reason: 'busy_or_battle' };
+      }
+      if (options.uncacheAudio && cc.audioEngine && typeof cc.audioEngine.uncacheAll === 'function') {
+        try { cc.audioEngine.uncacheAll(); } catch {}
+      }
+      if (cc.assetManager && typeof cc.assetManager.releaseUnusedAssets === 'function') {
+        try { cc.assetManager.releaseUnusedAssets(); } catch {}
+      }
+      if (cc.sys && typeof cc.sys.garbageCollect === 'function') {
+        try { cc.sys.garbageCollect(); } catch {}
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  }
+
+  let lastPowerSaverState = null;
+  let lastPowerSaverCc = null;
+
   function setPowerSaver(enabled) {
     try {
-      const fps = enabled ? 15 : 60;
-      if (window.cc && window.cc.game && typeof window.cc.game.setFrameRate === 'function') {
-        window.cc.game.setFrameRate(fps);
+      const on = Boolean(enabled);
+      const fps = on ? 15 : 60;
+      const cc = window.cc;
+      const canSetFps = Boolean(cc && cc.game && typeof cc.game.setFrameRate === 'function');
+      const canSetRetina = Boolean(cc && cc.view && typeof cc.view.enableRetina === 'function');
+      if (!canSetFps && !canSetRetina) {
+        return { ok: false, reason: 'cc_not_ready' };
       }
+      if (lastPowerSaverState === on && lastPowerSaverCc === cc) {
+        return { ok: true, fps, unchanged: true };
+      }
+      if (canSetFps) {
+        cc.game.setFrameRate(fps);
+      }
+      if (canSetRetina) {
+        try { cc.view.enableRetina(!on); } catch {}
+      }
+      lastPowerSaverState = on;
+      lastPowerSaverCc = cc;
       return { ok: true, fps };
     } catch (err) {
       return { ok: false, error: err.message || String(err) };
@@ -17633,7 +17723,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.wiki1',
+      version: '3.0.0-tw.14.quest2',
     getSnapshot,
     requestStop,
     clearStop,
@@ -17641,6 +17731,7 @@
     runDiagnosticsProbe,
     getPreloadAssetManifest,
     setPowerSaver,
+    reclaimIdleMemory,
     getPartyStatus,
     getAccountIdentity,
     recoveryProbe,

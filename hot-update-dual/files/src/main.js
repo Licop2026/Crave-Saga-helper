@@ -176,7 +176,7 @@ function isAllowedExternalLinkUrl(rawUrl) {
 function getSlotEdition(slotId) {
   const sid = normalizeSlotId(slotId);
   const profile = getSlotProfile(sid);
-  const fallback = sid === 2 ? 'jp_r18' : DEFAULT_EDITION;
+  const fallback = sid === 2 || sid === 4 ? 'jp_r18' : DEFAULT_EDITION;
   return normalizeEditionId((profile && profile.edition) || fallback);
 }
 
@@ -219,7 +219,7 @@ function getEditionLabel(slotId = 1) {
   return getEditionMeta(getSlotEdition(slotId)).label;
 }
 
-const ALL_SLOTS = [1, 2, 3];
+const ALL_SLOTS = [1, 2, 3, 4];
 
 const TOPBAR_HEIGHT = 48;
 const DUAL_BAR_HEIGHT = 34;
@@ -356,7 +356,7 @@ const DEFAULT_CONFIG = {
   rawPageZoom: 1, // Page zoom factor (0.5 - 1.5) when pureCanvas is false (non-pure mode)
   powerSaverMode: false, // 15fps frame-rate cap for multi-account AFK power saving
   dualMode: false,
-  slotCount: 1, // 1 = 单开, 2 = 双开, 3 = 三开
+  slotCount: 1, // 1 = 单开, 2 = 双开, 3 = 三开, 4 = 四开
   activeSlot: 1,
   muted: false, // Slot 1 mute state
   activeTab: 'daily', // 'daily' | 'push' | 'raid' | 'mining' | 'ring' | 'deck'
@@ -388,6 +388,12 @@ const DEFAULT_CONFIG = {
     edition: 'tw_com',
     muted: true,
     tasks: { ...TW_DEFAULT_TASKS },
+    options: { ...DEFAULT_OPTIONS },
+  },
+  slot4: {
+    edition: 'jp_r18',
+    muted: true,
+    tasks: { ...JP_DEFAULT_TASKS },
     options: { ...DEFAULT_OPTIONS },
   },
 };
@@ -1202,17 +1208,30 @@ const slots = {
     deckOverview: null,
     scoreAttackOverview: null,
   },
+  4: {
+    id: 4,
+    partition: getPartitionForSlot('jp_r18', 4),
+    sessionConfigured: false,
+    view: null,
+    engine: makeEmptySnapshot('点击顶栏「多开」切换到四开启动账号 4'),
+    runningState: makeEmptyRunningState(),
+    storyScan: null,
+    ringOverview: null,
+    deckOverview: null,
+    scoreAttackOverview: null,
+  },
 };
 
 function getSlotCount() {
   if (!config) return 1;
   const n = Number(config.slotCount);
-  if (n === 1 || n === 2 || n === 3) return n;
+  if (n === 1 || n === 2 || n === 3 || n === 4) return n;
   if (config.dualMode) return 2;
   return 1;
 }
 
 function normalizeSlotId(slotId) {
+  if (slotId === 4 || slotId === '4') return 4;
   if (slotId === 3 || slotId === '3') return 3;
   if (slotId === 2 || slotId === '2') return 2;
   if (slotId === 1 || slotId === '1') return 1;
@@ -1242,6 +1261,17 @@ function getSlotProfile(slotId) {
       };
     }
     return config.slot3;
+  }
+  if (slotId === 4) {
+    if (!config.slot4) {
+      config.slot4 = {
+        edition: 'jp_r18',
+        muted: true,
+        tasks: { ...JP_DEFAULT_TASKS },
+        options: { ...DEFAULT_OPTIONS },
+      };
+    }
+    return config.slot4;
   }
   return config;
 }
@@ -1429,7 +1459,8 @@ function loadConfig() {
     const raw = JSON.parse(fs.readFileSync(getConfigPath(), 'utf8'));
     const rawSlot2 = raw.slot2 || {};
     const rawSlot3 = raw.slot3 || {};
-    const slotCount = [1, 2, 3].includes(Number(raw.slotCount))
+    const rawSlot4 = raw.slot4 || {};
+    const slotCount = [1, 2, 3, 4].includes(Number(raw.slotCount))
       ? Number(raw.slotCount)
       : raw.dualMode
         ? 2
@@ -1485,6 +1516,12 @@ function loadConfig() {
         tasks: { ...TW_DEFAULT_TASKS, ...(rawSlot3.tasks || {}) },
         options: { ...DEFAULT_OPTIONS, ...(rawSlot3.options || {}) },
       },
+      slot4: {
+        edition: normalizeEditionId(rawSlot4.edition || 'jp_r18'),
+        muted: rawSlot4.muted !== undefined ? Boolean(rawSlot4.muted) : true,
+        tasks: { ...JP_DEFAULT_TASKS, ...(rawSlot4.tasks || {}) },
+        options: { ...DEFAULT_OPTIONS, ...(rawSlot4.options || {}) },
+      },
     };
     if (!raw.uiVersion || raw.uiVersion < 22) {
       merged.theme = 'light';
@@ -1510,14 +1547,15 @@ function loadConfig() {
     // Older builds did not store pauses. Never infer permission to resume from a missing record.
     const pauses = raw.guardPauses;
     delete merged.guardPauses;
-    if (!Array.isArray(pauses) || pauses.length !== ALL_SLOTS.length) {
+    if (!Array.isArray(pauses) || pauses.length === 0 || pauses.length > ALL_SLOTS.length) {
       if (raw.autoGuardEnabled) {
         configStartupNotices.push('检测到旧版本配置升级（缺少安全暂停记录），已自动关闭定时自动守护，请核对后再手动开启。');
       }
       merged.autoGuardEnabled = false;
     } else {
-      for (const sid of ALL_SLOTS) {
-        const entry = pauses[sid - 1];
+      for (let i = 0; i < pauses.length; i++) {
+        const sid = ALL_SLOTS[i];
+        const entry = pauses[i];
         if (entry === null) continue;
         const valid = entry && entry.slot === sid && Number.isSafeInteger(entry.at) &&
           entry.at > 0 && typeof entry.reason === 'string' && entry.reason.trim();
@@ -1527,6 +1565,28 @@ function loadConfig() {
           guardPauseReason: valid ? entry.reason : '暂停记录异常，请核对后再恢复',
         });
       }
+      if (pauses.length < ALL_SLOTS.length) {
+        if (raw.autoGuardEnabled) {
+          configStartupNotices.push('检测到旧版本配置升级（已保留原有账号的安全暂停记录，新增槽位为独立状态），已自动关闭定时自动守护，请核对后再手动开启。');
+        }
+        merged.autoGuardEnabled = false;
+      }
+    }
+    delete merged.closedSlots;
+    const rawClosed = Array.isArray(raw.closedSlots) ? raw.closedSlots : [];
+    const closedSet = new Set(
+      rawClosed.map(Number).filter((sid) => sid >= 2 && sid <= (merged.slotCount || 1) && ALL_SLOTS.includes(sid))
+    );
+    for (const sid of ALL_SLOTS) {
+      if (sid >= 2) slots[sid].hiddenInMulti = closedSet.has(sid);
+    }
+    const initVisible = [1];
+    for (let sid = 2; sid <= (merged.slotCount || 1); sid++) {
+      if (!slots[sid].hiddenInMulti) initVisible.push(sid);
+    }
+    merged.dualMode = initVisible.length >= 2;
+    if (!initVisible.includes(merged.activeSlot)) {
+      merged.activeSlot = initVisible[initVisible.length - 1] || 1;
     }
     return merged;
   } catch {
@@ -1551,7 +1611,7 @@ function saveConfig() {
     for (const sid of ALL_SLOTS) {
       const backup = slots[sid] && slots[sid].tempOptionBackup;
       if (!backup) continue;
-      const targetObj = sid === 1 ? snapshot : sid === 2 ? snapshot.slot2 : snapshot.slot3;
+      const targetObj = sid === 1 ? snapshot : snapshot[`slot${sid}`];
       if (targetObj && targetObj.options) {
         Object.assign(targetObj.options, backup);
       }
@@ -1581,6 +1641,7 @@ function saveConfig() {
         ? { slot: sid, at: ctx.guardPausedAt, reason: ctx.guardPauseReason }
         : null;
     });
+    snapshot.closedSlots = ALL_SLOTS.filter((sid) => sid >= 2 && Boolean(slots[sid] && slots[sid].hiddenInMulti));
     const file = getConfigPath();
     const temp = file + '.tmp-' + process.pid;
     fs.writeFileSync(temp, JSON.stringify(snapshot, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -2322,6 +2383,9 @@ function resetSlotModuleCaches(slotId) {
   ctx.scoreAttackOverview = null;
   ctx.weaponQuestOverview = null;
   ctx.wikiAssetOrigin = '';
+  ctx.powerSaverAppliedFrame = null;
+  ctx.powerSaverAppliedUrl = '';
+  ctx.powerSaverAppliedState = null;
 }
 
 function beginSlotModuleQuery(slotId, field) {
@@ -2349,12 +2413,29 @@ function commitSlotModuleCache(token, value) {
   return true;
 }
 
+// Include all repeat targeting inputs in the confirmation snapshot.
+function repeatQuestPlan(o) {
+  if (!['repeat_stage', 'event_repeat'].includes(o.pushTarget)) return null;
+  return {
+    mode: o.pushTarget,
+    source: o.repeatStageSource,
+    stage: o.repeatStageId,
+    event: o.pushEventId,
+    mult: o.pushApBoostMult,
+    reserve: o.apReserve,
+    strategy: o.pushDeckStrategy,
+    deck: o.pushDeckId,
+    friend: o.pushFriendAttr,
+  };
+}
+
 // The renderer displays this exact plan. Recompute it at dispatch so stale UI
 // (including a pending configuration write) cannot authorize a different cost.
 function buildLaunchPlan(kind, slotId) {
   const o = getSlotProfile(slotId).options;
   const raid = kind === 'raid';
   const mode = raid ? o.raidMode || 'rescue' : o.pushTarget;
+  const repeat = raid ? null : repeatQuestPlan(o);
   const potions = [];
   const budget = createDailyAwareRunBudget(slotId, o, raid ? 'raid' : 'push');
   function add(resource, enabled, limited, cap) {
@@ -2372,6 +2453,7 @@ function buildLaunchPlan(kind, slotId) {
     max: raid ? o.raidMaxBattles || 20 : o.pushMaxStages || 15,
     followBoss: raid && o.raidFollowGameBossFilter !== false,
     category: raid ? o.raidCategory : o.pushEventId,
+    ...(repeat ? { repeat } : {}),
   };
 }
 
@@ -2581,11 +2663,9 @@ function sanitizeConfigForExport() {
       autoGuardRaidRp: Boolean(config.autoGuardRaidRp),
       deckPresets: Array.isArray(config.deckPresets) ? config.deckPresets : [],
     },
-    profiles: {
-      1: pickProfile(1, config),
-      2: pickProfile(2, getSlotProfile(2)),
-      3: pickProfile(3, getSlotProfile(3)),
-    },
+    profiles: Object.fromEntries(
+      ALL_SLOTS.map((sid) => [sid, pickProfile(sid, sid === 1 ? config : getSlotProfile(sid))])
+    ),
   };
 }
 
@@ -2607,6 +2687,7 @@ function pushState() {
         activeSlot: pub.config && pub.config.activeSlot,
         slotCount: pub.config && pub.config.slotCount,
       },
+      visibleSlots: pub.visibleSlots,
     });
   }
 }
@@ -2688,7 +2769,7 @@ function getSlotBounds(slotId) {
     return { x: 0, y: TOPBAR_HEIGHT, width: 0, height: 0, hidden: true };
   }
   const [contentWidth, contentHeight] = mainWindow.getContentSize();
-  const totalGameWidth = Math.max(360, contentWidth - getPanelWidth());
+  const totalGameWidth = Math.max(0, contentWidth - getPanelWidth());
   const visible = getVisibleSlots();
   const idx = visible.indexOf(slotId);
 
@@ -2706,25 +2787,15 @@ function getSlotBounds(slotId) {
     };
   }
 
-  // Multi-screen split geometry: 34px account header bar above 2 or 3 side-by-side 9:16 portrait viewports
+  // Multi-screen split geometry: 34px account header bar above 2 / 3 / 4 side-by-side 9:16 portrait viewports
   const topY = TOPBAR_HEIGHT + DUAL_BAR_HEIGHT;
   const viewHeight = Math.max(300, contentHeight - topY);
-
-  if (visible.length === 2) {
-    const w1 = Math.max(220, Math.floor((totalGameWidth - DUAL_DIVIDER_WIDTH) / 2));
-    const w2 = Math.max(220, totalGameWidth - DUAL_DIVIDER_WIDTH - w1);
-    if (idx === 0) return { x: 0, y: topY, width: w1, height: viewHeight, hidden: false };
-    return { x: w1 + DUAL_DIVIDER_WIDTH, y: topY, width: w2, height: viewHeight, hidden: false };
-  }
-
-  // 3-screen split geometry
-  const usableW = totalGameWidth - DUAL_DIVIDER_WIDTH * 2;
-  const w1 = Math.max(200, Math.floor(usableW / 3));
-  const w2 = Math.max(200, Math.floor((usableW - w1) / 2));
-  const w3 = Math.max(200, usableW - w1 - w2);
-  if (idx === 0) return { x: 0, y: topY, width: w1, height: viewHeight, hidden: false };
-  if (idx === 1) return { x: w1 + DUAL_DIVIDER_WIDTH, y: topY, width: w2, height: viewHeight, hidden: false };
-  return { x: w1 + w2 + DUAL_DIVIDER_WIDTH * 2, y: topY, width: w3, height: viewHeight, hidden: false };
+  const n = visible.length;
+  const usableW = Math.max(n, totalGameWidth - DUAL_DIVIDER_WIDTH * (n - 1));
+  const baseW = Math.max(1, Math.floor(usableW / n));
+  const width = idx === n - 1 ? Math.max(1, usableW - baseW * (n - 1)) : baseW;
+  const x = idx * (baseW + DUAL_DIVIDER_WIDTH);
+  return { x, y: topY, width, height: viewHeight, hidden: false };
 }
 
 function layoutGameViews() {
@@ -3063,26 +3134,44 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.wiki1")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest2")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
   }
 }
 
-async function applyPowerSaverToSlot(slotId) {
+async function applyPowerSaverToSlot(slotId, force = false) {
+  const ctx = slots[slotId];
   const frame = findGameClientFrame(slotId);
-  if (!frame) return;
+  if (!ctx || !frame) return false;
+  const enabled = Boolean(config && config.powerSaverMode);
+  const frameUrl = typeof frame.url === 'string' ? frame.url : '';
+  if (
+    !force &&
+    ctx.powerSaverAppliedFrame === frame &&
+    ctx.powerSaverAppliedUrl === frameUrl &&
+    ctx.powerSaverAppliedState === enabled
+  ) {
+    return false;
+  }
   try {
     await ensureEngineBridgeInjected(frame);
-    await frame.executeJavaScript(
-      `window.__CS_HELPER__ && window.__CS_HELPER__.setPowerSaver(${Boolean(config && config.powerSaverMode)})`,
+    const res = await frame.executeJavaScript(
+      `window.__CS_HELPER__ && window.__CS_HELPER__.setPowerSaver(${enabled})`,
       true
     );
+    if (res && res.ok) {
+      ctx.powerSaverAppliedFrame = frame;
+      ctx.powerSaverAppliedUrl = frameUrl;
+      ctx.powerSaverAppliedState = enabled;
+      return true;
+    }
   } catch {}
+  return false;
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getPartyStatus|getRepeatableQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|reclaimIdleMemory|getPartyStatus|getRepeatableQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -3369,10 +3458,11 @@ async function pollSingleSlotState(slotId) {
 
 async function pollEngineState() {
   const tasks = [pollSingleSlotState(1)];
-  for (const sid of [2, 3]) {
-    if (slots[sid].view && !slots[sid].view.webContents.isDestroyed()) {
+  for (const sid of ALL_SLOTS) {
+    if (sid !== 1 && slots[sid].view && !slots[sid].view.webContents.isDestroyed()) {
       tasks.push(pollSingleSlotState(sid));
     }
+    trySoftReclaimSlotMemory(sid);
   }
   await Promise.all(tasks);
   pushState();
@@ -3638,7 +3728,7 @@ async function switchSlotEdition(slotId, nextEditionId) {
 
 function destroySlotView(slotId) {
   const sid = Number(slotId);
-  if (sid !== 2 && sid !== 3) return;
+  if (!ALL_SLOTS.includes(sid) || sid === 1) return;
   const ctx = slots[sid];
   if (ctx.runningState.running) {
     stopSlotRunInternal(sid, '关闭账号槽位中止任务');
@@ -3662,21 +3752,20 @@ function destroySlotView(slotId) {
 
   // Step down slotCount cleanly without closing other active slots
   const curCount = getSlotCount();
-  if (sid === 3 && curCount === 3) {
-    slots[3].hiddenInMulti = false;
-    if (slots[2].hiddenInMulti) {
-      slots[2].hiddenInMulti = false;
-      config.slotCount = 1;
-    } else {
-      config.slotCount = 2;
+  if (sid >= 2) {
+    slots[sid].hiddenInMulti = true;
+    let maxVisible = 1;
+    for (let i = curCount; i >= 2; i--) {
+      if (!slots[i].hiddenInMulti) {
+        maxVisible = i;
+        break;
+      }
     }
-  } else if (sid === 2) {
-    if (curCount === 3) {
-      // Keep slot 3 alive & visible independently instead of cascading close
-      slots[2].hiddenInMulti = true;
-    } else {
-      slots[2].hiddenInMulti = false;
-      config.slotCount = 1;
+    if (maxVisible < curCount) {
+      for (let i = maxVisible + 1; i <= curCount; i++) {
+        slots[i].hiddenInMulti = false;
+      }
+      config.slotCount = maxVisible;
     }
   }
   const visible = getVisibleSlots();
@@ -4238,7 +4327,7 @@ async function executeStoryMiningFlow(slotId) {
     : ['character', 'summon', 'main', 'side', 'event'];
   const limit = Math.max(1, Math.min(200, Number(opts.miningLimit) || 25));
 
-  beginSlotRun(slotId, 'mining', `准备扫描并挖掘最多 ${limit} 篇未读剧情…`);
+  const runToken = beginSlotRun(slotId, 'mining', `准备扫描并挖掘最多 ${limit} 篇未读剧情…`);
 
   let minedCount = 0;
   let totalGems = 0;
@@ -4327,7 +4416,7 @@ async function executeStoryMiningFlow(slotId) {
     checkFatalErrorAndPause(slotId, errMsg, '剧情挖矿');
     addLog('error', `剧情挖矿异常中止：${errMsg}`, slotId);
   } finally {
-    await finishSlotRun(slotId);
+    await finishSlotRun(slotId, runToken);
   }
 }
 
@@ -4405,6 +4494,43 @@ const PREVENTIVE_MEM_THRESHOLD_MB = 2600;
 const PREVENTIVE_MEM_ROUNDS_STEP = 150;
 const PREVENTIVE_MEM_ROUNDS_MIN_MB = 1200;
 const PREVENTIVE_MEM_COOLDOWN_MS = 30 * 60 * 1000;
+const IDLE_MEM_RECLAIM_INTERVAL_MS = 12 * 60 * 1000;
+
+function getEffectiveMemThresholdMb() {
+  const activeViews = ALL_SLOTS.filter((sid) => slots[sid] && slots[sid].view && !slots[sid].view.webContents.isDestroyed()).length;
+  if (activeViews >= 4) return 1400;
+  if (activeViews === 3) return 1800;
+  if (activeViews === 2) return 2200;
+  return PREVENTIVE_MEM_THRESHOLD_MB;
+}
+
+function trySoftReclaimSlotMemory(slotId) {
+  const ctx = slots[slotId];
+  if (!ctx || !ctx.view || ctx.view.webContents.isDestroyed()) return;
+  if (ctx.softReclaimInFlight) return;
+  const now = Date.now();
+  if (ctx.lastSoftReclaimAt && now - ctx.lastSoftReclaimAt < IDLE_MEM_RECLAIM_INTERVAL_MS) return;
+  if (ctx.engine && ctx.engine.place && ctx.engine.place.key === 'BATTLE') return;
+  const frame = findGameClientFrame(slotId);
+  if (!frame) return;
+  ctx.softReclaimInFlight = true;
+  const uncacheAudio = isSlotMuted(slotId) || Boolean(config && config.powerSaverMode);
+  Promise.resolve(
+    frame.executeJavaScript(
+      `window.__CS_HELPER__ && window.__CS_HELPER__.reclaimIdleMemory && window.__CS_HELPER__.reclaimIdleMemory(${JSON.stringify({ uncacheAudio })})`,
+      true
+    )
+  )
+    .then((res) => {
+      if (res && res.ok) {
+        ctx.lastSoftReclaimAt = Date.now();
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      ctx.softReclaimInFlight = false;
+    });
+}
 
 function getSlotRendererMemoryMb(slotId) {
   try {
@@ -4427,10 +4553,14 @@ async function maybePreventiveMemoryReloadInSafeGap(slotId, battlesDone, deadlin
   if (!ctx || !rs || rs.stopping || !rs.running) return false;
   if (ctx.engine && ctx.engine.place && ctx.engine.place.key === 'BATTLE') return false;
   const now = Date.now();
+  const memMb = getSlotRendererMemoryMb(slotId);
+  if (memMb >= 850) {
+    trySoftReclaimSlotMemory(slotId);
+  }
   if (ctx.lastMemoryReloadAt && now - ctx.lastMemoryReloadAt < PREVENTIVE_MEM_COOLDOWN_MS) return false;
 
-  const memMb = getSlotRendererMemoryMb(slotId);
-  const hitThreshold = memMb >= PREVENTIVE_MEM_THRESHOLD_MB;
+  const thresholdMb = getEffectiveMemThresholdMb();
+  const hitThreshold = memMb >= thresholdMb;
   const hitRounds = battlesDone > 0 && battlesDone % PREVENTIVE_MEM_ROUNDS_STEP === 0 && memMb >= PREVENTIVE_MEM_ROUNDS_MIN_MB;
   if (!hitThreshold && !hitRounds) return false;
 
@@ -4472,6 +4602,7 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
   let lastReportTurn = 0;
   let lastLoggedNetRetry = 0;
   let settlingSince = null;
+  let unconfirmedSince = null;
 
   await interruptibleSleep(slotId, 1600);
 
@@ -4510,6 +4641,16 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
       continue;
     }
 
+    if (exitRoot !== 'RAID' && poll.state === 'fatal_title') {
+      return { outcome: poll.state, reason: poll.reason };
+    }
+    if (exitRoot !== 'RAID' && poll.state === 'unconfirmed_result') {
+      // Allow the result component a few frames to populate its fields.
+      unconfirmedSince ??= Date.now();
+      if (Date.now() - unconfirmedSince >= 5000) return { outcome: poll.state, reason: poll.reason };
+      await interruptibleSleep(slotId, 500);
+      continue;
+    }
     if (poll.state === 'win') return { outcome: 'win', stageId: poll.stageId };
     if (poll.state === 'lose') return { outcome: 'lose', stageId: poll.stageId };
     if (poll.state === 'desync_title') return { outcome: 'desync_title', reason: poll.reason || '发生数据不一致' };
@@ -4612,7 +4753,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
               ? '武器碎片关 4/6 倍连战'
               : '主线 NORMAL';
 
-  beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
+  const runToken = beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
 
   const pushBudget = createDailyAwareRunBudget(slotId, opts, 'push');
   const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
@@ -4639,6 +4780,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       pushState();
 
       const liveOpts = getSlotProfile(slotId).options || {};
+      if (!weapon && !fromEventHub && JSON.stringify(repeatQuestPlan(opts)) !== JSON.stringify(repeatQuestPlan(liveOpts))) {
+        addLog('warn', '连战关卡、倍率或编队设置已变化，已在下一次出击前停止，请核对后重新启动', slotId);
+        break;
+      }
       const rawPushApCap = weapon ? weapon.maxApPotions : Math.min(
         Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
         Math.max(0, Math.floor(Number(liveOpts.pushMaxApPotions ?? 5) || 0))
@@ -4758,6 +4903,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         const battleOutcome = await waitForActiveBattle(slotId, step.stageName, questExitRoot, {
           expectedStageId: step.stageId,
           questPollId: step.battlePollId,
+          verifyRepeatStage: isRepeatMode && step.isEvent,
         });
         await pollSingleSlotState(slotId);
         if (checkGemCircuitBreaker(slotId, gemSnap, `推图「${step.stageName}」`)) break;
@@ -4779,7 +4925,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           battleOutcome.outcome !== 'win' ||
           (battleOutcome.stageId != null && step.stageId != null && Number(battleOutcome.stageId) !== Number(step.stageId))
         ) {
-          addLog('warn', `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.outcome || 'unknown'}），已暂停自动推图，请核对关卡进度`, slotId);
+          addLog('warn', `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.reason || battleOutcome.outcome || 'unknown'}），已暂停自动推图，请核对关卡进度`, slotId);
           break;
         }
 
@@ -4803,7 +4949,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
     checkFatalErrorAndPause(slotId, errMsg, '自动推图');
     addLog('error', `自动推图异常中止：${errMsg}`, slotId);
   } finally {
-    await finishSlotRun(slotId);
+    await finishSlotRun(slotId, runToken);
   }
 }
 
@@ -5275,7 +5421,7 @@ async function executeRingDrawFlow(slotId, confirmed) {
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean);
 
-  beginSlotRun(slotId, 'ring', `准备为${unitLabel}批量抽取洗练词条…`);
+  const runToken = beginSlotRun(slotId, 'ring', `准备为${unitLabel}批量抽取洗练词条…`);
 
   let totalDrawn = 0;
   let batchNo = 0;
@@ -5415,7 +5561,7 @@ async function executeRingDrawFlow(slotId, confirmed) {
     checkFatalErrorAndPause(slotId, errMsg, '洗练抽取');
     addLog('error', `洗练抽取异常中止：${errMsg}`, slotId);
   } finally {
-    await finishSlotRun(slotId);
+    await finishSlotRun(slotId, runToken);
   }
 }
 
@@ -5435,7 +5581,7 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
   const rs = slots[slotId].runningState;
   const maxBattles = Math.max(1, Math.min(30, Number(payload.maxBattles) || 5));
 
-  beginSlotRun(slotId, 'scoreAttack', `准备进入武斗会自动挑战（最多 ${maxBattles} 场）…`);
+  const runToken = beginSlotRun(slotId, 'scoreAttack', `准备进入武斗会自动挑战（最多 ${maxBattles} 场）…`);
   let doneCount = 0;
 
   try {
@@ -5536,7 +5682,7 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
     checkFatalErrorAndPause(slotId, errMsg, '武斗会挑战');
     addLog('error', `武斗会挑战异常中止：${errMsg}`, slotId);
   } finally {
-    await finishSlotRun(slotId);
+    await finishSlotRun(slotId, runToken);
   }
 }
 
@@ -5724,9 +5870,10 @@ function setupAppMenu() {
 }
 
 async function setSlotCountMode(nextCount) {
-  const target = [1, 2, 3].includes(Number(nextCount)) ? Number(nextCount) : 1;
+  const target = [1, 2, 3, 4].includes(Number(nextCount)) ? Number(nextCount) : 1;
   slots[2].hiddenInMulti = false;
   slots[3].hiddenInMulti = false;
+  slots[4].hiddenInMulti = false;
   config.slotCount = target;
   config.dualMode = target >= 2;
   if (config.activeSlot > target) {
@@ -5742,13 +5889,13 @@ async function setSlotCountMode(nextCount) {
     return target;
   }
 
-  // Expand window width smoothly to fit 2 or 3 side-by-side 9:16 canvases + 416px sidebar
+  // Expand window width smoothly to fit 2 / 3 / 4 side-by-side 9:16 canvases + 416px sidebar
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFullScreen()) {
     const [curW, curH] = mainWindow.getSize();
     const display = screen.getDisplayMatching(mainWindow.getBounds());
     const maxW = (display && display.workAreaSize && display.workAreaSize.width) || 1512;
     const maxH = (display && display.workAreaSize && display.workAreaSize.height) || 920;
-    const desiredW = target === 3 ? 1680 : 1340;
+    const desiredW = target === 4 ? 1920 : target === 3 ? 1680 : 1340;
     const targetW = Math.min(maxW, Math.max(curW, desiredW));
     const targetH = Math.min(maxH, Math.max(curH, 830));
     if (targetW > curW || targetH > curH) {
@@ -5762,13 +5909,19 @@ async function setSlotCountMode(nextCount) {
   }
   layoutGameViews();
   await pollEngineState();
-  addLog('info', target === 3 ? '已切换至「三开同屏」模式（账号 1 / 2 / 3 独立 Cookie 会话隔离）' : '已切换至「双开同屏」模式');
+  const modeMsg =
+    target === 4
+      ? '已切换至「四开同屏」模式（账号 1 / 2 / 3 / 4 独立 Cookie 会话隔离）'
+      : target === 3
+        ? '已切换至「三开同屏」模式（账号 1 / 2 / 3 独立 Cookie 会话隔离）'
+        : '已切换至「双开同屏」模式';
+  addLog('info', modeMsg);
   return target;
 }
 
 async function toggleDualScreenMode() {
   const visible = getVisibleSlots();
-  const next = visible.length === 1 ? 2 : visible.length === 2 ? 3 : 1;
+  const next = visible.length === 1 ? 2 : visible.length === 2 ? 3 : visible.length === 3 ? 4 : 1;
   return setSlotCountMode(next);
 }
 
@@ -5843,7 +5996,7 @@ async function createMainWindow() {
   const initSlotCount = getSlotCount();
   const savedWindow = readMainWindowState();
   const winOpts = {
-    width: initSlotCount === 3 ? 1680 : initSlotCount === 2 ? 1360 : 1280,
+    width: initSlotCount >= 4 ? 1760 : initSlotCount === 3 ? 1680 : initSlotCount === 2 ? 1360 : 1280,
     height: 830,
     ...savedWindow?.bounds,
     minWidth: Math.min(980, savedWindow?.bounds.width ?? 980),
@@ -5900,9 +6053,9 @@ async function createMainWindow() {
       blockerId = null;
     }
     mainWindow = null;
-    slots[1].view = null;
-    slots[2].view = null;
-    slots[3].view = null;
+    for (const sid of ALL_SLOTS) {
+      slots[sid].view = null;
+    }
   });
 
   if (!updater) {
@@ -5946,7 +6099,9 @@ async function createMainWindow() {
   }
   await ensureSlotViewCreated(1);
   for (let sid = 2; sid <= getSlotCount(); sid++) {
-    await ensureSlotViewCreated(sid);
+    if (!slots[sid].hiddenInMulti) {
+      await ensureSlotViewCreated(sid);
+    }
   }
   layoutGameViews();
 
@@ -5968,6 +6123,9 @@ ipcMain.handle('helper:get-state', () => buildPublicState());
 ipcMain.handle('helper:update-config', (_event, patch) => {
   if (!patch || typeof patch !== 'object') return buildPublicState();
   const targetSlot = normalizeSlotId(patch.slotId ?? config.activeSlot);
+  if (patch.expectedAccountKey && !checkExpectedAccountMatch(targetSlot, patch.expectedAccountKey).ok) {
+    return buildPublicState();
+  }
   const profile = getSlotProfile(targetSlot);
 
   if (patch.tasks) profile.tasks = { ...profile.tasks, ...sanitizeSlotTasks(patch.tasks) };
@@ -6072,7 +6230,7 @@ ipcMain.handle('helper:close-slot2', () => {
 
 ipcMain.handle('helper:close-slot', (_event, slotId) => {
   const sid = Number(slotId);
-  if (sid === 2 || sid === 3) {
+  if (ALL_SLOTS.includes(sid) && sid !== 1) {
     destroySlotView(sid);
     addLog('info', `已关闭账号 ${sid} 游戏进程并释放内存（登录 Cookie 仍安全保留在独立分区中）`);
   }
@@ -6272,16 +6430,13 @@ ipcMain.handle('helper:import-config', async () => {
     if (parsed.profiles !== undefined && (!parsed.profiles || typeof parsed.profiles !== 'object' || Array.isArray(parsed.profiles))) {
       throw new Error('配置备份中的 profiles 结构异常，已保留原配置');
     }
-    const prevEditions = {
-      1: getSlotEdition(1),
-      2: getSlotEdition(2),
-      3: getSlotEdition(3),
-    };
+    const prevEditions = Object.fromEntries(ALL_SLOTS.map((sid) => [sid, getSlotEdition(sid)]));
     const prevTwEntryUrl = getTwConfiguredEntryUrl();
     const isLegacyTwBackup = parsed.schema === 'cravesaga-tw-helper-config';
     const nextConfig = JSON.parse(JSON.stringify(config));
     if (!nextConfig.slot2) nextConfig.slot2 = { edition: 'jp_r18', muted: true, tasks: { ...JP_DEFAULT_TASKS }, options: { ...DEFAULT_OPTIONS } };
     if (!nextConfig.slot3) nextConfig.slot3 = { edition: 'tw_com', muted: true, tasks: { ...TW_DEFAULT_TASKS }, options: { ...DEFAULT_OPTIONS } };
+    if (!nextConfig.slot4) nextConfig.slot4 = { edition: 'jp_r18', muted: true, tasks: { ...JP_DEFAULT_TASKS }, options: { ...DEFAULT_OPTIONS } };
 
     const s = parsed.settings || {};
     const validProxyModes = ['auto', 'system', 'custom', 'direct'];
@@ -6300,7 +6455,7 @@ ipcMain.handle('helper:import-config', async () => {
     safeBool('autoGuardRaidRp');
     if (s.theme === 'light' || s.theme === 'dark') nextConfig.theme = s.theme;
     if (s.slotCount !== undefined) {
-      if (![1, 2, 3].includes(Number(s.slotCount))) {
+      if (![1, 2, 3, 4].includes(Number(s.slotCount))) {
         throw new Error('配置备份中的多开窗口数量无效，已保留原配置');
       }
       nextConfig.slotCount = Number(s.slotCount);
@@ -6349,7 +6504,7 @@ ipcMain.handle('helper:import-config', async () => {
       if (!src || typeof src !== 'object' || Array.isArray(src)) {
         throw new Error(`配置备份中账号 ${sid} 的结构异常，已保留原配置`);
       }
-      const dst = sid === 1 ? nextConfig : sid === 2 ? nextConfig.slot2 : nextConfig.slot3;
+      const dst = sid === 1 ? nextConfig : nextConfig[`slot${sid}`];
       const hasExplicitEdition = typeof src.edition === 'string' && src.edition.trim().length > 0;
       if (hasExplicitEdition) {
         const rawEd = src.edition.trim().toLowerCase();
@@ -6392,8 +6547,9 @@ ipcMain.handle('helper:import-config', async () => {
     }
     applyWindowTheme(config.theme);
     rescheduleAutoGuard();
-    slots[2].hiddenInMulti = false;
-    slots[3].hiddenInMulti = false;
+    for (const sid of ALL_SLOTS) {
+      if (sid >= 2) slots[sid].hiddenInMulti = false;
+    }
 
     // Sync active proxy, audio, and open game views with imported config
     await applyProxyToAllActiveSessions(true);
@@ -6700,7 +6856,10 @@ ipcMain.handle('helper:toggle-power-saver', async () => {
   saveConfig();
   for (const sid of ALL_SLOTS) {
     if (slots[sid].view && !slots[sid].view.webContents.isDestroyed()) {
-      await applyPowerSaverToSlot(sid);
+      await applyPowerSaverToSlot(sid, true);
+      if (config.powerSaverMode) {
+        trySoftReclaimSlotMemory(sid);
+      }
     }
   }
   addLog(
@@ -7010,12 +7169,15 @@ function launchFromPanel(kind) {
     if (!idCheck.ok) return idCheck;
     const events = origin === 'events';
     const plan = buildLaunchPlan(kind, target);
+    if (!events && plan.repeat && plan.mode === 'repeat_stage' && !(Number(plan.repeat.stage) > 0)) {
+      return { ok: false, error: '请先选择要连战的关卡' };
+    }
     if (!events && kind === 'push' && plan.mode === 'weapon_repeat') {
       return { ok: false, error: '武器碎片连战请前往「专武 / 武器碎片」页勾选具体角色后启动（通用推图入口不自动选角）' };
     }
     if (target !== normalizeSlotId(config.activeSlot) || extra?.plan !== JSON.stringify(plan) ||
         (!events && plan.potions.some(p => !p.limited) && extra.confirmed !== true)) {
-      return { ok: false, error: '账号或用药设置已变化，请重新确认' };
+      return { ok: false, error: '账号或任务设置已变化，请重新确认' };
     }
     const rs = slots[target].runningState;
     if (rs.running || rs.stopping) return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
@@ -8194,8 +8356,20 @@ ipcMain.handle('helper:correct-translation', async (_event, sourceText, targetTe
 let normalWindowBounds = null;
 let maximizedBeforeMini = false;
 
+function getEffectiveMaxPanelWidth() {
+  let limit = MAX_PANEL_WIDTH;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const [contentWidth] = mainWindow.getContentSize();
+    const n = Math.max(1, getVisibleSlots().length);
+    const minGameW = n >= 4 ? 560 : n === 3 ? 540 : n === 2 ? 440 : 360;
+    limit = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, contentWidth - minGameW));
+  }
+  return limit;
+}
+
 ipcMain.handle('helper:set-panel-width', (_event, width) => {
-  const n = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Math.round(Number(width) || DEFAULT_PANEL_WIDTH)));
+  const maxPanel = getEffectiveMaxPanelWidth();
+  const n = Math.max(MIN_PANEL_WIDTH, Math.min(maxPanel, Math.round(Number(width) || DEFAULT_PANEL_WIDTH)));
   config.panelWidth = n;
   saveConfig();
   layoutGameViews();
@@ -8468,6 +8642,7 @@ function openWikiWindow() {
   wikiWindow.loadFile(path.join(__dirname, 'renderer', 'wiki.html'));
   wikiWindow.on('closed', () => {
     wikiWindow = null;
+    wikiIconCache.clear();
   });
   return true;
 }
@@ -8590,6 +8765,7 @@ ipcMain.handle('wiki:get-meta', () => {
     activeSlot: normalizeSlotId(config && config.activeSlot),
     slot2Active: Boolean(slots[2].view && !slots[2].view.webContents.isDestroyed()),
     slot3Active: Boolean(slots[3].view && !slots[3].view.webContents.isDestroyed()),
+    slot4Active: Boolean(slots[4].view && !slots[4].view.webContents.isDestroyed()),
     dict: getMergedExactDict(),
     cache: translationCache,
   };
@@ -9069,7 +9245,7 @@ ipcMain.handle('wiki:run-event-exchange', async (_event, slotId, payload = {}) =
     addLog('error', `活动商店兑换异常：${msg}`, target);
     return { ok: false, error: msg };
   } finally {
-    endSlotRun(target, runToken);
+    await finishSlotRun(target, runToken);
     pushState();
   }
 });
@@ -9252,7 +9428,14 @@ ipcMain.handle('wiki:translate-texts', async (_event, texts, options) => {
   return { ok: true, map: resultMap, newlyTranslated };
 });
 
+const WIKI_ICON_CACHE_LIMIT = 400;
+let wikiIconCacheEpoch = 0;
 const wikiIconCache = new Map();
+const _rawWikiIconCacheClear = wikiIconCache.clear.bind(wikiIconCache);
+wikiIconCache.clear = () => {
+  wikiIconCacheEpoch++;
+  return _rawWikiIconCacheClear();
+};
 ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId, regionHint) => {
   const target = normalizeSlotId(slotId);
   const allowedWikiAssetOrigin = slots[target].wikiAssetOrigin;
@@ -9278,7 +9461,13 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId, regionHint) => {
         ? 'jp'
         : 'tw';
   const cacheKey = rg + ':' + url;
-  if (wikiIconCache.has(cacheKey)) return wikiIconCache.get(cacheKey);
+  if (wikiIconCache.has(cacheKey)) {
+    const hit = wikiIconCache.get(cacheKey);
+    wikiIconCache.delete(cacheKey);
+    wikiIconCache.set(cacheKey, hit);
+    return hit;
+  }
+  const reqEpoch = wikiIconCacheEpoch;
   try {
     // Privacy guard: fetch public game icons/illustrations via an anonymous cookie-free session, never the account's game session
     const netSession = await getAnonymousProxySession(rg);
@@ -9292,9 +9481,10 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId, regionHint) => {
     const mime = (res.headers.get('content-type') || 'image/png').split(';')[0].trim();
     if (!buf.length || /^(text\/|application\/json)/i.test(mime)) return null;
     const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+    if (reqEpoch !== wikiIconCacheEpoch) return null;
     // Large illustrations belong to the active detail view, not the thumbnail cache.
     if (buf.length > 256 * 1024 || url.includes('/stand/')) return dataUrl;
-    if (wikiIconCache.size > 1200) {
+    while (wikiIconCache.size >= WIKI_ICON_CACHE_LIMIT) {
       const firstKey = wikiIconCache.keys().next().value;
       wikiIconCache.delete(firstKey);
     }

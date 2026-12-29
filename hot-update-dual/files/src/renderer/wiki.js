@@ -271,20 +271,84 @@ function buildIconUrl(iconPath) {
   return wikiData.assetHostUrl.replace(/\/?$/, '/') + iconPath.replace(/^\/+/, '');
 }
 
+const ICON_DATA_CACHE_LIMIT = 400;
+
+function getCachedIconData(key) {
+  if (!iconDataCache.has(key)) return undefined;
+  const val = iconDataCache.get(key);
+  iconDataCache.delete(key);
+  iconDataCache.set(key, val);
+  return val;
+}
+
+function setCachedIconData(key, value) {
+  if (iconDataCache.has(key)) {
+    iconDataCache.delete(key);
+  } else {
+    while (iconDataCache.size >= ICON_DATA_CACHE_LIMIT) {
+      const oldestKey = iconDataCache.keys().next().value;
+      iconDataCache.delete(oldestKey);
+    }
+  }
+  iconDataCache.set(key, value);
+}
+
+function resetIconBoxVisual(boxEl) {
+  if (!boxEl) return;
+  const imgEl = boxEl.querySelector('img');
+  const fbEl = boxEl.querySelector('.thumb-fb');
+  if (imgEl) {
+    imgEl.hidden = true;
+    imgEl.removeAttribute('src');
+  }
+  if (fbEl) fbEl.hidden = false;
+}
+
+function clearWikiNavIcons() {
+  for (const el of document.querySelectorAll('.wiki-nav [data-nav-icon]')) {
+    el.dataset.iconReqSeq = String((Number(el.dataset.iconReqSeq) || 0) + 1);
+    delete el.dataset.iconUrl;
+    delete el.dataset.loaded;
+    delete el.dataset.loadedSlot;
+    delete el.dataset.loadedUrl;
+    resetIconBoxVisual(el);
+  }
+}
+
 async function hydrateIconContainer(boxEl) {
   const url = boxEl && boxEl.dataset ? boxEl.dataset.iconUrl : '';
-  if (!url || boxEl.dataset.loaded === '1') return;
-  boxEl.dataset.loaded = '1';
-
+  if (!url) return;
   const slot = currentSlot;
+  const slotStr = String(slot);
+  if (
+    boxEl.dataset.loaded === '1' &&
+    boxEl.dataset.loadedSlot === slotStr &&
+    boxEl.dataset.loadedUrl === url
+  ) {
+    return;
+  }
+  const reqSeq = String((Number(boxEl.dataset.iconReqSeq) || 0) + 1);
+  boxEl.dataset.iconReqSeq = reqSeq;
+  delete boxEl.dataset.loaded;
+  delete boxEl.dataset.loadedSlot;
+  delete boxEl.dataset.loadedUrl;
+
   const regionHint = boxEl.dataset.iconRegion === 'jp' || boxEl.dataset.iconRegion === 'tw' ? boxEl.dataset.iconRegion : '';
   const key = (regionHint || slot) + ':' + url;
-  let dataUrl = iconDataCache.get(key);
+  let dataUrl = getCachedIconData(key);
   if (!dataUrl) {
     dataUrl = await window.wikiApi.getIcon(url, slot, regionHint || undefined).catch(() => null);
-    if (dataUrl) iconDataCache.set(key, dataUrl);
+    if (dataUrl) {
+      setCachedIconData(key, dataUrl);
+    }
   }
-  if (dataUrl && boxEl.isConnected && slot === currentSlot && boxEl.dataset.iconUrl === url) {
+  if (!boxEl.isConnected || slot !== currentSlot || boxEl.dataset.iconUrl !== url || boxEl.dataset.iconReqSeq !== reqSeq) {
+    return;
+  }
+  if (dataUrl) {
+    boxEl.dataset.loaded = '1';
+    boxEl.dataset.loadedSlot = slotStr;
+    boxEl.dataset.loadedUrl = url;
     const imgEl = boxEl.querySelector('img');
     const fbEl = boxEl.querySelector('.thumb-fb');
     if (imgEl) {
@@ -292,8 +356,11 @@ async function hydrateIconContainer(boxEl) {
       imgEl.hidden = false;
     }
     if (fbEl) fbEl.hidden = true;
-  } else if (!dataUrl && boxEl.isConnected && boxEl.classList.contains('schedule-banner')) {
-    boxEl.hidden = true;
+  } else {
+    resetIconBoxVisual(boxEl);
+    if (boxEl.classList.contains('schedule-banner')) {
+      boxEl.hidden = true;
+    }
   }
 }
 
@@ -432,6 +499,7 @@ async function loadWikiData(slotId) {
   wikiHistory = [];
   loadedSlot = null;
   resetWikiNavCounts();
+  clearWikiNavIcons();
   $('wiki-status').textContent = `正在同步账号 ${targetSlot} 实时数据…`;
   $('wiki-content').innerHTML = `<div class="empty-state">正在读取账号 ${targetSlot} 实时数据…</div>`;
   $('btn-wiki-refresh').disabled = true;
@@ -470,6 +538,7 @@ async function loadWikiData(slotId) {
     if ($('nav-cnt-events')) $('nav-cnt-events').textContent = `${(wikiData.activeEvents || []).length}`;
     $('nav-cnt-weaponPieces').textContent = String(wikiData.weaponPieces?.length || 0);
     if ($('nav-cnt-pieces')) $('nav-cnt-pieces').textContent = `${(wikiData.pieces || []).length}`;
+    hydrateWikiNavIcons();
     renderCurrentSection();
     if (res.region === 'jp' && res.autoTranslateNames) void fillMissingUnitNames(seq);
   } finally {
@@ -477,6 +546,102 @@ async function loadWikiData(slotId) {
       $('btn-wiki-refresh').disabled = false;
     }
   }
+}
+
+function resolveWikiGameIcons(data) {
+  if (!data || typeof data !== 'object') return {};
+  const chars = Array.isArray(data.characters) ? data.characters : [];
+  const summons = Array.isArray(data.summons) ? data.summons : [];
+  const equips = Array.isArray(data.equipments) ? data.equipments : [];
+  const items = Array.isArray(data.items) ? data.items : [];
+  const events = Array.isArray(data.activeEvents) ? data.activeEvents : [];
+  const wPieces = Array.isArray(data.weaponPieces) ? data.weaponPieces : [];
+  const pieces = Array.isArray(data.pieces) ? data.pieces : [];
+
+  const findItem = (pred) => {
+    const m = items.find((it) => it && it.iconPath && pred(it));
+    return m ? m.iconPath : '';
+  };
+
+  const leadChar = (chars.find((c) => c && c.owned && c.rarity >= 4 && c.iconPath) || chars.find((c) => c && c.owned && c.iconPath) || chars.find((c) => c && c.iconPath) || {}).iconPath || '';
+  const topChar = (chars.find((c) => c && c.rarity >= 4 && c.iconPath) || chars.find((c) => c && c.iconPath) || {}).iconPath || '';
+  const topSummon = (summons.find((s) => s && s.owned && s.rarity >= 4 && s.iconPath) || summons.find((s) => s && s.iconPath) || {}).iconPath || '';
+  const topEquip = (equips.find((e) => e && e.owned && e.rarity >= 4 && e.iconPath) || equips.find((e) => e && e.iconPath) || {}).iconPath || '';
+  const gem = findItem((it) => Number(it.itemType) === 2 || Number(it.itemType) === 4 || /神绊石|神絆石|原神石|ジェム|石/i.test(it.name || ''));
+  const apPotion = findItem((it) => Number(it.itemType) === 10 || /AP|体力|スタミナ/i.test(it.name || ''));
+  const bpPotion = findItem((it) => Number(it.itemType) === 11 || /RP|BP|救援|バトルポイント/i.test(it.name || ''));
+  const skipTicket = findItem((it) => Number(it.itemType) === 12 || /扫荡券|掃蕩券|スキップ/i.test(it.name || ''));
+  const gold = findItem((it) => Number(it.itemType) === 1 || /金币|金幣|ゴルド|ゴールド/i.test(it.name || ''));
+  const ringBook = findItem((it) => /洗练|戒指|リング|魔導書|教本/i.test(it.name || ''));
+  const gachaTicket = findItem((it) => /ガチャ|扭蛋|抽|チケット/i.test(it.name || ''));
+  const material = findItem((it) => Number(it.count || 0) > 0) || findItem(() => true);
+  const eventItem = (events[0] && events[0].items && events[0].items.find((x) => x && x.iconPath) && events[0].items.find((x) => x && x.iconPath).iconPath) || '';
+  const wp = wPieces.find((w) => w && (w.weaponIcon || w.icon));
+  const weaponPiece = wp ? (wp.weaponIcon || wp.icon) : '';
+  const unitPiece = (pieces.find((p) => p && p.iconPath) || {}).iconPath || '';
+
+  return {
+    leadChar,
+    topChar,
+    topSummon,
+    topEquip,
+    gem,
+    apPotion,
+    bpPotion,
+    skipTicket,
+    gold,
+    ringBook,
+    gachaTicket,
+    material,
+    eventItem,
+    weaponPiece,
+    unitPiece,
+  };
+}
+
+function hydrateWikiNavIcons() {
+  const icons = resolveWikiGameIcons(wikiData);
+  const map = {
+    account: icons.leadChar,
+    characters: icons.topChar,
+    summons: icons.topSummon,
+    equipments: icons.topEquip,
+    rings: icons.ringBook,
+    items: icons.apPotion || icons.material,
+    events: icons.eventItem || icons.gold,
+    ledgerGacha: icons.gachaTicket || icons.gem,
+    weaponPieces: icons.weaponPiece || icons.topEquip,
+    pieces: icons.unitPiece || icons.topChar,
+  };
+  for (const el of document.querySelectorAll('.wiki-nav [data-nav-icon]')) {
+    const key = el.dataset.navIcon;
+    const url = buildIconUrl(map[key] || '');
+    if (!url) {
+      el.dataset.iconReqSeq = String((Number(el.dataset.iconReqSeq) || 0) + 1);
+      delete el.dataset.iconUrl;
+      delete el.dataset.loaded;
+      delete el.dataset.loadedSlot;
+      delete el.dataset.loadedUrl;
+      resetIconBoxVisual(el);
+      continue;
+    }
+    if (el.dataset.iconUrl !== url || el.dataset.loadedSlot !== String(currentSlot)) {
+      resetIconBoxVisual(el);
+      el.dataset.iconUrl = url;
+      delete el.dataset.loaded;
+      delete el.dataset.loadedSlot;
+      delete el.dataset.loadedUrl;
+    }
+    void hydrateIconContainer(el);
+  }
+}
+
+function iconBoxHtml(iconPath, cls, fallbackSvg) {
+  const url = buildIconUrl(iconPath);
+  if (!url) {
+    return `<span class="${cls}">${fallbackSvg || ''}</span>`;
+  }
+  return `<span class="${cls}" data-icon-url="${escHtml(url)}"><img alt="" hidden><span class="thumb-fb">${fallbackSvg || ''}</span></span>`;
 }
 
 function renderAccountSection() {
@@ -591,33 +756,59 @@ function renderAccountSection() {
     </div>`;
   };
 
+  const icons = resolveWikiGameIcons(wikiData);
+  const svgUser = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.5" r="2.7"/><path d="M3 13.5c.8-2.4 2.7-3.5 5-3.5s4.2 1.1 5 3.5"/></svg>';
+  const svgGem = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2l4.8 4.2L8 13.8 3.2 6.4z"/><path d="M3.2 6.4h9.6"/></svg>';
+  const svgPotion = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6.2 2.2h3.6M7 2.2v2.4l-3.3 4.8a2.8 2.8 0 0 0 2.3 4.4h4a2.8 2.8 0 0 0 2.3-4.4L9 4.6V2.2"/></svg>';
+  const svgGift = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="6.2" width="11" height="7.5" rx="1.2"/><path d="M2 6.2h12M8 6.2v7.5M8 6.2c-.8-1.8-2.8-2.4-3.3-1.2-.4 1 .8 1.2 3.3 1.2zm0 0c.8-1.8 2.8-2.4 3.3-1.2.4 1-.8 1.2-3.3 1.2z"/></svg>';
+
   $('wiki-content').innerHTML = `
     <div class="kpi-grid">
       <div class="kpi-card">
-        <span class="k-label">导师名 / Rank</span>
-        <span class="k-val">${acc.name}</span>
-        <span class="k-sub">Rank ${acc.level} · ${acc.joinedGuild ? '已加入公会' : '未入公会'}</span>
+        <div class="kpi-head-row">
+          ${iconBoxHtml(icons.leadChar, 'kpi-icon', svgUser)}
+          <div class="kpi-body">
+            <span class="k-label">导师名 / Rank</span>
+            <span class="k-val">${acc.name}</span>
+            <span class="k-sub">Rank ${acc.level} · ${acc.joinedGuild ? '已加入公会' : '未入公会'}</span>
+          </div>
+        </div>
       </div>
       <div class="kpi-card">
-        <span class="k-label">神绊石资产</span>
-        <span class="k-val" style="color:var(--gold);">${fmt(acc.totalGem)}</span>
-        <span class="k-sub">免费 ${fmt(acc.freeGem)} · 付费 ${fmt(acc.paidGem)}</span>
+        <div class="kpi-head-row">
+          ${iconBoxHtml(icons.gem, 'kpi-icon is-gold', svgGem)}
+          <div class="kpi-body">
+            <span class="k-label">神绊石资产</span>
+            <span class="k-val" style="color:var(--gold);">${fmt(acc.totalGem)}</span>
+            <span class="k-sub">免费 ${fmt(acc.freeGem)} · 付费 ${fmt(acc.paidGem)}</span>
+          </div>
+        </div>
       </div>
       <div class="kpi-card">
-        <span class="k-label">体力 / 救援 / 药水</span>
-        <span class="k-val">${acc.ap}/${acc.maxAp} · RP ${acc.bp}/${acc.maxBp}</span>
-        <span class="k-sub">AP药 ${fmt(acc.apPotions)} · RP药 ${fmt(acc.bpPotions)} · 扫荡券 ${fmt(acc.skipTickets)}</span>
+        <div class="kpi-head-row">
+          ${iconBoxHtml(icons.apPotion, 'kpi-icon', svgPotion)}
+          <div class="kpi-body">
+            <span class="k-label">体力 / 救援 / 药水</span>
+            <span class="k-val">${acc.ap}/${acc.maxAp} · RP ${acc.bp}/${acc.maxBp}</span>
+            <span class="k-sub">AP药 ${fmt(acc.apPotions)} · RP药 ${fmt(acc.bpPotions)} · 扫荡券 ${fmt(acc.skipTickets)}</span>
+          </div>
+        </div>
       </div>
       <div class="kpi-card">
-        <span class="k-label">还可免费获取神绊石</span>
-        <span class="k-val" style="color:var(--accent);">+${fmt(fg.totalGems)}</span>
-        <span class="k-sub">立即可挖/领 ≈ ${fmt(fg.claimableNowGems)} 石 · 金币 ${fmt(acc.gold)}</span>
+        <div class="kpi-head-row">
+          ${iconBoxHtml(icons.gem, 'kpi-icon', svgGift)}
+          <div class="kpi-body">
+            <span class="k-label">还可免费获取神绊石</span>
+            <span class="k-val" style="color:var(--accent);">+${fmt(fg.totalGems)}</span>
+            <span class="k-sub">立即可挖/领 ≈ ${fmt(fg.claimableNowGems)} 石 · 金币 ${fmt(acc.gold)}</span>
+          </div>
+        </div>
       </div>
     </div>
 
     <div class="section-card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
-        <h2 style="margin:0;">还可免费获取神绊石统计（按来源明细）</h2>
+        <h2 style="margin:0;" class="sec-title-row">${iconBoxHtml(icons.gem, 'sec-icon', svgGem)}<span>还可免费获取神绊石统计（按来源明细）</span></h2>
         <span class="tag tag-ssr" style="font-size:12px;">总计可获 +${fmt(fg.totalGems)} 石（约 ${Math.floor(fg.totalGems / 300)} 抽）</span>
       </div>
       ${freeGemRowsHtml}
@@ -626,37 +817,37 @@ function renderAccountSection() {
     ${renderGemHistoryCard()}
 
     <div class="section-card">
-      <h2>图鉴收集进度</h2>
+      <h2 class="sec-title-row">${iconBoxHtml(icons.topChar, 'sec-icon', svgUser)}<span>图鉴收集进度</span></h2>
       <div class="progress-row">
-        <span class="p-name">全魂友图鉴</span>
+        <span class="progress-label-wrap">${iconBoxHtml(icons.topChar, 'progress-icon', '')}<span class="p-name">全魂友图鉴</span></span>
         <div class="progress-bar"><div class="progress-fill" style="width:${charPct}%"></div></div>
         <span class="p-num">${acc.charOwned} / ${acc.charTotal} (${charPct}%)</span>
       </div>
       <div class="progress-row">
-        <span class="p-name">SSR 魂友</span>
+        <span class="progress-label-wrap">${iconBoxHtml(icons.leadChar, 'progress-icon', '')}<span class="p-name">SSR 魂友</span></span>
         <div class="progress-bar"><div class="progress-fill" style="width:${pct(ssrChar.owned, ssrChar.total)}%;background:var(--gold)"></div></div>
         <span class="p-num">${ssrChar.owned} / ${ssrChar.total} (${pct(ssrChar.owned, ssrChar.total)}%)</span>
       </div>
       <div class="progress-row">
-        <span class="p-name">全神器图鉴</span>
+        <span class="progress-label-wrap">${iconBoxHtml(icons.topSummon, 'progress-icon', '')}<span class="p-name">全神器图鉴</span></span>
         <div class="progress-bar"><div class="progress-fill" style="width:${sumPct}%"></div></div>
         <span class="p-num">${acc.summonOwned} / ${acc.summonTotal} (${sumPct}%)</span>
       </div>
       <div class="progress-row">
-        <span class="p-name">SSR 神器</span>
+        <span class="progress-label-wrap">${iconBoxHtml(icons.topSummon, 'progress-icon', '')}<span class="p-name">SSR 神器</span></span>
         <div class="progress-bar"><div class="progress-fill" style="width:${pct(ssrSum.owned, ssrSum.total)}%;background:var(--gold)"></div></div>
         <span class="p-num">${ssrSum.owned} / ${ssrSum.total} (${pct(ssrSum.owned, ssrSum.total)}%)</span>
       </div>
     </div>
 
     <div class="section-card">
-      <h2>已持有魂友六属性分布 & 仓库资产</h2>
+      <h2 class="sec-title-row">${iconBoxHtml(icons.topEquip, 'sec-icon', '')}<span>已持有魂友六属性分布 & 仓库资产</span></h2>
       <div class="attr-grid" style="margin-bottom:11px;">
         ${attrs.map(([code, label]) => `<div class="attr-pill attr-pill-${code}">${label}<strong>${acc.charByAttr[code] || 0}</strong></div>`).join('')}
       </div>
       <div style="font-size:12px;color:var(--ink-sub);display:flex;gap:16px;flex-wrap:wrap;line-height:1.7;">
-        <span>武器仓库：<strong>${acc.equipOwnedCount} / ${acc.equipMaxCount || '--'}</strong>（SSR×${eqc[4] || 0} / SR×${eqc[3] || 0} / R×${eqc[2] || 0} / N×${eqc[1] || 0}）</span>
-        <span>洗练书：<strong>${fmt(acc.ringBooksTotal)}</strong> 本（攻${acc.ringBooksByGroup[1] || 0} / 防${acc.ringBooksByGroup[2] || 0} / 支${acc.ringBooksByGroup[3] || 0} / 他${acc.ringBooksByGroup[4] || 0}）</span>
+        <span class="mini-res-item">${iconBoxHtml(icons.topEquip, 'mini-res-ico', '')}武器仓库：<strong>${acc.equipOwnedCount} / ${acc.equipMaxCount || '--'}</strong>（SSR×${eqc[4] || 0} / SR×${eqc[3] || 0} / R×${eqc[2] || 0} / N×${eqc[1] || 0}）</span>
+        <span class="mini-res-item">${iconBoxHtml(icons.ringBook, 'mini-res-ico', '')}洗练书：<strong>${fmt(acc.ringBooksTotal)}</strong> 本（攻${acc.ringBooksByGroup[1] || 0} / 防${acc.ringBooksByGroup[2] || 0} / 支${acc.ringBooksByGroup[3] || 0} / 他${acc.ringBooksByGroup[4] || 0}）</span>
         <span>背包高阶词条(R3+)：<strong>${fmt(acc.ownedHighRankAbilities)}</strong> 个</span>
       </div>
     </div>
@@ -1716,10 +1907,13 @@ function mountDrawerImageGallery(container, urls, captionPrefix) {
       return;
     }
     try {
-      let dataUrl = iconDataCache.get(rawUrl);
+      const cacheKey = slot + ':' + rawUrl;
+      let dataUrl = getCachedIconData(cacheKey);
       if (dataUrl === undefined) {
         dataUrl = await window.wikiApi.getIcon(rawUrl, slot);
-        iconDataCache.set(rawUrl, dataUrl || '');
+        if (dataUrl) {
+          setCachedIconData(cacheKey, dataUrl);
+        }
       }
       if (activeIdx !== idx) return;
       if (dataUrl && img) {
@@ -4239,10 +4433,13 @@ window.wikiApi.getMeta().then((m) => {
   currentSlot = meta.activeSlot || 1;
   const hasSlot2 = Boolean(meta.slot2Active);
   const hasSlot3 = Boolean(meta.slot3Active);
-  $('wiki-slot-pills').hidden = !(hasSlot2 || hasSlot3);
+  const hasSlot4 = Boolean(meta.slot4Active);
+  $('wiki-slot-pills').hidden = !(hasSlot2 || hasSlot3 || hasSlot4);
   const btn2 = document.querySelector('#wiki-slot-pills .pill-btn[data-slot="2"]');
   const btn3 = document.querySelector('#wiki-slot-pills .pill-btn[data-slot="3"]');
+  const btn4 = document.querySelector('#wiki-slot-pills .pill-btn[data-slot="4"]');
   if (btn2) btn2.hidden = !hasSlot2;
   if (btn3) btn3.hidden = !hasSlot3;
+  if (btn4) btn4.hidden = !hasSlot4;
   loadWikiData(currentSlot);
 });

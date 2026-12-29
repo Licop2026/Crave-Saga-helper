@@ -7,7 +7,9 @@ let selectedDeckId = 0;
 let autoRefresh = true;
 let onTop = false;
 let timer = null;
-let loading = false;
+let inFlightCount = 0;
+let refreshSeq = 0;
+let initialized = false;
 const iconCache = new Map();
 
 function formatNum(n) {
@@ -197,16 +199,38 @@ function renderStatus(res) {
   cards.replaceChildren(...cardNodes);
 }
 
-async function refreshNow() {
-  if (loading) return;
-  loading = true;
+function resetStatusForSwitch(slotId) {
+  const dot = $('status-dot');
+  const statusText = $('status-text');
+  const speedBar = $('speed-bar');
+  const cards = $('cards');
+  if (dot) dot.classList.add('offline');
+  if (statusText) statusText.textContent = `正在读取账号 ${slotId} 队伍属性…`;
+  if (speedBar) speedBar.hidden = true;
+  if (cards) {
+    const msg = document.createElement('div');
+    msg.className = 'empty-msg';
+    msg.textContent = `正在切换至账号 ${slotId}…`;
+    cards.replaceChildren(msg);
+  }
+}
+
+async function refreshNow(options = {}) {
+  const force = Boolean(options && options.force);
+  if (!force && inFlightCount > 0) return;
+  const reqSeq = ++refreshSeq;
+  const reqSlot = currentSlot;
+  const reqDeck = selectedDeckId;
+  inFlightCount += 1;
   try {
-    const res = await window.helperApi.getPartyStatus({ deckId: selectedDeckId }, currentSlot);
+    const res = await window.helperApi.getPartyStatus({ deckId: reqDeck }, reqSlot);
+    if (reqSeq !== refreshSeq || reqSlot !== currentSlot || reqDeck !== selectedDeckId) return;
     renderStatus(res);
   } catch (err) {
+    if (reqSeq !== refreshSeq || reqSlot !== currentSlot || reqDeck !== selectedDeckId) return;
     renderStatus({ ok: false, error: err && err.message ? err.message : String(err) });
   } finally {
-    loading = false;
+    inFlightCount = Math.max(0, inFlightCount - 1);
   }
 }
 
@@ -216,19 +240,19 @@ function resetAutoTimer() {
     timer = null;
   }
   if (autoRefresh) {
-    timer = setInterval(refreshNow, 3000);
+    timer = setInterval(() => void refreshNow({ force: false }), 3000);
   }
 }
 
 $('btn-refresh').addEventListener('click', () => {
-  void refreshNow();
+  void refreshNow({ force: true });
 });
 
 $('btn-auto').addEventListener('click', () => {
   autoRefresh = !autoRefresh;
   $('btn-auto').dataset.active = String(autoRefresh);
   resetAutoTimer();
-  if (autoRefresh) void refreshNow();
+  if (autoRefresh) void refreshNow({ force: true });
 });
 
 $('btn-ontop').addEventListener('click', async () => {
@@ -240,45 +264,64 @@ $('btn-ontop').addEventListener('click', async () => {
 
 $('deck-select').addEventListener('change', (e) => {
   selectedDeckId = Number(e.target.value) || 0;
-  void refreshNow();
+  void refreshNow({ force: true });
 });
 
 $('slot-select').addEventListener('change', (e) => {
   currentSlot = Number(e.target.value) || 1;
   selectedDeckId = 0;
-  void refreshNow();
+  resetStatusForSwitch(currentSlot);
+  void refreshNow({ force: true });
 });
 
-function applyAppState(st) {
+function applyAppState(st, { triggerRefresh = true } = {}) {
   const cfg = (st && st.config) || {};
   if (cfg.theme === 'light' || cfg.theme === 'dark') {
     document.documentElement.dataset.theme = cfg.theme;
   }
   const count = Number(cfg.slotCount) || 1;
+  const visible = Array.isArray(st && st.visibleSlots) && st.visibleSlots.length
+    ? st.visibleSlots.map(Number).filter((n) => n >= 1 && n <= 4)
+    : Array.from({ length: Math.min(4, Math.max(1, count)) }, (_, i) => i + 1);
   const slotSel = $('slot-select');
-  slotSel.hidden = count <= 1;
+  slotSel.hidden = visible.length <= 1;
   for (const opt of slotSel.options) {
-    opt.hidden = Number(opt.value) > count;
+    opt.hidden = !visible.includes(Number(opt.value));
   }
-  if (Number(cfg.activeSlot) >= 1 && Number(cfg.activeSlot) <= count && count <= 1) {
-    currentSlot = Number(cfg.activeSlot);
+  const prevSlot = currentSlot;
+  if (!visible.includes(currentSlot)) {
+    const fallback = Number(cfg.activeSlot);
+    currentSlot = visible.includes(fallback) ? fallback : (visible[visible.length - 1] || 1);
     slotSel.value = String(currentSlot);
+  } else if (visible.length <= 1) {
+    currentSlot = visible[0] || 1;
+    slotSel.value = String(currentSlot);
+  }
+  if (triggerRefresh && initialized && currentSlot !== prevSlot) {
+    selectedDeckId = 0;
+    resetStatusForSwitch(currentSlot);
+    void refreshNow({ force: true });
   }
 }
 
 window.helperApi.onState((st) => {
-  applyAppState(st);
+  applyAppState(st, { triggerRefresh: true });
 });
 
 (async () => {
   try {
     const st = await window.helperApi.getState();
-    applyAppState(st);
+    applyAppState(st, { triggerRefresh: false });
     if (st && st.config && st.config.activeSlot) {
-      currentSlot = Number(st.config.activeSlot) || 1;
-      $('slot-select').value = String(currentSlot);
+      const candidate = Number(st.config.activeSlot) || 1;
+      const opt = [...$('slot-select').options].find((o) => Number(o.value) === candidate && !o.hidden);
+      if (opt) {
+        currentSlot = candidate;
+        $('slot-select').value = String(currentSlot);
+      }
     }
   } catch {}
-  await refreshNow();
+  initialized = true;
+  await refreshNow({ force: true });
   resetAutoTimer();
 })();

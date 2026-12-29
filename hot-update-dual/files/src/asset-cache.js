@@ -11,6 +11,7 @@ const STATIC_EXT_RE =
 const EXCLUDED_PATH_RE =
   /(\/api\/|index_dmm\.html|index\.html|manifest|version|getMd5Data|login|auth|session|token)/i;
 const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety cap per asset
+const MAX_HANDOFF_BYTES = 12 * 1024 * 1024; // 12 MB total in-memory redirect handoff cap
 
 function guessContentType(urlPath) {
   const ext = path.extname(String(urlPath || '')).toLowerCase();
@@ -440,14 +441,15 @@ function createAssetCacheManager({ isEnabled, onStateChange, onLog, location, sa
     const hit = readCached(rawUrl);
     if (!hit) return null;
     // Keep a bounded handoff across the redirect, even if the directory changes.
+    // Oversized single assets skip the in-memory handoff and are served directly from disk.
     const key = normalizeCacheKey(rawUrl);
-    if (!handoff.has(key)) {
-      while (handoff.size && handoffBytes + hit.buf.length > 32 * 1024 * 1024) {
+    if (!handoff.has(key) && hit.buf.length <= MAX_HANDOFF_BYTES) {
+      while (handoff.size && handoffBytes + hit.buf.length > MAX_HANDOFF_BYTES) {
         takeHit(handoff.keys().next().value);
       }
       handoff.set(key, hit);
       handoffBytes += hit.buf.length;
-      hit.timer = setTimeout(() => takeHit(key), 5000);
+      hit.timer = setTimeout(() => takeHit(key), 2500);
       hit.timer.unref?.();
     }
     return `http://127.0.0.1:${localPort}/a?t=${serverToken}&u=${encodeURIComponent(rawUrl)}`;
