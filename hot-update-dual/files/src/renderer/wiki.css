@@ -1460,6 +1460,26 @@ body {
   align-items: center;
   gap: 10px;
 }
+.dual-unit-head .unit-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-sub);
+}
+.dual-unit-head .unit-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .dual-unit-meta {
   flex: 1;
   min-width: 0;
@@ -1639,6 +1659,144 @@ body {
   color: var(--ink-sub);
 }
 .dual-plan-row-stats strong { color: var(--ink); }
+.dual-income-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.dual-income-panel {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dual-income-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dual-income-panel-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+}
+.dual-income-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dual-event-income-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.dual-event-income-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface-sub);
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+.dual-event-income-row.is-unchecked {
+  opacity: 0.55;
+}
+.dual-event-income-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.dual-event-income-main input[type="checkbox"] {
+  margin-top: 2px;
+  cursor: pointer;
+}
+.dual-event-income-info {
+  min-width: 0;
+  flex: 1;
+}
+.dual-event-income-name {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dual-event-income-sub {
+  font-size: 11px;
+  color: var(--ink-sub);
+  margin-top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.dual-event-income-gems {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--ink-sub);
+}
+.dual-event-income-gems input {
+  width: 72px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: right;
+}
+.dual-custom-reward-form {
+  display: grid;
+  grid-template-columns: 1fr 128px 88px auto;
+  gap: 6px;
+  align-items: center;
+}
+.dual-custom-reward-form input {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-sub);
+  color: var(--ink);
+  font-size: 12px;
+}
+.dual-horizon-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--ink-sub);
+}
+.dual-pool-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.dual-pool-sub {
+  font-size: 11.5px;
+  color: var(--ink-sub);
+}
 .preset-chip[data-active="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);

@@ -15358,6 +15358,44 @@
       }
     } catch {}
 
+    // Precompute exact free-gem rewards per event worldId (quest clear + quest achieve + raid first clear)
+    const evQuestClearGemsByWorld = new Map();
+    const evQuestAchieveGemsByWorld = new Map();
+    const evRaidClearGemsByWorld = new Map();
+    try {
+      const isFreeGemType = (tp) => Number(tp) === 2 || Number(tp) === 4; // FREE_GEM=2, BALANCE_GEM=4
+      const sumGemRewardMap = (rows, idGetter = 'getRewardId') => {
+        const m = new Map();
+        for (const r of rows || []) {
+          if (!isFreeGemType(safeCall(r, 'getItemType', 0))) continue;
+          const rid = Number(safeCall(r, idGetter, 0));
+          const cnt = Number(safeCall(r, 'getCount', 0));
+          if (rid && cnt > 0) m.set(rid, (m.get(rid) || 0) + cnt);
+        }
+        return m;
+      };
+      const eqClearMap = sumGemRewardMap(dao.EventQuestClearRewardMasters);
+      const eqAchMap = sumGemRewardMap(dao.EventQuestAchieveMasters, 'getAchieveId');
+      for (const st of dao.EventQuestStageMasters || []) {
+        const wid = Number(safeCall(st, 'getWorldId', 0));
+        if (!wid) continue;
+        const cg = eqClearMap.get(Number(safeCall(st, 'getClearRewardId', 0))) || 0;
+        if (cg > 0) evQuestClearGemsByWorld.set(wid, (evQuestClearGemsByWorld.get(wid) || 0) + cg);
+        const ag =
+          (eqAchMap.get(Number(safeCall(st, 'getAchieveId1', 0))) || 0) +
+          (eqAchMap.get(Number(safeCall(st, 'getAchieveId2', 0))) || 0) +
+          (eqAchMap.get(Number(safeCall(st, 'getAchieveId3', 0))) || 0);
+        if (ag > 0) evQuestAchieveGemsByWorld.set(wid, (evQuestAchieveGemsByWorld.get(wid) || 0) + ag);
+      }
+      const erClearMap = sumGemRewardMap(dao.EventRaidClearRewardMasters);
+      for (const st of dao.EventRaidStageMasters || []) {
+        const wid = Number(safeCall(st, 'getWorldId', 0));
+        if (!wid) continue;
+        const rg = erClearMap.get(Number(safeCall(st, 'getFirstClearRewardId', 0))) || 0;
+        if (rg > 0) evRaidClearGemsByWorld.set(wid, (evRaidClearGemsByWorld.get(wid) || 0) + rg);
+      }
+    } catch {}
+
     const rawEvents =
       (EventMasterUtils && typeof EventMasterUtils.getEventMasters === 'function' ? EventMasterUtils.getEventMasters() : null) ||
       dao.EventMainMasters ||
@@ -15504,6 +15542,12 @@
         newUnits.sort((a, b) => b.rarity - a.rarity || a.fromTs - b.fromTs || a.id - b.id);
       }
 
+      const questClearGems = worldId ? (evQuestClearGemsByWorld.get(worldId) || 0) : 0;
+      const questAchieveGems = worldId ? (evQuestAchieveGemsByWorld.get(worldId) || 0) : 0;
+      const raidClearGems = worldId ? (evRaidClearGemsByWorld.get(worldId) || 0) : 0;
+      const storyGems = linkedStories.length * 50;
+      const totalRewardGems = questClearGems + questAchieveGems + raidClearGems + storyGems;
+
       parsedEvents.push({
         eventId,
         worldId,
@@ -15533,6 +15577,14 @@
         stories: linkedStories,
         exchange: linkedExchange,
         seriesRuns: [],
+        rewardGems: {
+          total: totalRewardGems,
+          questClear: questClearGems,
+          questAchieve: questAchieveGems,
+          raidClear: raidClearGems,
+          story: storyGems,
+          source: totalRewardGems > 0 ? 'dao' : 'none',
+        },
       });
     }
 

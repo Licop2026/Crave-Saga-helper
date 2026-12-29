@@ -1,19 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T05:08:06.499Z",
+  "publishedAt": "2026-12-29T05:48:17.139Z",
   "notes": [
-    "新增多开同服 RAID 联动抢车（优先/专蹲本机大号车 + 一键联动开车）",
-    "新增百科双服对照与日服未来视攒石规划器",
-    "新增跨模块每日全局消耗红线（日服23:00/台服08:00重置 + WAL 预写防超限）",
-    "新增本地抽卡记录自动统计/CSV导出、资源收支账本与活动商店毕业估算/安全兑换",
-    "修复 4/6 倍活动关重复连战中途黑屏问题，全面加固密钥绑定、IPC 来源授权与跨号隔离"
+    "修复双服未来视角色与神器头像及属性标签不显示的问题",
+    "双服未来视与百科中的台服文案统一改为国际服并修复旗帜显示",
+    "攒石规划器升级为未来新增活动与奖励统计（自动提取日服活动石头并支持勾选与自定义未来奖励）"
   ],
   "files": {
     "package.json": {
-      "sha256": "c3db3153dd62381444b405340f3f5cbdaba927f47a338d317521c7266fd80b96",
+      "sha256": "b1d18d8591f938bc9744d5b3da8911e55cbb6623ecb21e20c31e4a1bc1128902",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -25,12 +23,12 @@
       "size": 16313
     },
     "src/dual-compare.js": {
-      "sha256": "58fab1e9f477242c426fd05b1b07f740450c785310efc165f82b1923c40de2c0",
-      "size": 23575
+      "sha256": "eff22652bb15fe6d8ac4bcc5b59ca3d40868909b51a01bd8dc59f53b48f46dbe",
+      "size": 27854
     },
     "src/engine-bridge.js": {
-      "sha256": "091a1357e3b8b24c0bcf2f63b387a2891d660ad081ba913e3e91c91964f5b959",
-      "size": 778819
+      "sha256": "0f3826198ecfa26a92d7f4e32b1e5c78b8a6ccb4dce476324b5a2df6b31e8130",
+      "size": 781561
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -41,8 +39,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "111225b0faf9fd0218b169c1d2dca19a097ead88a7eb53c5f7fe5865d4dc7b8c",
-      "size": 367413
+      "sha256": "3c300f807ddd0b5979cb38da2f650da0774acaba1d382c061156f2b56cb4b0d9",
+      "size": 368386
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -89,16 +87,16 @@
       "size": 67754
     },
     "src/renderer/wiki.css": {
-      "sha256": "e31701789e6dce6456de3efacb358f4fe651fda61e94187d131d5c0196e55fdb",
-      "size": 34762
+      "sha256": "d4e2aac4e7dcf2b68bc21b3b2ce9ee180c97a5e92fc9354be0c676601208d729",
+      "size": 37814
     },
     "src/renderer/wiki.html": {
       "sha256": "d2a6ba604e29b04b5b6eb339fc23e55157f3c90a774f9c8564ab6dd9cd84480f",
       "size": 8994
     },
     "src/renderer/wiki.js": {
-      "sha256": "2fb5d0270607bdf2c4bf9da9bf924a11c3b647d526c3da9edada1d9e4b64c7df",
-      "size": 194953
+      "sha256": "eb52732456edbd722b9cba92115c0b235b9c599a53cf0902eb3d95931e536447",
+      "size": 208985
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",

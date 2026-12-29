@@ -39,30 +39,60 @@ let ledgerGachaSeq = 0;
 let exchangePreviewSeq = 0;
 let ledgerGachaSubTab = 'gacha'; // 'gacha' | 'ledger'
 const eventExchangePlans = {}; // { [`${slot}:${fp}:${exchangeId}`]: { selected, reserve, avgDrop, apPerRun, initialized } }
-const GEM_PLAN_STORAGE_KEY = 'cs_dual_gem_plan_v1';
+const GEM_PLAN_STORAGE_KEY = 'cs_dual_gem_plan_v2';
 
 function loadGemPlanPrefs() {
   try {
-    const raw = JSON.parse(localStorage.getItem(GEM_PLAN_STORAGE_KEY) || 'null');
+    const raw = JSON.parse(localStorage.getItem(GEM_PLAN_STORAGE_KEY) || localStorage.getItem('cs_dual_gem_plan_v1') || 'null');
     if (raw && typeof raw === 'object') {
+      const overrides = {};
+      if (raw.eventOverrides && typeof raw.eventOverrides === 'object') {
+        for (const [k, v] of Object.entries(raw.eventOverrides)) {
+          if (!v || typeof v !== 'object') continue;
+          overrides[String(k)] = {
+            enabled: v.enabled !== undefined ? Boolean(v.enabled) : undefined,
+            gems: v.gems != null && Number.isFinite(Number(v.gems)) ? Math.max(0, Math.round(Number(v.gems))) : undefined,
+          };
+        }
+      }
+      const customRewards = Array.isArray(raw.customRewards)
+        ? raw.customRewards
+            .filter((r) => r && r.name)
+            .map((r, idx) => ({
+              id: String(r.id || `rw_${idx}`),
+              name: String(r.name),
+              date: String(r.date || ''),
+              gems: Math.max(0, Math.round(Number(r.gems) || 0)),
+            }))
+        : [];
       return {
+        includeCurrentFreeGem: Boolean(raw.includeCurrentFreeGem),
         includePaidGem: Boolean(raw.includePaidGem),
-        includeStoryMining: raw.includeStoryMining !== false,
-        includeClaimable: raw.includeClaimable !== false,
-        customDailyIncome: raw.customDailyIncome != null && Number.isFinite(Number(raw.customDailyIncome)) ? Number(raw.customDailyIncome) : null,
+        dailyFixedIncome:
+          raw.dailyFixedIncome != null && Number.isFinite(Number(raw.dailyFixedIncome))
+            ? Math.max(0, Math.round(Number(raw.dailyFixedIncome)))
+            : 150,
+        horizonDays:
+          raw.horizonDays != null && Number.isFinite(Number(raw.horizonDays))
+            ? Math.max(0, Math.round(Number(raw.horizonDays)))
+            : 90,
         gemsPerPull: Math.max(1, Math.round(Number(raw.gemsPerPull) || 300)),
         defaultPulls: Math.max(1, Math.round(Number(raw.defaultPulls) || 200)),
+        eventOverrides: overrides,
+        customRewards,
         targets: Array.isArray(raw.targets) ? raw.targets.filter((t) => t && t.name) : [],
       };
     }
   } catch {}
   return {
+    includeCurrentFreeGem: false,
     includePaidGem: false,
-    includeStoryMining: true,
-    includeClaimable: true,
-    customDailyIncome: null,
+    dailyFixedIncome: 150,
+    horizonDays: 90,
     gemsPerPull: 300,
     defaultPulls: 200,
+    eventOverrides: {},
+    customRewards: [],
     targets: [],
   };
 }
@@ -2231,25 +2261,84 @@ function addTargetToGemPlan(target) {
   saveGemPlanPrefs(gemPlanPrefs);
 }
 
-function computeClientGemPlan(acc, incomeEst) {
+function computeClientGemPlan(acc, futureEvents) {
   const nowMs = Date.now();
   const safeGemsPerPull = Math.max(1, Math.round(Number(gemPlanPrefs.gemsPerPull) || 300));
-  const autoDaily = Number(incomeEst && incomeEst.dailyIncome) || 0;
-  const dailyIncome =
-    gemPlanPrefs.customDailyIncome != null && Number.isFinite(Number(gemPlanPrefs.customDailyIncome))
-      ? Math.max(0, Math.round(Number(gemPlanPrefs.customDailyIncome)))
-      : autoDaily > 0
-        ? autoDaily
-        : 300;
+  const dailyFixedIncome = Math.max(0, Math.round(Number(gemPlanPrefs.dailyFixedIncome ?? 150)));
+  const horizonDays = Math.max(0, Math.round(Number(gemPlanPrefs.horizonDays ?? 90)));
+
   const freeGem = Math.max(0, Number(acc && acc.freeGem) || 0);
   const paidGem = Math.max(0, Number(acc && acc.paidGem) || 0);
-  const unreadStoryGems = Math.max(0, Number(acc && acc.unreadStoryGems) || 0);
-  const claimableNowGems = Math.max(0, Number(acc && acc.freeGemSummary && acc.freeGemSummary.claimableNowGems) || 0);
+  const startingLiquid =
+    (gemPlanPrefs.includeCurrentFreeGem ? freeGem : 0) +
+    (gemPlanPrefs.includePaidGem ? paidGem : 0);
 
-  const startingLiquid = freeGem + (gemPlanPrefs.includePaidGem ? paidGem : 0);
-  const miningReserve = gemPlanPrefs.includeStoryMining ? unreadStoryGems : 0;
-  const claimableReserve = gemPlanPrefs.includeClaimable ? claimableNowGems : 0;
-  const initialPool = startingLiquid + miningReserve + claimableReserve;
+  const overrides = gemPlanPrefs.eventOverrides || {};
+  const eventItems = (Array.isArray(futureEvents) ? futureEvents : []).map((e) => {
+    const key = String(e.eventId);
+    const ov = overrides[key] || {};
+    const defaultGems = Math.max(0, Math.round(Number(e.rewardGems) || 1000));
+    const daysUntil = e.daysUntilEstTw != null && Number.isFinite(Number(e.daysUntilEstTw))
+      ? Math.max(0, Math.round(Number(e.daysUntilEstTw)))
+      : null;
+    const rawDays = e.daysUntilEstTw != null && Number.isFinite(Number(e.daysUntilEstTw))
+      ? Number(e.daysUntilEstTw)
+      : null;
+    const defaultEnabled = rawDays === null || rawDays >= -7;
+    const enabled = ov.enabled !== undefined ? Boolean(ov.enabled) : defaultEnabled;
+    const gems = ov.gems != null && Number.isFinite(Number(ov.gems)) ? Math.max(0, Math.round(Number(ov.gems))) : defaultGems;
+    return {
+      eventId: e.eventId,
+      key,
+      name: trLocalPlain(e.displayName || e.name || `活动 #${e.eventId}`),
+      typeLabel: e.typeLabel || '限时活动',
+      isRerun: Boolean(e.isRerun),
+      estDate: e.estTwDate || '',
+      estTs: Number(e.estTwTs) || 0,
+      rawDays,
+      daysUntil: daysUntil != null ? daysUntil : 30,
+      defaultGems,
+      gems,
+      enabled,
+      rewardBreakdown: e.rewardBreakdown || null,
+      rewardEstimated: Boolean(e.rewardEstimated),
+    };
+  });
+
+  const customItems = (Array.isArray(gemPlanPrefs.customRewards) ? gemPlanPrefs.customRewards : []).map((r) => {
+    const ts = r.date ? Date.parse(`${String(r.date).slice(0, 10)}T00:00:00`) : 0;
+    const daysUntil = Number.isFinite(ts) && ts > 0 ? Math.max(0, Math.ceil((ts - nowMs) / 86400000)) : 0;
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      date: String(r.date || ''),
+      ts: Number.isFinite(ts) && ts > 0 ? ts : nowMs,
+      daysUntil,
+      gems: Math.max(0, Math.round(Number(r.gems) || 0)),
+    };
+  });
+
+  // Horizon summary (when viewing upcoming new stones overall)
+  const inHorizon = (days) => horizonDays === 0 || days <= horizonDays;
+  const horizonEvents = eventItems.filter((e) => e.enabled && inHorizon(e.daysUntil));
+  const horizonCustom = customItems.filter((r) => inHorizon(r.daysUntil));
+  const horizonEventGems = horizonEvents.reduce((sum, e) => sum + e.gems, 0);
+  const horizonCustomGems = horizonCustom.reduce((sum, r) => sum + r.gems, 0);
+  const maxEnabledDays = Math.max(
+    0,
+    ...horizonEvents.map((e) => e.daysUntil),
+    ...horizonCustom.map((r) => r.daysUntil)
+  );
+  const effectiveHorizonDays = horizonDays > 0 ? horizonDays : (maxEnabledDays > 0 ? maxEnabledDays : 90);
+  const horizonDailyGems = effectiveHorizonDays * dailyFixedIncome;
+  const horizonFutureTotal = horizonEventGems + horizonCustomGems + horizonDailyGems;
+  const horizonGrandTotal = startingLiquid + horizonFutureTotal;
+
+  // Timeline simulation for user targets
+  const activeRewards = [
+    ...eventItems.filter((e) => e.enabled && e.gems > 0).map((e) => ({ kind: 'event', daysUntil: e.daysUntil, gems: e.gems })),
+    ...customItems.filter((r) => r.gems > 0).map((r) => ({ kind: 'custom', daysUntil: r.daysUntil, gems: r.gems })),
+  ];
 
   const sorted = (gemPlanPrefs.targets || [])
     .filter((t) => t && t.name)
@@ -2266,22 +2355,37 @@ function computeClientGemPlan(acc, incomeEst) {
     })
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
-  let running = initialPool;
+  let running = startingLiquid;
   let prevDays = 0;
   const rows = [];
   for (const t of sorted) {
     const deltaDays = Math.max(0, t.daysUntil - prevDays);
-    const earned = deltaDays * dailyIncome;
+    const dailyEarned = deltaDays * dailyFixedIncome;
+    let eventEarned = 0;
+    let eventCount = 0;
+    let customEarned = 0;
+    for (const rw of activeRewards) {
+      const inWin = prevDays === 0 ? rw.daysUntil <= t.daysUntil : rw.daysUntil > prevDays && rw.daysUntil <= t.daysUntil;
+      if (!inWin) continue;
+      if (rw.kind === 'event') {
+        eventEarned += rw.gems;
+        eventCount++;
+      } else {
+        customEarned += rw.gems;
+      }
+    }
+    const earned = dailyEarned + eventEarned + customEarned;
     const projected = running + earned;
     const surplus = projected - t.costGems;
     const deficit = surplus < 0 ? Math.abs(surplus) : 0;
-    const status =
-      surplus >= 0
-        ? (startingLiquid + earned >= t.costGems ? 'safe' : 'safe_with_mining')
-        : 'short';
+    const status = surplus >= 0 ? 'safe' : 'short';
     rows.push({
       ...t,
       deltaDays,
+      dailyEarned,
+      eventEarned,
+      eventCount,
+      customEarned,
       earned,
       projected,
       projectedPulls: Math.floor(projected / safeGemsPerPull),
@@ -2299,14 +2403,21 @@ function computeClientGemPlan(acc, incomeEst) {
   return {
     freeGem,
     paidGem,
-    unreadStoryGems,
-    claimableNowGems,
     startingLiquid,
-    miningReserve,
-    claimableReserve,
-    initialPool,
-    dailyIncome,
+    dailyFixedIncome,
+    horizonDays,
+    effectiveHorizonDays,
     gemsPerPull: safeGemsPerPull,
+    eventItems,
+    customItems,
+    enabledEventCount: eventItems.filter((e) => e.enabled).length,
+    horizonEventCount: horizonEvents.length,
+    horizonEventGems,
+    horizonCustomCount: horizonCustom.length,
+    horizonCustomGems,
+    horizonDailyGems,
+    horizonFutureTotal,
+    horizonGrandTotal,
     rows,
   };
 }
@@ -2337,7 +2448,7 @@ async function ensureDualCompareLoaded(force = false) {
 function renderDualCompareSection() {
   const content = $('wiki-content');
   if (!dualCompareData || dualCompareLoadedSlot !== currentSlot) {
-    content.innerHTML = '<div class="empty-state">正在读取日服 / 台服双服快照与攒石历史…</div>';
+    content.innerHTML = '<div class="empty-state">正在读取日服 / 国际服双服快照与攒石历史…</div>';
     void ensureDualCompareLoaded(false).then(() => {
       if (currentSection === 'dualCompare') renderDualCompareSection();
     });
@@ -2351,7 +2462,6 @@ function renderDualCompareSection() {
   const hasOnlineJp = onlineSlots.some((s) => s.region === 'jp' && s.connected);
   const hasOnlineTw = onlineSlots.some((s) => s.region === 'tw' && s.connected);
   const acc = (wikiData && wikiData.account) || dualCompareData.twAccountSummary || dualCompareData.jpAccountSummary || {};
-  const incomeEst = dualCompareData.incomeEstimate || { dailyIncome: 0, source: 'insufficient', note: '' };
 
   const headerHtml = `
     <div class="dual-hero-card">
@@ -2360,12 +2470,12 @@ function renderDualCompareSection() {
           <h2 class="dual-hero-title">双服对照 & 日服未来视攒石规划</h2>
           <div class="dual-snap-row">
             <span class="dual-snap-pill ${cmp.hasJp ? 'is-ok' : 'is-miss'}">🇯🇵 日服快照：${formatSnapTime(cmp.jpUpdatedAt)}${hasOnlineJp ? ' · 在线' : ''}</span>
-            <span class="dual-snap-pill ${cmp.hasTw ? 'is-ok' : 'is-miss'}">🇹🇼 台服快照：${formatSnapTime(cmp.twUpdatedAt)}${hasOnlineTw ? ' · 在线' : ''}</span>
+            <span class="dual-snap-pill ${cmp.hasTw ? 'is-ok' : 'is-miss'}">🌐 国际服快照：${formatSnapTime(cmp.twUpdatedAt)}${hasOnlineTw ? ' · 在线' : ''}</span>
             <span class="dual-snap-pill">⏱ 版本间隔：<strong>${cmp.effectiveLagDays || 180} 天</strong>（${dualOverrideLagDays > 0 ? '手动指定' : lag.source === 'measured' ? `实测 ${lag.sampleCount} 项中位数` : '默认估算'}）</span>
           </div>
         </div>
         <div class="dual-hero-actions">
-          <label class="dual-lag-input" title="手动微调日台服版本进度差（填 0 使用自动测算）">
+          <label class="dual-lag-input" title="手动微调日/国际服版本进度差（填 0 使用自动测算）">
             <span>间隔天数</span>
             <input id="dual-lag-days" type="number" min="0" max="1095" value="${dualOverrideLagDays > 0 ? dualOverrideLagDays : ''}" placeholder="${lag.lagDays}">
           </label>
@@ -2377,14 +2487,14 @@ function renderDualCompareSection() {
       ${(!cmp.hasJp || !cmp.hasTw) ? `
         <div class="dual-guide-banner">
           ${!cmp.hasJp && !cmp.hasTw
-            ? '尚未缓存日服或台服百科快照。请先进入游戏主页后点击「一键同步双服」。'
+            ? '尚未缓存日服或国际服百科快照。请先进入游戏主页后点击「一键同步双服」。'
             : !cmp.hasJp
-              ? '尚缺<strong>日服快照</strong>：可开启多开登录任意日服槽位后点「一键同步双服」，或临时切到日服刷新一次百科，快照将自动永久保存供单开台服随时查看未来视。'
-              : '尚缺<strong>台服快照</strong>：请切至台服槽位（或多开台服）后点「一键同步双服」，即可自动对照台服尚未实装的角色与卡池。'}
+              ? '尚缺<strong>日服快照</strong>：可开启多开登录任意日服槽位后点「一键同步双服」，或临时切到日服刷新一次百科，快照将自动永久保存供单开国际服随时查看未来视。'
+              : '尚缺<strong>国际服快照</strong>：请切至国际服槽位（或多开国际服）后点「一键同步双服」，即可自动对照国际服尚未实装的角色与卡池。'}
         </div>` : ''}
       <div class="schedule-kpi-grid" style="margin-top:10px;margin-bottom:0;">
-        <div class="schedule-kpi"><span class="kpi-label">台服未实装魂友 (SSR)</span><strong>${fmt(sum.futureChars || 0)} (${fmt(sum.futureSsrChars || 0)})</strong></div>
-        <div class="schedule-kpi"><span class="kpi-label">台服未实装神器 (SSR)</span><strong>${fmt(sum.futureSummons || 0)} (${fmt(sum.futureSsrSummons || 0)})</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">国际服未实装魂友 (SSR)</span><strong>${fmt(sum.futureChars || 0)} (${fmt(sum.futureSsrChars || 0)})</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">国际服未实装神器 (SSR)</span><strong>${fmt(sum.futureSummons || 0)} (${fmt(sum.futureSsrSummons || 0)})</strong></div>
         <div class="schedule-kpi"><span class="kpi-label">未来先行卡池 / 活动</span><strong>${fmt(sum.futureGachas || 0)} / ${fmt(sum.futureEvents || 0)}</strong></div>
         <div class="schedule-kpi"><span class="kpi-label">攒石规划目标</span><strong>${gemPlanPrefs.targets.length} 个</strong></div>
       </div>
@@ -2423,7 +2533,7 @@ function renderDualCompareSection() {
           <select id="dual-box-filter">
             <option value="all" ${dualBoxFilter === 'all' ? 'selected' : ''}>全部双服已实装</option>
             <option value="jp_only_owned" ${dualBoxFilter === 'jp_only_owned' ? 'selected' : ''}>仅日服持有 (${(sum.boxStats && sum.boxStats.jpOnlyOwned) || 0})</option>
-            <option value="tw_only_owned" ${dualBoxFilter === 'tw_only_owned' ? 'selected' : ''}>仅台服持有 (${(sum.boxStats && sum.boxStats.twOnlyOwned) || 0})</option>
+            <option value="tw_only_owned" ${dualBoxFilter === 'tw_only_owned' ? 'selected' : ''}>仅国际服持有 (${(sum.boxStats && sum.boxStats.twOnlyOwned) || 0})</option>
             <option value="both_owned" ${dualBoxFilter === 'both_owned' ? 'selected' : ''}>双服均持有 (${(sum.boxStats && sum.boxStats.bothOwned) || 0})</option>
             <option value="neither_owned" ${dualBoxFilter === 'neither_owned' ? 'selected' : ''}>双服均未持有 (${(sum.boxStats && sum.boxStats.neitherOwned) || 0})</option>
           </select>` : ''}
@@ -2443,13 +2553,13 @@ function renderDualCompareSection() {
       return true;
     });
     if (list.length === 0) {
-      bodyHtml = `<div class="empty-state">${cmp.hasJp && cmp.hasTw ? '当前筛选条件下没有台服未实装的先行单位。' : '同步日服与台服快照后，这里将列出所有日服先行、台服尚未实装的魂友与神器。'}</div>`;
+      bodyHtml = `<div class="empty-state">${cmp.hasJp && cmp.hasTw ? '当前筛选条件下没有国际服未实装的先行单位。' : '同步日服与国际服快照后，这里将列出所有日服先行、国际服尚未实装的魂友与神器。'}</div>`;
     } else {
       bodyHtml = `<div class="dual-unit-grid">${list.slice(0, 120).map((u) => {
         const planId = `unit_${u.kind}_${u.id}`;
         const picked = targetIdSet.has(planId);
         const estText = u.estTwDate
-          ? `预计台服 ${u.estTwDate}${u.daysUntilEstTw != null ? (u.daysUntilEstTw > 0 ? `（约 ${u.daysUntilEstTw} 天后）` : '（近期随时实装）') : ''}`
+          ? `预计国际服 ${u.estTwDate}${u.daysUntilEstTw != null ? (u.daysUntilEstTw > 0 ? `（约 ${u.daysUntilEstTw} 天后）` : '（近期随时实装）') : ''}`
           : '日服实装日期未标注';
         return `<div class="dual-unit-card">
           <div class="dual-unit-head">
@@ -2489,7 +2599,7 @@ function renderDualCompareSection() {
       </div>
       ${dualScheduleKind === 'gachas'
         ? (gachas.length === 0
-          ? '<div class="empty-state">暂无可对照的先行卡池（请先在日服与台服分别刷新一次百科/排期）。</div>'
+          ? '<div class="empty-state">暂无可对照的先行卡池（请先在日服与国际服分别刷新一次百科/排期）。</div>'
           : `<div class="schedule-card-grid">${gachas.slice(0, 80).map((g) => {
               const planId = `gacha_${g.gachaId}`;
               const picked = targetIdSet.has(planId);
@@ -2505,7 +2615,7 @@ function renderDualCompareSection() {
                   <div class="schedule-card-tags">
                     <span class="tag tag-ssr">预计 ${escHtml(g.estTwDate || '--')}</span>
                     <span class="tag">${escHtml(cdText)}</span>
-                    ${g.hasNewTwUnit ? '<span class="tag tag-owned">含台服新角色</span>' : ''}
+                    ${g.hasNewTwUnit ? '<span class="tag tag-owned">含国际服新角色</span>' : ''}
                   </div>
                   <div class="schedule-card-title">${escHtml(trLocalPlain(g.displayName || g.name))}</div>
                   <div class="schedule-card-time">日服原期：${escHtml(g.jpFromDate || '--')} ～ ${escHtml(g.jpToDate || '--')}</div>
@@ -2536,6 +2646,7 @@ function renderDualCompareSection() {
                     <span class="tag">${escHtml(cdText)}</span>
                     <span class="tag">${escHtml(e.typeLabel || '活动')}</span>
                     ${e.isRerun ? '<span class="tag tag-rerun">复刻</span>' : ''}
+                    ${e.rewardGems > 0 ? `<span class="tag tag-owned">+${fmt(e.rewardGems)} 石${e.rewardEstimated ? '(估)' : ''}</span>` : ''}
                   </div>
                   <div class="schedule-card-title">${escHtml(trLocalPlain(e.displayName || e.name))}</div>
                   <div class="schedule-card-time">日服原期：${escHtml(e.jpFromDate || '--')} ～ ${escHtml(e.jpToDate || '--')}</div>
@@ -2553,7 +2664,7 @@ function renderDualCompareSection() {
     const ownLabel = (u) => {
       if (u.ownershipDiff === 'both_owned') return '<span class="tag tag-owned">双服均有</span>';
       if (u.ownershipDiff === 'jp_only_owned') return '<span class="tag tag-ssr">仅日服持有</span>';
-      if (u.ownershipDiff === 'tw_only_owned') return '<span class="tag" style="background:rgba(37,99,235,.14);color:var(--accent);">仅台服持有</span>';
+      if (u.ownershipDiff === 'tw_only_owned') return '<span class="tag" style="background:rgba(37,99,235,.14);color:var(--accent);">仅国际服持有</span>';
       if (u.ownershipDiff === 'neither_owned') return '<span class="tag">双服均无</span>';
       return '<span class="tag">库存未知</span>';
     };
@@ -2561,11 +2672,11 @@ function renderDualCompareSection() {
       <div class="dual-box-summary">
         <span>双服均有：<strong>${fmt(bs.bothOwned || 0)}</strong></span>
         <span>仅日服有：<strong>${fmt(bs.jpOnlyOwned || 0)}</strong></span>
-        <span>仅台服有：<strong>${fmt(bs.twOnlyOwned || 0)}</strong></span>
+        <span>仅国际服有：<strong>${fmt(bs.twOnlyOwned || 0)}</strong></span>
         <span>双服均无：<strong>${fmt(bs.neitherOwned || 0)}</strong></span>
       </div>
       ${list.length === 0
-        ? '<div class="empty-state">暂无符合条件的双服对照单位（需先同步日服与台服两份快照）。</div>'
+        ? '<div class="empty-state">暂无符合条件的双服对照单位（需先同步日服与国际服两份快照）。</div>'
         : `<div class="dual-unit-grid">${list.slice(0, 120).map((u) => `
           <div class="dual-unit-card">
             <div class="dual-unit-head">
@@ -2577,42 +2688,72 @@ function renderDualCompareSection() {
                 <div class="dual-unit-tags">
                   <span class="tag ${u.rarity >= 4 ? 'tag-ssr' : ''}">${escHtml(u.rarityLabel || (u.rarity >= 4 ? 'SSR' : 'SR'))}</span>
                   <span class="tag">${u.kind === 'summon' ? '神器' : '魂友'}</span>
+                  ${u.attrLabel ? `<span class="tag">${escHtml(u.attrLabel)}</span>` : ''}
                   ${ownLabel(u)}
                 </div>
               </div>
             </div>
             <div class="dual-unit-foot">
-              <span class="dual-unit-est">🇯🇵 ${u.jpOwned === true ? `已持有${u.jpLevel ? ` Lv.${u.jpLevel}` : ''}` : u.jpOwned === false ? '未持有' : '未知'} · 🇹🇼 ${u.twOwned === true ? `已持有${u.twLevel ? ` Lv.${u.twLevel}` : ''}` : u.twOwned === false ? '未持有' : '未知'}</span>
+              <span class="dual-unit-est">🇯🇵 ${u.jpOwned === true ? `已持有${u.jpLevel ? ` Lv.${u.jpLevel}` : ''}` : u.jpOwned === false ? '未持有' : '未知'} · 🌐 ${u.twOwned === true ? `已持有${u.twLevel ? ` Lv.${u.twLevel}` : ''}` : u.twOwned === false ? '未持有' : '未知'}</span>
             </div>
           </div>`).join('')}</div>`}
     `;
   } else {
-    const plan = computeClientGemPlan(acc, incomeEst);
+    const plan = computeClientGemPlan(acc, cmp.futureEvents || []);
     const defaultDate = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+    const defaultRewardDate = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    const horizonOpts = [
+      { days: 30, label: '未来 30 天' },
+      { days: 60, label: '未来 60 天' },
+      { days: 90, label: '未来 90 天' },
+      { days: 180, label: '未来 180 天' },
+      { days: 365, label: '未来 365 天' },
+      { days: 0, label: '全部未来视' },
+    ];
+    const formatBreakdownTip = (ev) => {
+      const b = ev.rewardBreakdown;
+      if (!b || ev.rewardEstimated) return '按活动类型默认估算，可直接修改数值';
+      const parts = [];
+      if (b.questClear) parts.push(`关卡首通 ${b.questClear}`);
+      if (b.questAchieve) parts.push(`满星成就 ${b.questAchieve}`);
+      if (b.raidClear) parts.push(`RAID首通 ${b.raidClear}`);
+      if (b.story) parts.push(`活动剧情 ${b.story}`);
+      return parts.length ? `日服实测拆解：${parts.join(' + ')}` : '日服数据实测';
+    };
+
     bodyHtml = `
       <div class="section-card dual-plan-box">
         <div class="dual-plan-head">
           <div>
-            <h3 style="margin:0 0 4px;">💎 当前账号神绊石资金池（账号 ${currentSlot} · ${dualCompareData.targetRegion === 'jp' ? '日服' : '台服'}）</h3>
-            <div class="dual-unit-est">${escHtml(incomeEst.note || '可按实际活跃度微调日均攒石收入')}</div>
+            <h3 style="margin:0 0 4px;">💎 未来新增神绊石规划器（账号 ${currentSlot} · ${dualCompareData.targetRegion === 'jp' ? '日服' : '国际服'}）</h3>
+            <div class="dual-unit-est">专注统计未来新增活动、固定日常与自定义福利石头（默认不计入已有剧情矿与旧任务）</div>
           </div>
-          <div class="dual-pool-total">
-            <span>当前可用总计</span>
-            <strong>${fmt(plan.initialPool)} 石</strong>
-            <em>≈ ${Math.floor(plan.initialPool / plan.gemsPerPull)} 抽</em>
+          <div class="dual-pool-stack">
+            <div class="dual-pool-total">
+              <span>${plan.horizonDays > 0 ? `未来 ${plan.horizonDays} 天新增` : `未来视全部新增 (${plan.effectiveHorizonDays}天)`}</span>
+              <strong>+${fmt(plan.horizonFutureTotal)} 石</strong>
+              <em>≈ ${Math.floor(plan.horizonFutureTotal / plan.gemsPerPull)} 抽</em>
+            </div>
+            <div class="dual-pool-sub">
+              活动 +${fmt(plan.horizonEventGems)}（${plan.horizonEventCount}场） · 日常固定 +${fmt(plan.horizonDailyGems)} · 额外奖励 +${fmt(plan.horizonCustomGems)}${plan.startingLiquid > 0 ? ` · 含当前持有共 ${fmt(plan.horizonGrandTotal)} 石` : ''}
+            </div>
           </div>
         </div>
 
+        <div class="dual-horizon-bar">
+          <span>统计窗口：</span>
+          ${horizonOpts.map((o) => `<button type="button" class="preset-chip" data-plan-horizon="${o.days}" data-active="${plan.horizonDays === o.days}">${o.label}</button>`).join('')}
+        </div>
+
         <div class="dual-plan-controls">
-          <label class="dual-chk"><input type="checkbox" id="plan-inc-mining" ${gemPlanPrefs.includeStoryMining ? 'checked' : ''}> 计入未读剧情矿（+${fmt(plan.unreadStoryGems)} 石）</label>
-          <label class="dual-chk"><input type="checkbox" id="plan-inc-claimable" ${gemPlanPrefs.includeClaimable ? 'checked' : ''}> 计入可领任务石（+${fmt(plan.claimableNowGems)} 石）</label>
-          <label class="dual-chk"><input type="checkbox" id="plan-inc-paid" ${gemPlanPrefs.includePaidGem ? 'checked' : ''}> 计入付费神绊石（+${fmt(plan.paidGem)} 石）</label>
+          <label class="dual-chk"><input type="checkbox" id="plan-inc-current" ${gemPlanPrefs.includeCurrentFreeGem ? 'checked' : ''}> 叠加当前已有免费石（+${fmt(plan.freeGem)} 石）</label>
+          <label class="dual-chk"><input type="checkbox" id="plan-inc-paid" ${gemPlanPrefs.includePaidGem ? 'checked' : ''}> 叠加当前付费神绊石（+${fmt(plan.paidGem)} 石）</label>
         </div>
 
         <div class="dual-plan-inputs">
           <label>
-            <span>日均白嫖收入（石/天）</span>
-            <input id="plan-daily-income" type="number" min="0" max="50000" value="${plan.dailyIncome}">
+            <span>日均固定新增（石/天，仅日常/登录）</span>
+            <input id="plan-daily-fixed" type="number" min="0" max="50000" value="${plan.dailyFixedIncome}">
           </label>
           <label>
             <span>每抽消耗（石/抽）</span>
@@ -2623,7 +2764,68 @@ function renderDualCompareSection() {
             <input id="plan-default-pulls" type="number" min="1" max="1000" value="${gemPlanPrefs.defaultPulls}">
           </label>
         </div>
+      </div>
 
+      <div class="dual-income-grid">
+        <div class="dual-income-panel">
+          <div class="dual-income-panel-head">
+            <h4>📅 未来新增活动石头（已选 ${plan.enabledEventCount}/${plan.eventItems.length} 场 · 窗口内 +${fmt(plan.horizonEventGems)} 石）</h4>
+            <div class="dual-income-ops">
+              <button type="button" class="cmp-mini-btn" id="btn-plan-ev-all">全选</button>
+              <button type="button" class="cmp-mini-btn" id="btn-plan-ev-none">全不选</button>
+              <button type="button" class="cmp-mini-btn" id="btn-plan-ev-reset">重置数值</button>
+            </div>
+          </div>
+          ${plan.eventItems.length === 0
+            ? '<div class="empty-state" style="padding:18px 8px;">暂无日服未来视先行活动，请先点击上方「一键同步双服」。</div>'
+            : `<div class="dual-event-income-list">${plan.eventItems.map((ev) => `
+              <div class="dual-event-income-row ${ev.enabled ? '' : 'is-unchecked'}" title="${escHtml(formatBreakdownTip(ev))}">
+                <label class="dual-event-income-main">
+                  <input type="checkbox" data-ev-toggle="${escHtml(ev.key)}" ${ev.enabled ? 'checked' : ''}>
+                  <div class="dual-event-income-info">
+                    <div class="dual-event-income-name">${escHtml(ev.name)}</div>
+                    <div class="dual-event-income-sub">
+                      <span>${escHtml(ev.estDate || '日期待定')}${ev.rawDays != null ? (ev.rawDays > 0 ? `（${ev.rawDays}天后）` : '（近期）') : ''}</span>
+                      <span class="tag">${escHtml(ev.typeLabel)}</span>
+                      ${ev.isRerun ? '<span class="tag tag-rerun">复刻</span>' : ''}
+                      <span class="tag ${ev.rewardEstimated ? '' : 'tag-owned'}">${ev.rewardEstimated ? '类型估算' : '日服实测'}</span>
+                    </div>
+                  </div>
+                </label>
+                <label class="dual-event-income-gems">
+                  +<input type="number" min="0" max="100000" step="50" value="${ev.gems}" data-ev-gems="${escHtml(ev.key)}"> 石
+                </label>
+              </div>`).join('')}</div>`}
+        </div>
+
+        <div class="dual-income-panel">
+          <div class="dual-income-panel-head">
+            <h4>🎁 自定义未来奖励（维护补偿 / 周年福利 / 签到 / 新主线 · +${fmt(plan.horizonCustomGems)} 石）</h4>
+          </div>
+          <form class="dual-custom-reward-form" id="dual-custom-reward-form">
+            <input id="plan-rw-name" type="text" placeholder="如：周年庆登录 / 维护补偿 / 新主线" required>
+            <input id="plan-rw-date" type="date" value="${defaultRewardDate}" required>
+            <input id="plan-rw-gems" type="number" min="0" max="500000" step="50" value="1500" title="预计获得石头数" required>
+            <button type="submit" class="cmp-mini-btn">+ 添加</button>
+          </form>
+          ${plan.customItems.length === 0
+            ? '<div class="empty-state" style="padding:18px 8px;">尚未添加自定义未来奖励。可手动录入维护补偿、周年/节日福利、新主线章节或月卡石头。</div>'
+            : `<div class="dual-event-income-list">${plan.customItems.map((rw) => `
+              <div class="dual-event-income-row">
+                <div class="dual-event-income-info">
+                  <div class="dual-event-income-name">${escHtml(rw.name)}</div>
+                  <div class="dual-event-income-sub"><span>预计 ${escHtml(rw.date || '近期')}（约 ${rw.daysUntil} 天后）</span></div>
+                </div>
+                <div class="dual-event-income-gems">
+                  +<input type="number" min="0" max="500000" step="50" value="${rw.gems}" data-rw-gems="${escHtml(rw.id)}"> 石
+                  <button type="button" class="cmp-mini-btn" data-rw-remove="${escHtml(rw.id)}">删</button>
+                </div>
+              </div>`).join('')}</div>`}
+        </div>
+      </div>
+
+      <div class="section-card dual-plan-box">
+        <h4 style="margin:0 0 8px;">🎯 抽卡目标规划（按目标日精准累计未来新增石头）</h4>
         <form class="dual-add-form" id="dual-plan-add-form">
           <input id="plan-new-name" type="text" placeholder="自定义目标卡池或角色名（也可从「未来视」页一键加入）" required>
           <input id="plan-new-date" type="date" value="${defaultDate}" required>
@@ -2633,14 +2835,12 @@ function renderDualCompareSection() {
       </div>
 
       ${plan.rows.length === 0
-        ? '<div class="empty-state">尚未添加任何攒石目标。可去「🔮 未来视单位」或「📅 未来卡池」点「设为攒石目标」，或在上方手动添加。</div>'
+        ? '<div class="empty-state">尚未添加任何抽卡目标。可去「🔮 未来视单位」或「📅 未来卡池」点「+ 攒石目标」，或在上方手动添加。</div>'
         : `<div class="dual-plan-list">${plan.rows.map((r) => {
             const statusBadge =
               r.status === 'safe'
-                ? '<span class="tag tag-owned">✅ 稳了（不挖矿也够）</span>'
-                : r.status === 'safe_with_mining'
-                  ? '<span class="tag tag-ssr">⛏️ 算上剧情矿够井</span>'
-                  : `<span class="tag tag-paid">⚠️ 缺口 ${fmt(r.deficit)} 石（约 ${r.deficitPulls} 抽）</span>`;
+                ? '<span class="tag tag-owned">✅ 未来新增足够</span>'
+                : `<span class="tag tag-paid">⚠️ 缺口 ${fmt(r.deficit)} 石（约 ${r.deficitPulls} 抽）</span>`;
             return `<div class="dual-plan-row" data-plan-row="${escHtml(r.id)}">
               <div class="dual-plan-row-top">
                 <div>
@@ -2655,8 +2855,9 @@ function renderDualCompareSection() {
               </div>
               <div class="dual-progress-track"><div class="dual-progress-fill is-${r.status}" style="width:${r.coveragePct}%"></div></div>
               <div class="dual-plan-row-stats">
-                <span>期间预计收入：<strong>+${fmt(r.earned)} 石</strong>（${r.deltaDays} 天）</span>
-                <span>届时预计持有：<strong>${fmt(r.projected)} 石</strong>（≈ ${r.projectedPulls} 抽）</span>
+                <span>未来活动新增：<strong>+${fmt(r.eventEarned)} 石</strong>（${r.eventCount} 场）</span>
+                <span>日常与额外奖励：<strong>+${fmt(r.dailyEarned + r.customEarned)} 石</strong>（${r.deltaDays} 天）</span>
+                <span>届时预计可用：<strong>${fmt(r.projected)} 石</strong>（≈ ${r.projectedPulls} 抽）</span>
                 <span>目标预算：<strong>${fmt(r.costGems)} 石</strong></span>
                 <span>抽后结余：<strong>${fmt(r.remainingAfter)} 石</strong></span>
               </div>
@@ -2681,7 +2882,7 @@ function renderDualCompareSection() {
         if (syncRes && syncRes.errors && syncRes.errors.length) {
           $('wiki-status').textContent = `双服同步部分完成（${syncRes.errors.join('；')}）`;
         } else if (syncRes && syncRes.syncedRegions && syncRes.syncedRegions.length) {
-          const labels = syncRes.syncedRegions.map((x) => `${x.region === 'jp' ? '日服' : '台服'}(号${x.slotId})`).join(' + ');
+          const labels = syncRes.syncedRegions.map((x) => `${x.region === 'jp' ? '日服' : '国际服'}(号${x.slotId})`).join(' + ');
           $('wiki-status').textContent = `已同步双服快照：${labels}`;
         }
       } finally {
@@ -2740,12 +2941,100 @@ function renderDualCompareSection() {
   }
 
   // Gem planner listeners
-  if ($('plan-inc-mining')) $('plan-inc-mining').addEventListener('change', (e) => { gemPlanPrefs.includeStoryMining = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
-  if ($('plan-inc-claimable')) $('plan-inc-claimable').addEventListener('change', (e) => { gemPlanPrefs.includeClaimable = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  for (const btn of content.querySelectorAll('[data-plan-horizon]')) {
+    btn.addEventListener('click', () => {
+      gemPlanPrefs.horizonDays = Math.max(0, Math.round(Number(btn.dataset.planHorizon) || 0));
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+  if ($('plan-inc-current')) $('plan-inc-current').addEventListener('change', (e) => { gemPlanPrefs.includeCurrentFreeGem = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
   if ($('plan-inc-paid')) $('plan-inc-paid').addEventListener('change', (e) => { gemPlanPrefs.includePaidGem = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
-  if ($('plan-daily-income')) $('plan-daily-income').addEventListener('change', (e) => { gemPlanPrefs.customDailyIncome = Math.max(0, Math.round(Number(e.target.value) || 0)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  if ($('plan-daily-fixed')) $('plan-daily-fixed').addEventListener('change', (e) => { gemPlanPrefs.dailyFixedIncome = Math.max(0, Math.round(Number(e.target.value) || 0)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
   if ($('plan-gems-per-pull')) $('plan-gems-per-pull').addEventListener('change', (e) => { gemPlanPrefs.gemsPerPull = Math.max(1, Math.round(Number(e.target.value) || 300)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
   if ($('plan-default-pulls')) $('plan-default-pulls').addEventListener('change', (e) => { gemPlanPrefs.defaultPulls = Math.max(1, Math.round(Number(e.target.value) || 200)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+
+  for (const chk of content.querySelectorAll('[data-ev-toggle]')) {
+    chk.addEventListener('change', () => {
+      const k = chk.dataset.evToggle;
+      if (!gemPlanPrefs.eventOverrides) gemPlanPrefs.eventOverrides = {};
+      gemPlanPrefs.eventOverrides[k] = { ...(gemPlanPrefs.eventOverrides[k] || {}), enabled: chk.checked };
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+  for (const inp of content.querySelectorAll('[data-ev-gems]')) {
+    inp.addEventListener('change', () => {
+      const k = inp.dataset.evGems;
+      if (!gemPlanPrefs.eventOverrides) gemPlanPrefs.eventOverrides = {};
+      gemPlanPrefs.eventOverrides[k] = { ...(gemPlanPrefs.eventOverrides[k] || {}), gems: Math.max(0, Math.round(Number(inp.value) || 0)) };
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+  if ($('btn-plan-ev-all')) {
+    $('btn-plan-ev-all').addEventListener('click', () => {
+      if (!gemPlanPrefs.eventOverrides) gemPlanPrefs.eventOverrides = {};
+      for (const e of cmp.futureEvents || []) {
+        const k = String(e.eventId);
+        gemPlanPrefs.eventOverrides[k] = { ...(gemPlanPrefs.eventOverrides[k] || {}), enabled: true };
+      }
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+  if ($('btn-plan-ev-none')) {
+    $('btn-plan-ev-none').addEventListener('click', () => {
+      if (!gemPlanPrefs.eventOverrides) gemPlanPrefs.eventOverrides = {};
+      for (const e of cmp.futureEvents || []) {
+        const k = String(e.eventId);
+        gemPlanPrefs.eventOverrides[k] = { ...(gemPlanPrefs.eventOverrides[k] || {}), enabled: false };
+      }
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+  if ($('btn-plan-ev-reset')) {
+    $('btn-plan-ev-reset').addEventListener('click', () => {
+      gemPlanPrefs.eventOverrides = {};
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+
+  const rwForm = $('dual-custom-reward-form');
+  if (rwForm) {
+    rwForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = ($('plan-rw-name').value || '').trim();
+      const date = $('plan-rw-date').value || '';
+      const gems = Math.max(0, Math.round(Number($('plan-rw-gems').value) || 0));
+      if (!name) return;
+      if (!Array.isArray(gemPlanPrefs.customRewards)) gemPlanPrefs.customRewards = [];
+      gemPlanPrefs.customRewards.push({ id: `rw_${Date.now()}`, name, date, gems });
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+  for (const inp of content.querySelectorAll('[data-rw-gems]')) {
+    inp.addEventListener('change', () => {
+      const id = inp.dataset.rwGems;
+      const rw = (gemPlanPrefs.customRewards || []).find((x) => x.id === id);
+      if (rw) {
+        rw.gems = Math.max(0, Math.round(Number(inp.value) || 0));
+        saveGemPlanPrefs(gemPlanPrefs);
+        renderDualCompareSection();
+      }
+    });
+  }
+  for (const btn of content.querySelectorAll('[data-rw-remove]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.rwRemove;
+      gemPlanPrefs.customRewards = (gemPlanPrefs.customRewards || []).filter((x) => x.id !== id);
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
 
   const addForm = $('dual-plan-add-form');
   if (addForm) {
@@ -2814,7 +3103,7 @@ function renderLedgerGachaSection() {
   const l = ledgerGachaData.ledger || {};
   const today = l.today || {};
   const caps = l.caps || {};
-  const regionText = ledgerGachaData.region === 'jp' ? '日服' : '台服';
+  const regionText = ledgerGachaData.region === 'jp' ? '日服' : '国际服';
 
   const headerHtml = `
     <div class="dual-hero-card">

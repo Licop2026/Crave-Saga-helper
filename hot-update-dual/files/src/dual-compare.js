@@ -25,28 +25,87 @@ function normalizeSeriesKey(name) {
     .toLowerCase();
 }
 
-function compactUnit(u, kind) {
+function resolveAssetUrl(rawPath, assetHostUrl) {
+  const p = String(rawPath || '').trim();
+  if (!p) return '';
+  if (/^https?:\/\//i.test(p)) return p;
+  const host = String(assetHostUrl || '').trim();
+  if (!host) return '';
+  return host.replace(/\/?$/, '/') + p.replace(/^\/+/, '');
+}
+
+function compactUnit(u, kind, assetHostUrl = '') {
   if (!u || !u.id) return null;
+  const rawAttrCode = u.attrCode != null ? Number(u.attrCode) : Number(u.attr);
+  const attrCode = Number.isFinite(rawAttrCode) && rawAttrCode > 0 ? rawAttrCode : 0;
+  const attrLabel = String(
+    u.attrLabel ||
+      (typeof u.attr === 'string' && u.attr && !/^\d+$/.test(u.attr) && u.attr !== '无' ? u.attr : '') ||
+      ''
+  );
   return {
     id: Number(u.id),
     kind: kind || (u.kind === 'summon' ? 'summon' : 'character'),
     name: String(u.name || ''),
     rarity: Number(u.rarity || 0),
     rarityLabel: String(u.rarityLabel || ''),
-    attr: Number(u.attr || 0),
-    attrLabel: String(u.attrLabel || ''),
+    attr: attrCode,
+    attrLabel,
     statusType: Number(u.statusType || 0),
     statusTypeLabel: String(u.statusTypeLabel || ''),
     owned: u.owned === true ? true : u.owned === false ? false : null,
     level: u.level != null ? Number(u.level) : null,
     releaseStartDate: String(u.releaseStartDate || u.fromDate || ''),
     releaseStartTs: toNum(u.releaseStartTs || u.fromTs, 0),
-    iconUrl: String(u.iconUrl || ''),
+    iconUrl: resolveAssetUrl(u.iconUrl || u.iconPath || u.icon || '', assetHostUrl),
   };
 }
 
-function compactEvent(e) {
+function estimateEventRewardGems(e) {
+  const rg = e && e.rewardGems && typeof e.rewardGems === 'object' ? e.rewardGems : null;
+  const daoTotal = rg ? Math.max(0, Math.round(toNum(rg.total, 0))) : 0;
+  if (daoTotal > 0) {
+    return {
+      total: daoTotal,
+      questClear: Math.max(0, Math.round(toNum(rg.questClear, 0))),
+      questAchieve: Math.max(0, Math.round(toNum(rg.questAchieve, 0))),
+      raidClear: Math.max(0, Math.round(toNum(rg.raidClear, 0))),
+      story: Math.max(0, Math.round(toNum(rg.story, 0))),
+      source: 'dao',
+      estimated: false,
+    };
+  }
+  const tp = String((e && e.typeLabel) || '');
+  const isRerun = Boolean(e && e.isRerun);
+  let fallback = 1200;
+  if (/爬塔|魔塔/.test(tp)) fallback = 1500;
+  else if (/公会武斗/.test(tp)) fallback = 1200;
+  else if (/个人武斗/.test(tp)) fallback = 1000;
+  else if (/剧情|RAID|箱子|关卡/.test(tp)) fallback = isRerun ? 600 : 1200;
+  else if (isRerun) fallback = 600;
+  return {
+    total: fallback,
+    questClear: 0,
+    questAchieve: 0,
+    raidClear: 0,
+    story: 0,
+    source: 'estimated',
+    estimated: true,
+  };
+}
+
+function compactEvent(e, assetHostUrl = '') {
   if (!e || !e.eventId) return null;
+  const rg = e.rewardGems && typeof e.rewardGems === 'object'
+    ? {
+        total: Math.max(0, Math.round(toNum(e.rewardGems.total, 0))),
+        questClear: Math.max(0, Math.round(toNum(e.rewardGems.questClear, 0))),
+        questAchieve: Math.max(0, Math.round(toNum(e.rewardGems.questAchieve, 0))),
+        raidClear: Math.max(0, Math.round(toNum(e.rewardGems.raidClear, 0))),
+        story: Math.max(0, Math.round(toNum(e.rewardGems.story, 0))),
+        source: String(e.rewardGems.source || 'none'),
+      }
+    : null;
   return {
     eventId: Number(e.eventId),
     name: String(e.name || ''),
@@ -58,16 +117,17 @@ function compactEvent(e) {
     toDate: String(e.toDate || ''),
     isRerun: Boolean(e.isRerun),
     seriesKey: String(e.seriesKey || normalizeSeriesKey(e.name)),
-    bannerUrl: String(e.bannerUrl || ''),
+    bannerUrl: resolveAssetUrl(e.bannerUrl || '', assetHostUrl),
     boostUnitIds: Array.isArray(e.boostUnits)
       ? e.boostUnits.map((u) => Number(u.id || u.unitId || 0)).filter(Boolean)
       : Array.isArray(e.boostUnitIds)
         ? e.boostUnitIds.map(Number).filter(Boolean)
         : [],
+    rewardGems: rg,
   };
 }
 
-function compactGacha(g) {
+function compactGacha(g, assetHostUrl = '') {
   if (!g || !g.gachaId) return null;
   const pickups = Array.isArray(g.pickupUnits)
     ? g.pickupUnits
@@ -76,7 +136,7 @@ function compactGacha(g) {
           kind: u.kind === 'summon' ? 'summon' : 'character',
           name: String(u.name || ''),
           rarity: Number(u.rarity || 0),
-          attr: Number(u.attr || 0),
+          attr: Number(u.attrCode != null ? u.attrCode : u.attr || 0) || 0,
         }))
         .filter((u) => u.id > 0)
     : [];
@@ -89,7 +149,7 @@ function compactGacha(g) {
     toTs: toNum(g.toTs, 0),
     fromDate: String(g.fromDate || ''),
     toDate: String(g.toDate || ''),
-    bannerUrl: String(g.bannerUrl || ''),
+    bannerUrl: resolveAssetUrl(g.bannerUrl || '', assetHostUrl),
     pickupUnits: pickups,
   };
 }
@@ -105,6 +165,12 @@ function buildRegionalSnapshot(prevSnap, { slotId, region, wikiData, scheduleDat
     updatedAt: now,
     wikiUpdatedAt: base.wikiUpdatedAt || 0,
     scheduleUpdatedAt: base.scheduleUpdatedAt || 0,
+    assetHostUrl: String(
+      (wikiData && wikiData.assetHostUrl) ||
+        (scheduleData && scheduleData.assetHostUrl) ||
+        base.assetHostUrl ||
+        ''
+    ),
     accountSummary: base.accountSummary || null,
     characters: Array.isArray(base.characters) ? base.characters : [],
     summons: Array.isArray(base.summons) ? base.summons : [],
@@ -131,20 +197,20 @@ function buildRegionalSnapshot(prevSnap, { slotId, region, wikiData, scheduleDat
       };
     }
     if (Array.isArray(wikiData.characters)) {
-      next.characters = wikiData.characters.map((u) => compactUnit(u, 'character')).filter(Boolean);
+      next.characters = wikiData.characters.map((u) => compactUnit(u, 'character', next.assetHostUrl)).filter(Boolean);
     }
     if (Array.isArray(wikiData.summons)) {
-      next.summons = wikiData.summons.map((u) => compactUnit(u, 'summon')).filter(Boolean);
+      next.summons = wikiData.summons.map((u) => compactUnit(u, 'summon', next.assetHostUrl)).filter(Boolean);
     }
   }
 
   if (scheduleData && typeof scheduleData === 'object' && !scheduleData.error) {
     next.scheduleUpdatedAt = now;
     if (Array.isArray(scheduleData.events)) {
-      next.events = scheduleData.events.map(compactEvent).filter(Boolean);
+      next.events = scheduleData.events.map((e) => compactEvent(e, next.assetHostUrl)).filter(Boolean);
     }
     if (Array.isArray(scheduleData.gachas)) {
-      next.gachas = scheduleData.gachas.map(compactGacha).filter(Boolean);
+      next.gachas = scheduleData.gachas.map((g) => compactGacha(g, next.assetHostUrl)).filter(Boolean);
     }
   }
 
@@ -386,6 +452,7 @@ function computeDualServerComparison(jpSnap, twSnap, options = {}) {
     const estTwTs = e.fromTs > 0 ? e.fromTs + effectiveLagDays * DAY_MS : 0;
     const daysUntilEstTw = estTwTs > 0 ? Math.ceil((estTwTs - nowMs) / DAY_MS) : null;
     if (daysUntilEstTw !== null && daysUntilEstTw < -45) continue;
+    const rewardInfo = estimateEventRewardGems(e);
     futureEvents.push({
       eventId: e.eventId,
       name: e.name,
@@ -400,6 +467,9 @@ function computeDualServerComparison(jpSnap, twSnap, options = {}) {
       estTwDate: estTwTs > 0 ? formatIsoDate(estTwTs) : '',
       daysUntilEstTw,
       bannerUrl: e.bannerUrl || '',
+      rewardGems: rewardInfo.total,
+      rewardBreakdown: rewardInfo,
+      rewardEstimated: rewardInfo.estimated,
     });
   }
   futureEvents.sort((a, b) => {
@@ -512,6 +582,7 @@ function calculateGemPlan({
   nowMs = Date.now(),
   currentFreeGem = 0,
   currentPaidGem = 0,
+  includeCurrentFreeGem = true,
   includePaidGem = false,
   unreadStoryGems = 0,
   includeStoryMining = true,
@@ -519,15 +590,32 @@ function calculateGemPlan({
   includeClaimable = true,
   dailyIncome = 300,
   gemsPerPull = 300,
+  futureRewards = [],
   targets = [],
 }) {
   const safeGemsPerPull = Math.max(1, Math.round(toNum(gemsPerPull, 300)));
   const safeDailyIncome = Math.max(0, Math.round(toNum(dailyIncome, 0)));
 
-  const startingLiquid = Math.max(0, toNum(currentFreeGem, 0)) + (includePaidGem ? Math.max(0, toNum(currentPaidGem, 0)) : 0);
+  const startingLiquid =
+    (includeCurrentFreeGem ? Math.max(0, toNum(currentFreeGem, 0)) : 0) +
+    (includePaidGem ? Math.max(0, toNum(currentPaidGem, 0)) : 0);
   const miningReserve = includeStoryMining ? Math.max(0, toNum(unreadStoryGems, 0)) : 0;
   const claimableReserve = includeClaimable ? Math.max(0, toNum(claimableNowGems, 0)) : 0;
   const initialPool = startingLiquid + miningReserve + claimableReserve;
+
+  const normalizedRewards = (Array.isArray(futureRewards) ? futureRewards : [])
+    .filter((r) => r && toNum(r.gems, 0) > 0)
+    .map((r) => {
+      const ts = toNum(r.ts, r.date ? Date.parse(`${String(r.date).slice(0, 10)}T00:00:00`) : 0);
+      const daysUntil = ts > 0 ? Math.max(0, Math.ceil((ts - nowMs) / DAY_MS)) : Math.max(0, Math.round(toNum(r.daysUntil, 0)));
+      return {
+        id: String(r.id || ''),
+        name: String(r.name || ''),
+        kind: String(r.kind || 'event'),
+        gems: Math.max(0, Math.round(toNum(r.gems, 0))),
+        daysUntil,
+      };
+    });
 
   const sortedTargets = (Array.isArray(targets) ? targets : [])
     .filter((t) => t && t.name)
@@ -554,7 +642,23 @@ function calculateGemPlan({
 
   for (const t of sortedTargets) {
     const deltaDays = Math.max(0, t.daysUntil - prevDays);
-    const earnedInWindow = deltaDays * safeDailyIncome;
+    const dailyEarnedInWindow = deltaDays * safeDailyIncome;
+    let eventEarnedInWindow = 0;
+    let eventCountInWindow = 0;
+    let bonusEarnedInWindow = 0;
+    for (const rw of normalizedRewards) {
+      const inWindow = prevDays === 0
+        ? rw.daysUntil <= t.daysUntil
+        : rw.daysUntil > prevDays && rw.daysUntil <= t.daysUntil;
+      if (!inWindow) continue;
+      if (rw.kind === 'event') {
+        eventEarnedInWindow += rw.gems;
+        eventCountInWindow++;
+      } else {
+        bonusEarnedInWindow += rw.gems;
+      }
+    }
+    const earnedInWindow = dailyEarnedInWindow + eventEarnedInWindow + bonusEarnedInWindow;
     const projectedBeforePull = runningBalance + earnedInWindow;
     const surplus = projectedBeforePull - t.costGems;
     const deficit = surplus < 0 ? Math.abs(surplus) : 0;
@@ -568,6 +672,10 @@ function calculateGemPlan({
     results.push({
       ...t,
       deltaDays,
+      dailyEarnedInWindow,
+      eventEarnedInWindow,
+      eventCountInWindow,
+      bonusEarnedInWindow,
       earnedInWindow,
       projectedBeforePull,
       projectedPulls,
@@ -599,6 +707,7 @@ function calculateGemPlan({
 module.exports = {
   DEFAULT_LAG_DAYS,
   normalizeSeriesKey,
+  estimateEventRewardGems,
   buildRegionalSnapshot,
   estimateVersionLagDays,
   computeDualServerComparison,

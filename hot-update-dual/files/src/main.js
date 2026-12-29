@@ -8767,16 +8767,8 @@ ipcMain.handle('wiki:get-schedule', async (_event, slotId) => {
 
 ipcMain.handle('wiki:get-dual-compare', async (_event, slotId, options = {}) => {
   const target = normalizeSlotId(slotId || config.activeSlot);
-  const snaps = loadDualSnapshots();
+  let snaps = loadDualSnapshots();
   const targetRegion = getSlotRegion(target);
-  const history = (loadAssetHistory()[String(target)] || [])
-    .filter((x) => x && (!x.region || x.region === targetRegion))
-    .slice(-60);
-  const incomeEstimate = estimateDailyGemIncome(history);
-  const comparison = computeDualServerComparison(snaps.jp, snaps.tw, {
-    overrideLagDays: options && options.overrideLagDays,
-    translateName: translateDualJpName,
-  });
 
   const onlineSlots = getVisibleSlots().map((sid) => ({
     slotId: sid,
@@ -8785,6 +8777,40 @@ ipcMain.handle('wiki:get-dual-compare', async (_event, slotId, options = {}) => 
     connected: Boolean(slots[sid].engine && slots[sid].engine.connected),
     inGame: Boolean(slots[sid].engine && slots[sid].engine.place && slots[sid].engine.place.inGame),
   }));
+
+  // Auto-backfill legacy snapshots that lacked iconUrl/attrLabel when a slot for that region is online
+  for (const rg of ['jp', 'tw']) {
+    const snap = snaps[rg];
+    const missingIcons =
+      snap &&
+      Array.isArray(snap.characters) &&
+      snap.characters.length > 0 &&
+      !snap.characters.some((u) => u && u.iconUrl);
+    if (!missingIcons) continue;
+    const online = onlineSlots.find((s) => s.region === rg && s.connected);
+    if (!online) continue;
+    try {
+      const wikiData = await execInEngine(online.slotId, 'window.__CS_HELPER__.getWikiData()');
+      if (wikiData && Array.isArray(wikiData.characters) && wikiData.characters.length > 0) {
+        if (wikiData.assetHostUrl) {
+          try {
+            slots[online.slotId].wikiAssetOrigin = new URL(wikiData.assetHostUrl).origin;
+          } catch {}
+        }
+        updateRegionalDualSnapshot(online.slotId, { wikiData });
+        snaps = loadDualSnapshots();
+      }
+    } catch {}
+  }
+
+  const history = (loadAssetHistory()[String(target)] || [])
+    .filter((x) => x && (!x.region || x.region === targetRegion))
+    .slice(-60);
+  const incomeEstimate = estimateDailyGemIncome(history);
+  const comparison = computeDualServerComparison(snaps.jp, snaps.tw, {
+    overrideLagDays: options && options.overrideLagDays,
+    translateName: translateDualJpName,
+  });
 
   return {
     ok: true,
