@@ -1,27 +1,29 @@
 {
   "region": "dual-android",
-  "version": "1.1.24",
+  "version": "2.0.0",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-29T02:29:38.806Z",
+  "publishedAt": "2026-12-29T05:04:57.614Z",
   "notes": [
-    "同步原生 4/6 倍单次执行引擎内核与跨日 LoginBonus SKIP 跳过支持"
+    "神绊双服助手安卓版 v2.0.0 重大升级",
+    "新增武器碎片本(扫荡/普通打关免券/首通)、指定关卡4/6倍连刷、武斗会/积分战、戒指洗练、编队管理与自动快照还原、排速监控、RAID Boss专属队伍与日程速查",
+    "全面安全加固:神绊石全流程熔断、账号身份强绑定、退登/切服全状态重置、结构化日志脱敏及WebView原生桥接防护"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "0a33d12c6a3777301983ffd0e070e41985c2e029277c75ca73ed1b032ec9962e",
-      "size": 747060
+      "sha256": "091a1357e3b8b24c0bcf2f63b387a2891d660ad081ba913e3e91c91964f5b959",
+      "size": 778819
     },
     "i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
     "android-orchestrator.js": {
-      "sha256": "845d86e1361cf912a5d2753e6e3f7b263f38269daa5f8d27183110168b1895fe",
-      "size": 40833
+      "sha256": "6db929cb96985dd92407b061c3bb3e65fa40dd12d9b021efbcbad42e139012f0",
+      "size": 92176
     },
     "panel.html": {
-      "sha256": "b1d9e191e41a26652f407239df4be726d0c8f3fe3febe36ee2397b9556c35604",
-      "size": 56474
+      "sha256": "4d476e95d6c3e03dc0f1264670a2d0ef4481cb08ad865b331e73f780d6037d86",
+      "size": 132576
     }
   }
 }

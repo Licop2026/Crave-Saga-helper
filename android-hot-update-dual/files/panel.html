@@ -26,7 +26,7 @@
       margin: 0; padding: 0; height: 100%; width: 100%;
       background: var(--bg-deep); color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
-      font-size: 14px; overflow: hidden;
+      font-size: 13.5px; overflow: hidden;
     }
 
     .app {
@@ -36,44 +36,64 @@
 
     .header {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 11px 14px 9px;
+      padding: 10px 12px 8px;
       background: linear-gradient(180deg, #10213d 0%, #091529 100%);
       border-bottom: 1px solid var(--border);
     }
 
-    .title-wrap { display: flex; align-items: center; gap: 8px; }
+    .title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
     .brand {
-      font-size: 15.5px; font-weight: 700; letter-spacing: 0.4px;
+      font-size: 15px; font-weight: 700; letter-spacing: 0.3px; white-space: nowrap;
       background: linear-gradient(90deg, #fff5d6, var(--gold));
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
     .badge {
-      font-size: 11px; padding: 2px 7px; border-radius: 999px;
+      font-size: 10.5px; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
       border: 1px solid var(--border); color: var(--muted); background: rgba(15, 29, 52, 0.8);
     }
     .badge.ready { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
 
     .btn-close {
       border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
-      border-radius: 8px; padding: 5px 11px; font-size: 13px; font-weight: 600;
+      border-radius: 8px; padding: 5px 10px; font-size: 12.5px; font-weight: 600; flex-shrink: 0;
     }
+
+    .edition-strip {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      padding: 7px 12px; background: rgba(7, 16, 31, 0.92);
+      border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    .ed-pill {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--muted);
+      border-radius: 8px; padding: 5.5px 4px; font-size: 11px; font-weight: 700;
+      text-align: center; cursor: pointer; white-space: nowrap;
+    }
+    .ed-pill.active {
+      border-color: rgba(245, 196, 81, 0.72);
+      background: linear-gradient(135deg, rgba(245, 196, 81, 0.22) 0%, rgba(27, 77, 137, 0.45) 100%);
+      color: #fff6db;
+    }
+    .ed-pill:disabled { opacity: 0.45; cursor: not-allowed; }
 
     .status-strip {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-      padding: 7px 12px; background: #0a162b; border-bottom: 1px solid var(--border);
+      padding: 6px 12px; background: #0a162b; border-bottom: 1px solid var(--border);
     }
     .stat {
       background: var(--bg-card); border: 1px solid rgba(56, 189, 248, 0.14);
-      border-radius: 8px; padding: 5px 6px; text-align: center;
+      border-radius: 8px; padding: 4.5px 5px; text-align: center; min-width: 0;
     }
     .stat-k { font-size: 10px; color: var(--muted); display: block; }
-    .stat-v { font-size: 13px; font-weight: 700; color: var(--text); margin-top: 2px; display: block; }
+    .stat-v {
+      font-size: 12.5px; font-weight: 700; color: var(--text); margin-top: 1px; display: block;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     .stat-v.gold { color: var(--gold); }
     .stat-v.cyan { color: var(--crystal); }
 
     .run-banner {
       display: none; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 8px 12px; background: rgba(56, 189, 248, 0.13);
+      padding: 7px 12px; background: rgba(56, 189, 248, 0.13);
       border-bottom: 1px solid rgba(56, 189, 248, 0.35);
     }
     .run-banner.show { display: flex; }
@@ -83,16 +103,16 @@
     }
     .btn-stop {
       border: none; background: #dc2626; color: #fff; font-weight: 700;
-      border-radius: 7px; padding: 5px 12px; font-size: 12px; flex-shrink: 0;
+      border-radius: 7px; padding: 5px 11px; font-size: 12px; flex-shrink: 0;
     }
 
     .tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr);
+      display: grid; grid-template-columns: repeat(5, 1fr);
       background: #091426; border-bottom: 1px solid var(--border);
     }
     .tab {
       border: none; background: transparent; color: var(--muted);
-      padding: 10px 4px; font-size: 12.5px; font-weight: 600;
+      padding: 9px 2px; font-size: 12px; font-weight: 600;
       border-bottom: 2px solid transparent;
     }
     .tab.active {
@@ -100,8 +120,22 @@
       background: rgba(245, 196, 81, 0.06);
     }
 
+    .sub-tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      margin-bottom: 10px;
+    }
+    .sub-tab {
+      border: 1px solid var(--border); background: var(--bg-card); color: var(--muted);
+      border-radius: 8px; padding: 7px 4px; font-size: 12px; font-weight: 700; text-align: center;
+    }
+    .sub-tab.active {
+      border-color: var(--crystal); background: rgba(56, 189, 248, 0.18); color: #e0f2fe;
+    }
+    .sub-pane { display: none; }
+    .sub-pane.active { display: block; }
+
     .content {
-      flex: 1; overflow-y: auto; padding: 11px 12px;
+      flex: 1; overflow-y: auto; padding: 10px 12px;
       -webkit-overflow-scrolling: touch;
     }
     .pane { display: none; }
@@ -110,8 +144,8 @@
     .primary-btn {
       width: 100%; border: 1px solid var(--border-gold);
       background: linear-gradient(135deg, #1b4d89 0%, #123363 100%);
-      color: #fff6db; font-size: 14.5px; font-weight: 700;
-      padding: 12px; border-radius: 11px; margin-bottom: 10px;
+      color: #fff6db; font-size: 14px; font-weight: 700;
+      padding: 11px; border-radius: 10px; margin-bottom: 10px;
       box-shadow: 0 4px 14px rgba(14, 116, 144, 0.25);
     }
     .primary-btn.secondary {
@@ -119,32 +153,53 @@
       border-color: rgba(56, 189, 248, 0.4);
       margin-bottom: 0;
     }
-    .primary-btn:disabled { opacity: 0.45; }
+    .primary-btn:disabled, .tool-btn:disabled, .mini-btn:disabled { opacity: 0.45; }
 
     .card {
       background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: 11px; padding: 10px 12px; margin-bottom: 10px;
+      border-radius: 11px; padding: 10px 11px; margin-bottom: 10px;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 8px;
     }
     .card-title {
       font-size: 12px; font-weight: 700; color: var(--crystal);
       margin-bottom: 8px; letter-spacing: 0.3px;
     }
+    .card-head .card-title { margin-bottom: 0; }
+
+    .mini-btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
+      border-radius: 7px; padding: 4px 8px; font-size: 11.5px; font-weight: 600; flex-shrink: 0;
+    }
+    .mini-btn.gold { border-color: var(--border-gold); color: #fff2cc; }
+    .mini-btn.danger { border-color: rgba(248, 113, 113, 0.5); color: #fecaca; }
 
     .task-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 7px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
     }
     .check-item {
-      display: flex; align-items: center; gap: 7px;
+      display: flex; align-items: center; gap: 6px;
       background: rgba(19, 37, 66, 0.55); border: 1px solid rgba(56, 189, 248, 0.14);
-      border-radius: 8px; padding: 7.5px 9px; font-size: 12.5px;
+      border-radius: 8px; padding: 6.5px 7px; font-size: 12px; min-width: 0;
     }
-    .check-item input { width: 16px; height: 16px; accent-color: var(--crystal); margin: 0; }
+    .check-item input { width: 15px; height: 15px; accent-color: var(--crystal); margin: 0; flex-shrink: 0; }
+    .check-item .task-name {
+      flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     .check-item.running { border-color: var(--crystal); }
     .check-item.done { border-color: rgba(52, 211, 153, 0.5); }
     .check-item.failed { border-color: rgba(248, 113, 113, 0.6); }
     .check-item.unsupported {
       opacity: 0.45; border-style: dashed; border-color: rgba(148, 163, 184, 0.3);
     }
+    .single-run-btn {
+      border: 1px solid rgba(56, 189, 248, 0.32); background: rgba(15, 34, 61, 0.9);
+      color: var(--crystal); border-radius: 5px; padding: 2px 5px; font-size: 10px;
+      line-height: 1.2; flex-shrink: 0;
+    }
+    .single-run-btn:disabled { opacity: 0.35; }
     .cap-tag {
       margin-left: auto; font-size: 10px; color: var(--muted);
       background: rgba(148, 163, 184, 0.14); border-radius: 4px; padding: 1px 4px;
@@ -153,54 +208,109 @@
 
     .field-row {
       display: flex; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      gap: 8px; padding: 6.5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05);
     }
     .field-row:last-child { border-bottom: none; }
-    .field-label { font-size: 13px; color: var(--text); }
-    .field-sub { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+    .field-label { font-size: 12.5px; color: var(--text); }
+    .field-sub { font-size: 10.5px; color: var(--muted); display: block; margin-top: 2px; }
 
-    select, input[type="number"] {
+    select, input[type="number"], input[type="text"] {
       background: var(--bg-elev); color: var(--text);
       border: 1px solid var(--border); border-radius: 8px;
-      padding: 6px 9px; font-size: 13px; min-width: 118px;
+      padding: 5.5px 8px; font-size: 12.5px; min-width: 112px; max-width: 175px;
     }
     input[type="number"].num-input {
-      min-width: 78px; width: 84px; text-align: center; font-weight: 700;
+      min-width: 72px; width: 80px; text-align: center; font-weight: 700;
+    }
+    input[type="text"].text-input {
+      min-width: 130px; width: 165px;
     }
 
-    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
     .pill {
       border: 1px solid var(--border); background: var(--bg-elev); color: var(--muted);
-      border-radius: 999px; padding: 6px 11px; font-size: 12px; font-weight: 600;
+      border-radius: 999px; padding: 5px 10px; font-size: 11.5px; font-weight: 600;
     }
     .pill.on {
       background: rgba(56, 189, 248, 0.22); border-color: var(--crystal); color: #e0f2fe;
     }
 
     .switch-row {
-      display: flex; align-items: center; justify-content: space-between; padding: 6px 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0;
     }
-    .switch-row input { width: 18px; height: 18px; accent-color: var(--crystal); }
+    .switch-row input { width: 17px; height: 17px; accent-color: var(--crystal); flex-shrink: 0; }
 
     .safe-note {
-      font-size: 11.5px; color: var(--muted); line-height: 1.55;
+      font-size: 11.5px; color: var(--muted); line-height: 1.5;
       background: rgba(245, 196, 81, 0.08); border: 1px solid rgba(245, 196, 81, 0.24);
-      border-radius: 9px; padding: 8px 10px; margin-bottom: 10px;
+      border-radius: 9px; padding: 7.5px 10px; margin-bottom: 10px;
     }
     .safe-note b { color: #fde68a; }
 
     .tp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
     .tp-btn {
       border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
-      border-radius: 8px; padding: 8px 4px; font-size: 12px; font-weight: 600;
+      border-radius: 8px; padding: 7.5px 4px; font-size: 11.5px; font-weight: 600;
     }
 
-    .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .tool-grid.three { grid-template-columns: repeat(3, 1fr); }
     .tool-btn {
       border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
-      border-radius: 9px; padding: 9.5px 8px; font-size: 12.5px; font-weight: 600;
+      border-radius: 9px; padding: 8.5px 6px; font-size: 12px; font-weight: 600;
     }
     .tool-btn.gold { border-color: var(--border-gold); color: #fff2cc; }
+    .tool-btn.danger { border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
+
+    .list-box {
+      max-height: 210px; overflow-y: auto; border: 1px solid rgba(56, 189, 248, 0.16);
+      border-radius: 8px; background: rgba(5, 12, 24, 0.65); padding: 6px;
+    }
+    .list-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 6px; border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+      font-size: 12px;
+    }
+    .list-item:last-child { border-bottom: none; }
+    .list-item label {
+      display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0;
+    }
+    .list-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .empty-hint {
+      text-align: center; color: var(--muted); font-size: 11.5px; padding: 12px 6px;
+    }
+
+    .report-strip {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
+      margin-bottom: 10px;
+    }
+    .rep-box {
+      background: var(--bg-card); border: 1px solid rgba(245, 196, 81, 0.2);
+      border-radius: 8px; padding: 5px 4px; text-align: center;
+    }
+    .rep-k { font-size: 10px; color: var(--muted); display: block; }
+    .rep-v { font-size: 12px; font-weight: 700; color: var(--gold); margin-top: 2px; display: block; }
+
+    .speed-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 6px; border-bottom: 1px dashed rgba(255, 255, 255, 0.06); font-size: 11.5px;
+    }
+    .speed-row:last-child { border-bottom: none; }
+    .speed-rank {
+      display: inline-block; min-width: 20px; text-align: center; border-radius: 5px;
+      background: rgba(245, 196, 81, 0.18); color: var(--gold); font-weight: 700;
+      padding: 1px 4px; font-size: 11px;
+    }
+
+    .tag-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: rgba(19, 37, 66, 0.9); border: 1px solid var(--border);
+      border-radius: 7px; padding: 4px 7px; font-size: 11px; margin: 3px 4px 0 0;
+    }
+    .tag-chip button {
+      border: none; background: transparent; color: var(--err); font-weight: 700;
+      padding: 0 2px; font-size: 12px;
+    }
 
     .log-box {
       background: #050c18; border: 1px solid var(--border); border-radius: 10px;
@@ -216,10 +326,10 @@
 
     .toast-bar {
       display: none;
-      margin: 8px 12px 0;
-      padding: 9px 12px;
+      margin: 7px 12px 0;
+      padding: 8px 11px;
       border-radius: 9px;
-      font-size: 12.5px;
+      font-size: 12px;
       line-height: 1.45;
       border: 1px solid rgba(52, 211, 153, 0.45);
       background: rgba(16, 185, 129, 0.16);
@@ -237,29 +347,13 @@
       background: rgba(239, 68, 68, 0.18);
       color: #fee2e2;
     }
-    .edition-strip {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-      padding: 8px 12px; background: rgba(7, 16, 31, 0.92);
-      border-bottom: 1px solid var(--border); flex-shrink: 0;
-    }
-    .ed-pill {
-      border: 1px solid var(--border); background: var(--bg-elev); color: var(--muted);
-      border-radius: 8px; padding: 6px 4px; font-size: 11px; font-weight: 700;
-      text-align: center; cursor: pointer; white-space: nowrap;
-    }
-    .ed-pill.active {
-      border-color: rgba(245, 196, 81, 0.72);
-      background: linear-gradient(135deg, rgba(245, 196, 81, 0.22) 0%, rgba(27, 77, 137, 0.45) 100%);
-      color: #fff6db;
-    }
-    .ed-pill:disabled { opacity: 0.45; cursor: not-allowed; }
   </style>
 </head>
 <body>
   <div class="app">
     <div class="header">
       <div class="title-wrap">
-        <span class="brand" id="brand-title">神绊双服助手 v1.1.22</span>
+        <span class="brand" id="brand-title">神绊双服助手 v2.0.0</span>
         <span class="badge" id="engine-badge">等待引擎</span>
       </div>
       <button class="btn-close" id="btn-close">收起</button>
@@ -287,10 +381,11 @@
     <div class="toast-bar" id="toast-bar"></div>
 
     <div class="tabs">
-      <button class="tab active" data-tab="daily">一键日常</button>
+      <button class="tab active" data-tab="daily">日常</button>
       <button class="tab" data-tab="raid">RAID</button>
-      <button class="tab" data-tab="extra">推图挖矿</button>
-      <button class="tab" data-tab="tools">快捷日志</button>
+      <button class="tab" data-tab="extra">推图</button>
+      <button class="tab" data-tab="advanced">进阶</button>
+      <button class="tab" data-tab="tools">工具</button>
     </div>
 
     <div class="content">
@@ -299,8 +394,12 @@
         <button class="primary-btn" id="btn-run-daily">一键执行选中日常</button>
 
         <div class="card">
-          <div class="card-title">日常项目勾选（零神绊石消耗）</div>
+          <div class="card-head">
+            <div class="card-title">日常项目勾选（右侧 ▶ 可单项点跑）</div>
+            <button type="button" class="mini-btn" id="btn-preview-equip-sale">预览狗粮</button>
+          </div>
           <div class="task-grid" id="daily-task-grid"></div>
+          <div id="equip-sale-preview-box" style="display:none;margin-top:8px;font-size:11.5px;color:#cbd5e1;background:rgba(5,12,24,0.65);border:1px solid var(--border);border-radius:8px;padding:7px 9px;"></div>
         </div>
 
         <div class="card">
@@ -310,31 +409,54 @@
             <input type="checkbox" id="opt-dailyUseApPotion" />
           </label>
           <label class="switch-row">
+            <span>优先使用限时 AP 药<span class="field-sub">默认开启，先消耗有期限的体力药</span></span>
+            <input type="checkbox" id="opt-dailyApLimitedOnly" />
+          </label>
+          <div class="field-row">
+            <span class="field-label">本次日常 AP 药累计上限（瓶）</span>
+            <input type="number" class="num-input" id="opt-maxApPotions" min="1" max="999" value="5" />
+          </div>
+          <div class="field-row">
+            <span class="field-label">仗魂锻霸目标属性<span class="field-sub">0 表示按默认轮换属性扫荡</span></span>
+            <select id="opt-growthAttr">
+              <option value="0">默认不限</option>
+              <option value="1">火属性</option>
+              <option value="2">水属性</option>
+              <option value="3">风属性</option>
+              <option value="4">土属性</option>
+              <option value="5">光属性</option>
+              <option value="6">暗属性</option>
+            </select>
+          </div>
+          <label class="switch-row">
             <span>活动每日关允许用扫荡券<span class="field-sub">开启后可扫荡 HARD EVENT BOSS 限次关</span></span>
             <input type="checkbox" id="opt-allowSkipTickets" />
           </label>
-          <div class="field-row">
-            <span class="field-label">本次日常 AP 药累计上限（瓶）<span class="field-sub">整轮日常最多消耗此瓶数，可自定义</span></span>
-            <input type="number" class="num-input" id="opt-maxApPotions" min="1" max="999" value="5" />
-          </div>
           <label class="switch-row">
-            <span>活动箱子出大奖即自动重置<span class="field-sub">默认关闭（仅抽空整箱才重置，防遗弃箱内神绊石/素材）</span></span>
+            <span>活动箱子出大奖即自动重置<span class="field-sub">默认关闭（仅抽空整箱才重置）</span></span>
             <input type="checkbox" id="opt-eventBoxAutoReset" />
           </label>
           <label class="switch-row">
-            <span>任务领奖时一并领取活动任务<span class="field-sub">默认关闭（防活动总任务 0/3、0/4 未同步；仅全组达标才领）</span></span>
+            <span>任务领奖时一并领取活动任务<span class="field-sub">默认关闭（防总任务未同步）</span></span>
             <input type="checkbox" id="opt-claimEventMissions" />
           </label>
         </div>
 
         <div class="safe-note">
-          <b>安全保护</b>：绝不消耗神绊石买体力/复活；狗粮清理仅卖 N+R（不动 SSR+）；礼物箱自动跳过体力防溢出。
+          <b>安全保护</b>：绝不消耗神绊石买体力/复活；狗粮清理仅卖未锁定/未装备 N+R（不动 SSR+）；礼物箱自动跳过体力防溢出。
         </div>
       </div>
 
       <!-- TAB 2: RAID -->
       <div class="pane" id="pane-raid">
         <button class="primary-btn" id="btn-run-raid">开始 RAID 自动挂机</button>
+
+        <div class="report-strip">
+          <div class="rep-box"><span class="rep-k">本次参战</span><span class="rep-v" id="rep-raid-battles">0</span></div>
+          <div class="rep-box"><span class="rep-k">已领结算</span><span class="rep-v" id="rep-raid-claims">0</span></div>
+          <div class="rep-box"><span class="rep-k">MVP/准MVP</span><span class="rep-v" id="rep-raid-mvp">0/0</span></div>
+          <div class="rep-box"><span class="rep-k">RP/AP药</span><span class="rep-v" id="rep-raid-potions">0/0</span></div>
+        </div>
 
         <div class="card">
           <div class="card-title">RAID 基础设置</div>
@@ -363,12 +485,25 @@
             </select>
           </div>
           <div class="field-row">
+            <span class="field-label">自发 Boss 属性<span class="field-sub">仅自发常驻 RAID 时生效</span></span>
+            <select id="opt-raidHostAttr">
+              <option value="0">不限属性</option>
+              <option value="1">火属性</option>
+              <option value="2">水属性</option>
+              <option value="3">风属性</option>
+              <option value="4">土属性</option>
+              <option value="5">光属性</option>
+              <option value="6">暗属性</option>
+            </select>
+          </div>
+          <div class="field-row">
             <span class="field-label">场次上限</span>
             <select id="opt-raidMaxBattles">
               <option value="10">10 场</option>
               <option value="20">20 场</option>
               <option value="50">50 场</option>
               <option value="100">100 场</option>
+              <option value="200">200 场</option>
             </select>
           </div>
           <div class="field-row">
@@ -381,7 +516,7 @@
             </select>
           </div>
           <div class="field-row">
-            <span class="field-label">出战编队策略<span class="field-sub">默认沿用该关上次使用的编队</span></span>
+            <span class="field-label">出战编队策略</span>
             <select id="opt-raidDeckStrategy">
               <option value="last">上次/默认编队（推荐）</option>
               <option value="counter">智能克制属性</option>
@@ -390,10 +525,21 @@
           </div>
           <div class="field-row" id="row-raidDeckId" style="display:none;">
             <span class="field-label">指定出战编队</span>
-            <select id="opt-raidDeckId" style="max-width:168px;">
-              <option value="0">默认主队</option>
+            <select id="opt-raidDeckId"><option value="0">默认主队</option></select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">好友助战属性</span>
+            <select id="opt-raidFriendAttr">
+              <option value="0">自动匹配主队</option>
+              <option value="1">火</option><option value="2">水</option>
+              <option value="3">风</option><option value="4">土</option>
+              <option value="5">光</option><option value="6">暗</option>
             </select>
           </div>
+          <label class="switch-row">
+            <span>遵循游戏内 Boss 筛选条件<span class="field-sub">保留游戏内已勾的指定 Boss 过滤</span></span>
+            <input type="checkbox" id="opt-raidFollowGameBossFilter" />
+          </label>
         </div>
 
         <div class="card">
@@ -410,33 +556,68 @@
         </div>
 
         <div class="card">
-          <div class="card-title">救援进房过滤（防进残血/满员车）</div>
+          <div class="card-head">
+            <div class="card-title">按 Boss 绑定专属队伍</div>
+            <button type="button" class="mini-btn" id="btn-scan-raid-bosses">刷新列表</button>
+          </div>
           <div class="field-row">
-            <span class="field-label">进房人数上限（低于 X 人）<span class="field-sub">填 0 表示不限；如填 5 仅进 0~4 人房</span></span>
+            <span class="field-label">选择 Boss</span>
+            <select id="sel-raid-boss"><option value="">请先刷新列表</option></select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">绑定编队</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <select id="sel-raid-boss-deck" style="min-width:105px;max-width:130px;"><option value="0">选择编队</option></select>
+              <button type="button" class="mini-btn gold" id="btn-bind-raid-boss">绑定</button>
+            </div>
+          </div>
+          <div id="raid-boss-bindings" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">救援进房过滤与停手保护</div>
+          <div class="field-row">
+            <span class="field-label">进房人数上限（低于 X 人）<span class="field-sub">0 不限；如填 5 仅进 0~4 人房</span></span>
             <input type="number" class="num-input" id="opt-raidMaxMembers" min="0" max="30" value="0" />
           </div>
           <div class="field-row">
-            <span class="field-label">最低 Boss 血量（高于 X%）<span class="field-sub">填 0 表示不限；如填 50 仅进 ≥50% 血量房</span></span>
+            <span class="field-label">最低 Boss 血量（高于 X%）<span class="field-sub">0 不限；如填 50 仅进 ≥50% 血量房</span></span>
             <input type="number" class="num-input" id="opt-raidMinHpPct" min="0" max="100" value="0" />
+          </div>
+          <div class="field-row">
+            <span class="field-label">最长挂机时长（分钟）<span class="field-sub">0 不限；超时自动安全停手</span></span>
+            <input type="number" class="num-input" id="opt-raidMaxDurationMin" min="0" max="720" value="0" />
+          </div>
+          <div class="field-row">
+            <span class="field-label">连续失败/全灭停手（场）<span class="field-sub">0 不限；如填 3 连败 3 场即停</span></span>
+            <input type="number" class="num-input" id="opt-raidMaxConsecutiveLosses" min="0" max="50" value="0" />
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">药水与求援（本次挂机全程累计上限，绝不碎石）</div>
+          <div class="card-title">药水与求援（本次挂机累计上限，绝不碎石）</div>
           <label class="switch-row">
             <span>自动吃 RP 药</span>
             <input type="checkbox" id="opt-raidUseBpPotion" />
           </label>
+          <label class="switch-row">
+            <span>优先吃限时 RP 药</span>
+            <input type="checkbox" id="opt-raidBpLimitedOnly" />
+          </label>
           <div class="field-row">
-            <span class="field-label">本次挂机 RP 药累计上限（瓶）<span class="field-sub">从开始到停止累计最多喝此瓶数，可自定义</span></span>
+            <span class="field-label">本次挂机 RP 药上限（瓶）</span>
             <input type="number" class="num-input" id="opt-raidMaxBpPotions" min="1" max="999" value="10" />
           </div>
           <label class="switch-row">
             <span>自发自动吃 AP 药</span>
             <input type="checkbox" id="opt-raidUseApPotion" />
           </label>
+          <label class="switch-row">
+            <span>优先吃限时 AP 药</span>
+            <input type="checkbox" id="opt-raidApLimitedOnly" />
+          </label>
           <div class="field-row">
-            <span class="field-label">本次挂机 AP 药累计上限（瓶）<span class="field-sub">从开始到停止累计最多喝此瓶数，可自定义</span></span>
+            <span class="field-label">本次挂机 AP 药上限（瓶）</span>
             <input type="number" class="num-input" id="opt-raidMaxApPotions" min="1" max="999" value="5" />
           </div>
           <label class="switch-row">
@@ -446,72 +627,378 @@
         </div>
       </div>
 
-      <!-- TAB 3: QUEST PUSH & STORY MINING -->
+      <!-- TAB 3: PUSH / WEAPON QUEST / MINING -->
       <div class="pane" id="pane-extra">
-        <div class="card">
-          <div class="card-title">自动推图（自动跳过剧情 · 败北安全停止）</div>
-          <div class="field-row">
-            <span class="field-label">推图目标</span>
-            <select id="opt-pushTarget">
-              <option value="main_normal">主线 NORMAL</option>
-              <option value="main_hard">主线 HARD</option>
-              <option value="event">当前活动关卡</option>
-            </select>
-          </div>
-          <div class="field-row">
-            <span class="field-label">本次推进上限</span>
-            <select id="opt-pushMaxStages">
-              <option value="10">10 场</option>
-              <option value="15">15 场</option>
-              <option value="30">30 场</option>
-              <option value="50">50 场</option>
-            </select>
-          </div>
-          <div class="field-row">
-            <span class="field-label">推图出战编队</span>
-            <select id="opt-pushDeckStrategy">
-              <option value="counter">智能克制属性</option>
-              <option value="last">上次/默认编队</option>
-              <option value="fixed">手动指定编队</option>
-            </select>
-          </div>
-          <div class="field-row" id="row-pushDeckId" style="display:none;">
-            <span class="field-label">指定推图编队</span>
-            <select id="opt-pushDeckId" style="max-width:168px;">
-              <option value="0">默认主队</option>
-            </select>
-          </div>
-          <label class="switch-row">
-            <span>体力不足自动吃 AP 药</span>
-            <input type="checkbox" id="opt-pushUseApPotion" />
-          </label>
-          <div class="field-row">
-            <span class="field-label">本次推图 AP 药累计上限（瓶）</span>
-            <input type="number" class="num-input" id="opt-pushMaxApPotions" min="1" max="999" value="10" />
-          </div>
-          <button class="primary-btn" id="btn-run-push" style="margin-top:8px;margin-bottom:0;">开始自动推图</button>
+        <div class="sub-tabs" data-sub-group="extra">
+          <button type="button" class="sub-tab active" data-sub="push">推图连刷</button>
+          <button type="button" class="sub-tab" data-sub="weapon">武器碎片</button>
+          <button type="button" class="sub-tab" data-sub="mining">剧情挖矿</button>
         </div>
 
-        <div class="card">
-          <div class="card-title">未读剧情挖矿（自动领神绊石）</div>
-          <div class="field-row">
-            <span class="field-label">当前可挖未读剧情</span>
-            <span class="field-label" id="st-unread" style="color:var(--gold);font-weight:700;">-</span>
+        <!-- SUB 3.1: QUEST PUSH & REPEAT -->
+        <div class="sub-pane active" id="sub-extra-push">
+          <div class="card">
+            <div class="card-title">自动推图 & 指定关卡 4/6 倍连刷</div>
+            <div class="field-row">
+              <span class="field-label">推图目标</span>
+              <select id="opt-pushTarget">
+                <option value="main_normal">主线 NORMAL</option>
+                <option value="main_hard">主线 HARD</option>
+                <option value="event">当前活动关卡</option>
+                <option value="repeat_stage">指定关卡连刷 (4/6x)</option>
+              </select>
+            </div>
+            <div id="row-repeat-stage" style="display:none;">
+              <div class="field-row">
+                <span class="field-label">选择连刷关卡</span>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <select id="opt-repeatStageId" style="min-width:110px;max-width:140px;"><option value="0">请先刷新关卡</option></select>
+                  <button type="button" class="mini-btn" id="btn-scan-repeat">刷新</button>
+                </div>
+              </div>
+              <div class="field-row">
+                <span class="field-label">单次执行倍率<span class="field-sub">AP 不足时自动降档</span></span>
+                <select id="opt-pushApBoostMult">
+                  <option value="6">6 倍单次执行</option>
+                  <option value="4">4 倍单次执行</option>
+                  <option value="1">1 倍常规</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-row">
+              <span class="field-label">本次推进/连刷上限</span>
+              <select id="opt-pushMaxStages">
+                <option value="5">5 场</option>
+                <option value="10">10 场</option>
+                <option value="15">15 场</option>
+                <option value="30">30 场</option>
+                <option value="50">50 场</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">出战编队</span>
+              <select id="opt-pushDeckStrategy">
+                <option value="counter">智能克制属性</option>
+                <option value="last">上次/默认编队</option>
+                <option value="fixed">手动指定编队</option>
+              </select>
+            </div>
+            <div class="field-row" id="row-pushDeckId" style="display:none;">
+              <span class="field-label">指定编队</span>
+              <select id="opt-pushDeckId"><option value="0">默认主队</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">好友助战属性</span>
+              <select id="opt-pushFriendAttr">
+                <option value="0">自动匹配主队</option>
+                <option value="1">火</option><option value="2">水</option>
+                <option value="3">风</option><option value="4">土</option>
+                <option value="5">光</option><option value="6">暗</option>
+              </select>
+            </div>
+            <label class="switch-row">
+              <span>体力不足自动吃 AP 药</span>
+              <input type="checkbox" id="opt-pushUseApPotion" />
+            </label>
+            <label class="switch-row">
+              <span>优先吃限时 AP 药</span>
+              <input type="checkbox" id="opt-pushApLimitedOnly" />
+            </label>
+            <div class="field-row">
+              <span class="field-label">本次 AP 药上限（瓶）</span>
+              <input type="number" class="num-input" id="opt-pushMaxApPotions" min="1" max="999" value="10" />
+            </div>
+            <button class="primary-btn" id="btn-run-push" style="margin-top:8px;margin-bottom:0;">开始自动推图 / 连刷</button>
           </div>
-          <div class="field-row">
-            <span class="field-label">单次挖取上限</span>
-            <select id="opt-miningLimit">
-              <option value="15">15 篇</option>
-              <option value="25">25 篇</option>
-              <option value="50">50 篇</option>
-              <option value="100">100 篇</option>
-            </select>
+        </div>
+
+        <!-- SUB 3.2: WEAPON QUESTS (v1.1.25 sync) -->
+        <div class="sub-pane" id="sub-extra-weapon">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">武器碎片本（支持普通打关免扫荡券）</div>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="mini-btn" id="btn-wq-scan">刷新</button>
+                <button type="button" class="mini-btn" id="btn-wq-select-all">全选</button>
+              </div>
+            </div>
+            <div class="pill-group" id="wq-mode-group" style="margin-bottom:8px;">
+              <button type="button" class="pill on" data-wq-mode="farm">扫荡碎片</button>
+              <button type="button" class="pill" data-wq-mode="battle">普通打关(免券)</button>
+              <button type="button" class="pill" data-wq-mode="first">首通拿石</button>
+            </div>
+            <div class="field-row" id="row-wq-mult" style="display:none;">
+              <span class="field-label">单次执行倍率<span class="field-sub">普通打关不消耗扫荡券，AP不足自动降档</span></span>
+              <select id="opt-wqMult">
+                <option value="6">6 倍</option>
+                <option value="4">4 倍</option>
+                <option value="1">1 倍</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">单次执行上限（次/场）</span>
+              <input type="number" class="num-input" id="opt-wqMaxRuns" min="1" max="200" value="10" />
+            </div>
+            <label class="switch-row" id="row-wq-tickets">
+              <span>允许消耗扫荡券</span>
+              <input type="checkbox" id="opt-wqAllowTickets" />
+            </label>
+            <label class="switch-row">
+              <span>AP 不足自动吃 AP 药</span>
+              <input type="checkbox" id="opt-wqUseApPotion" />
+            </label>
+            <div class="field-row">
+              <span class="field-label">AP 药上限（瓶）</span>
+              <input type="number" class="num-input" id="opt-wqMaxApPotions" min="1" max="999" value="5" />
+            </div>
+            <div class="list-box" id="wq-list" style="margin-top:8px;">
+              <div class="empty-hint">点击右上角「刷新」读取角色武器碎片进度</div>
+            </div>
+            <button class="primary-btn" id="btn-run-wq" style="margin-top:9px;margin-bottom:0;">执行武器碎片任务</button>
           </div>
-          <button class="primary-btn secondary" id="btn-run-mining" style="margin-top:8px;">一键挖未读剧情领石</button>
+        </div>
+
+        <!-- SUB 3.3: STORY MINING -->
+        <div class="sub-pane" id="sub-extra-mining">
+          <div class="card">
+            <div class="card-title">未读剧情挖矿（自动领神绊石）</div>
+            <div class="field-row">
+              <span class="field-label">当前可挖未读剧情</span>
+              <span class="field-label" id="st-unread" style="color:var(--gold);font-weight:700;">-</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">单次挖取上限</span>
+              <select id="opt-miningLimit">
+                <option value="15">15 篇</option>
+                <option value="25">25 篇</option>
+                <option value="50">50 篇</option>
+                <option value="100">100 篇</option>
+              </select>
+            </div>
+            <div style="margin-top:6px;">
+              <span class="field-label">挖取分类（多选）</span>
+              <div class="pill-group" id="mining-cat-group">
+                <button type="button" class="pill on" data-mcat="character">魂友</button>
+                <button type="button" class="pill on" data-mcat="summon">神器</button>
+                <button type="button" class="pill on" data-mcat="main">主线</button>
+                <button type="button" class="pill on" data-mcat="side">支线</button>
+                <button type="button" class="pill on" data-mcat="event">活动</button>
+              </div>
+            </div>
+            <button class="primary-btn secondary" id="btn-run-mining" style="margin-top:10px;">一键挖未读剧情领石</button>
+          </div>
         </div>
       </div>
 
-      <!-- TAB 4: SHORTCUTS & LOGS -->
+      <!-- TAB 4: ADVANCED (SCORE ATTACK / RING FORGE / DECK & PARTY SPEED) -->
+      <div class="pane" id="pane-advanced">
+        <div class="sub-tabs" data-sub-group="advanced">
+          <button type="button" class="sub-tab active" data-sub="sa">武斗会</button>
+          <button type="button" class="sub-tab" data-sub="ring">戒指洗练</button>
+          <button type="button" class="sub-tab" data-sub="deck">编队排速</button>
+        </div>
+
+        <!-- SUB 4.1: SCORE ATTACK -->
+        <div class="sub-pane active" id="sub-advanced-sa">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">武斗会 / 积分战</div>
+              <button type="button" class="mini-btn" id="btn-sa-scan">刷新</button>
+            </div>
+            <div class="field-row">
+              <span class="field-label">当前活动</span>
+              <select id="sel-sa-event"><option value="0">请先刷新</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">目标关卡</span>
+              <select id="sel-sa-stage"><option value="0">请先选择活动</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">剩余次数 / 状态</span>
+              <span class="field-label" id="st-sa-info" style="color:var(--gold);">-</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">挑战上限（场）</span>
+              <input type="number" class="num-input" id="opt-saMaxBattles" min="1" max="30" value="5" />
+            </div>
+            <div class="field-row">
+              <span class="field-label">出战编队策略</span>
+              <select id="opt-saDeckStrategy">
+                <option value="last">沿用上次编队</option>
+                <option value="counter">智能克制</option>
+                <option value="fixed">指定编队</option>
+              </select>
+            </div>
+            <div class="field-row" id="row-saDeckId" style="display:none;">
+              <span class="field-label">指定武斗会编队</span>
+              <select id="opt-saDeckId"><option value="0">默认主队</option></select>
+            </div>
+            <div id="sa-orders-wrap" style="display:none;margin-top:8px;">
+              <div class="card-head">
+                <span class="field-label">个人武斗会词条（Order）</span>
+                <div style="display:flex;gap:5px;">
+                  <button type="button" class="mini-btn" id="btn-sa-order-all">全选</button>
+                  <button type="button" class="mini-btn" id="btn-sa-order-clear">清空</button>
+                </div>
+              </div>
+              <div class="pill-group" id="sa-order-pills"></div>
+            </div>
+            <div class="tool-grid" style="margin-top:10px;">
+              <button type="button" class="tool-btn gold" id="btn-sa-run">开始自动挑战</button>
+              <button type="button" class="tool-btn" id="btn-sa-skip">一键扫荡高分</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB 4.2: RING FORGE -->
+        <div class="sub-pane" id="sub-advanced-ring">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">魂友 / 神器批量洗练</div>
+              <button type="button" class="mini-btn" id="btn-ring-scan">刷新数据</button>
+            </div>
+            <div class="field-row">
+              <span class="field-label">洗练对象</span>
+              <select id="opt-ringUnitType">
+                <option value="character">魂友洗练</option>
+                <option value="summon">神器洗练</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">洗练书</span>
+              <select id="sel-ring-book"><option value="">请先刷新数据</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">每批抽数 / 最大抽数</span>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <select id="opt-ringBatchSize" style="min-width:68px;width:72px;">
+                  <option value="10">10抽</option>
+                  <option value="50">50抽</option>
+                  <option value="100">100抽</option>
+                </select>
+                <input type="number" class="num-input" id="opt-ringMaxDraws" min="1" max="9999" value="100" style="width:74px;" />
+              </div>
+            </div>
+            <div class="field-row">
+              <span class="field-label">命中品质停手</span>
+              <select id="opt-ringStopMinRank">
+                <option value="0">不按品质停</option>
+                <option value="3">Rank 3 及以上</option>
+                <option value="4">Rank 4 及以上</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">关键词停手<span class="field-sub">逗号分隔，如：攻撃,会心</span></span>
+              <input type="text" class="text-input" id="opt-ringStopKeyword" placeholder="留空不限" />
+            </div>
+            <div class="field-row">
+              <span class="field-label">匹配模式 / 最低数值</span>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <select id="opt-ringStopMatchMode" style="min-width:68px;width:74px;">
+                  <option value="any">任一</option>
+                  <option value="all">全部</option>
+                </select>
+                <input type="number" class="num-input" id="opt-ringStopMinValue" min="0" max="999" value="0" style="width:68px;" />
+              </div>
+            </div>
+            <button class="primary-btn" id="btn-ring-draw" style="margin-top:8px;margin-bottom:0;">开始批量洗练</button>
+          </div>
+
+          <div class="card">
+            <div class="card-title">一键安装词条到槽位</div>
+            <div class="field-row">
+              <span class="field-label">目标单位</span>
+              <select id="sel-ring-unit"><option value="0">请先刷新洗练数据</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">目标槽位</span>
+              <select id="sel-ring-slot"><option value="0">请先选择单位</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">待装词条</span>
+              <select id="sel-ring-ability"><option value="0">请先刷新洗练数据</option></select>
+            </div>
+            <button class="primary-btn secondary" id="btn-ring-install" style="margin-top:8px;">安装选中词条</button>
+          </div>
+        </div>
+
+        <!-- SUB 4.3: DECK & PARTY SPEED -->
+        <div class="sub-pane" id="sub-advanced-deck">
+          <div class="card">
+            <div class="card-title">智能配队与编队管理（破坏性操作自动快照）</div>
+            <div class="field-row">
+              <span class="field-label">目标编队<span class="field-sub">六属性队从该槽起连续存 6 队</span></span>
+              <select id="opt-deckStartId"><option value="0">默认（G1-部队1）</option></select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">物理/魔法倾向</span>
+              <select id="opt-deckDamageType">
+                <option value="auto">默认（综合最强）</option>
+                <option value="physical">物理优先</option>
+                <option value="magic">魔法优先</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="field-label">单队目标属性</span>
+              <select id="opt-deckAttr">
+                <option value="0">不限属性</option>
+                <option value="1">火</option><option value="2">水</option>
+                <option value="3">风</option><option value="4">土</option>
+                <option value="5">光</option><option value="6">暗</option>
+              </select>
+            </div>
+            <label class="switch-row">
+              <span>一键升级同时升魂友能力<span class="field-sub">默认关闭，避免消耗稀缺能力素材</span></span>
+              <input type="checkbox" id="opt-upgradeCharAbilities" />
+            </label>
+            <div class="tool-grid" style="margin-top:6px;">
+              <button class="tool-btn gold" id="btn-deck-single">单队智能配队</button>
+              <button class="tool-btn gold" id="btn-deck-six">一键六属性配队</button>
+              <button class="tool-btn gold" id="btn-deck-event">组建活动加成队</button>
+              <button class="tool-btn gold" id="btn-deck-upgrade">一键升级编队</button>
+              <button class="tool-btn" id="btn-deck-equips">仅配最优武器</button>
+              <button class="tool-btn" id="btn-deck-clear-equips">仅卸下武器</button>
+              <button class="tool-btn danger" id="btn-deck-clear-all" style="grid-column:span 2;">清空整个目标编队</button>
+            </div>
+            <div class="field-row" style="margin-top:8px;">
+              <span class="field-label">复制到编队</span>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <select id="sel-deck-copy-target" style="min-width:100px;max-width:128px;"><option value="0">选目标槽</option></select>
+                <button type="button" class="mini-btn" id="btn-deck-copy">复制覆盖</button>
+              </div>
+            </div>
+            <div class="field-row">
+              <span class="field-label">修改队名</span>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <input type="text" class="text-input" id="inp-deck-rename" maxlength="12" placeholder="最多12字" style="min-width:95px;width:110px;" />
+                <button type="button" class="mini-btn" id="btn-deck-rename">改名</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">最近编队自动快照（可一键还原）</div>
+              <button type="button" class="mini-btn" id="btn-clear-snapshots">清空</button>
+            </div>
+            <div class="list-box" id="deck-snapshot-list" style="max-height:130px;">
+              <div class="empty-hint">执行配队/清空/复制覆盖前将自动保存快照</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">队伍属性与行动排速</div>
+              <button type="button" class="mini-btn gold" id="btn-party-refresh">刷新排速</button>
+            </div>
+            <div id="party-status-box" class="list-box" style="max-height:220px;">
+              <div class="empty-hint">点击「刷新排速」查看所选编队全员 ATK / MATK / SPD 与行动顺位</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 5: TOOLS & LOGS -->
       <div class="pane" id="pane-tools">
         <div class="card">
           <div class="card-title">场景快捷直达</div>
@@ -529,8 +1016,8 @@
 
         <div class="card">
           <div class="card-title">懒人辅助（一键生效）</div>
-          <label class="switch-row" style="display:none;">
-            <span>游戏界面离线中文汉化<span class="field-sub">使用内置官译词库，零网络与 API 开销</span></span>
+          <label class="switch-row" id="row-cnPatchEnabled" style="display:none;">
+            <span>日服界面离线中文汉化<span class="field-sub">使用内置官译词库，零网络与 API 开销（仅日服生效）</span></span>
             <input type="checkbox" id="opt-cnPatchEnabled" />
           </label>
           <label class="switch-row">
@@ -541,48 +1028,22 @@
             <span>挂机时保持屏幕常亮<span class="field-sub">防止锁屏暂停自动化脚本</span></span>
             <input type="checkbox" id="opt-keepScreenOn" />
           </label>
-          <div class="field-row" style="margin-top:4px;">
-            <span class="field-label">配队保存位置<span class="field-sub">六属性队从该槽起连续存 6 队</span></span>
-            <select id="opt-deckStartId" style="max-width:158px;">
-              <option value="0">默认（G1-部队1）</option>
-            </select>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">活动与卡池日程速查</div>
+            <button type="button" class="mini-btn" id="btn-scan-schedule">刷新日程</button>
           </div>
-          <div class="field-row">
-            <span class="field-label">配队物理/魔法倾向<span class="field-sub">一键配队优先选物理或魔法魂友与武器</span></span>
-            <select id="opt-deckDamageType" style="max-width:158px;">
-              <option value="auto">默认（综合最强）</option>
-              <option value="physical">物理优先</option>
-              <option value="magic">魔法优先</option>
-            </select>
-          </div>
-          <div class="field-row">
-            <span class="field-label">单队目标属性<span class="field-sub">仅「单队智能配队」生效</span></span>
-            <select id="opt-deckAttr" style="max-width:158px;">
-              <option value="0">不限属性</option>
-              <option value="1">火属性</option>
-              <option value="2">水属性</option>
-              <option value="3">风属性</option>
-              <option value="4">土属性</option>
-              <option value="5">光属性</option>
-              <option value="6">暗属性</option>
-            </select>
-          </div>
-          <label class="switch-row" style="margin-top:4px;">
-            <span>一键升级同时升魂友能力<span class="field-sub">默认关闭，避免静默消耗稀缺能力素材</span></span>
-            <input type="checkbox" id="opt-upgradeCharAbilities" />
-          </label>
-          <div class="tool-grid" style="margin-top:8px;">
-            <button class="tool-btn gold" id="btn-deck-single">单队智能配队</button>
-            <button class="tool-btn gold" id="btn-deck-six">一键六属性配队</button>
-            <button class="tool-btn gold" id="btn-deck-event">组建活动加成队</button>
-            <button class="tool-btn gold" id="btn-deck-upgrade">一键升级所选编队</button>
+          <div id="schedule-box" class="list-box" style="max-height:170px;">
+            <div class="empty-hint">点击「刷新日程」查看进行中/即将开放的活动与卡池</div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-title">区服站点、版本与热更新</div>
           <div class="field-row">
-            <span class="field-label">当前区服入口<span class="field-sub">日服与台服登录态独立保留，随时一键切换</span></span>
+            <span class="field-label">当前区服入口<span class="field-sub">日服与台服登录态独立保留</span></span>
             <select id="opt-siteEdition">
               <option value="tw_com">台服主站 (ero-labs.com)</option>
               <option value="tw_cloud">台服镜像 (ero-labs.cloud)</option>
@@ -592,14 +1053,14 @@
           </div>
           <div class="field-row">
             <span class="field-label">当前运行版本<span class="field-sub" id="rt-mode">内置版本</span></span>
-            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v1.1.22</span>
+            <span class="field-label" id="rt-version" style="color:var(--gold);font-weight:700;">v2.0.0</span>
           </div>
           <div class="tool-grid" style="margin-top:8px;margin-bottom:8px;">
             <button class="tool-btn gold" id="btn-hot-update">检查并热更新</button>
             <button class="tool-btn" id="btn-hot-rollback">回退内置版</button>
           </div>
           <div class="safe-note" id="login-tip-note" style="margin-bottom:8px;">
-            <b>双服提示</b>：台服推荐使用 <b>EROLABS 账号邮箱 + 密码</b>登录，日服使用 <b>DMM/FANZA</b> 登录；两服 Cookie 按域名隔离互不覆盖，台服暂未实装的日服功能将自动安全跳过。
+            <b>双服提示</b>：台服推荐用 <b>EROLABS 邮箱 + 密码</b>登录，日服使用 <b>DMM/FANZA</b> 登录；两服 Cookie 按域名隔离互不覆盖。
           </div>
           <div class="tool-grid">
             <button class="tool-btn" id="btn-reload">刷新游戏页面</button>
@@ -670,48 +1131,207 @@
       },
       options: {
         dailyUseApPotion: false,
+        dailyApLimitedOnly: true,
         allowSkipTickets: false,
         maxApPotions: 5,
+        growthAttr: 0,
         eventBoxAutoReset: false,
         claimEventMissions: false,
         upgradeCharAbilities: false,
         raidCategory: 'auto',
         raidMode: 'rescue',
         raidRescueSource: 'all',
+        raidHostAttr: 0,
+        raidFriendAttr: 0,
+        raidFollowGameBossFilter: true,
+        raidBossDecks: {},
+        raidMaxEntryCount: 0,
+        raidMinBossHpPct: 0,
         raidMaxMembers: 0,
         raidMinHpPct: 0,
+        raidMaxDurationMin: 0,
+        raidMaxConsecutiveLosses: 0,
         raidMaxBattles: 20,
         raidSwitchTurn: 0,
         raidDeckStrategy: 'last',
         raidDeckId: 0,
         raidDifficulties: [20, 30, 40, 41, 50, 60],
         raidUseBpPotion: true,
+        raidBpLimitedOnly: true,
         raidMaxBpPotions: 10,
         raidUseApPotion: true,
+        raidApLimitedOnly: true,
         raidMaxApPotions: 5,
         raidAutoRescue: true,
         pushTarget: 'main_normal',
+        repeatStageId: 0,
+        repeatStageSource: 'event',
+        pushApBoostMult: 6,
         pushMaxStages: 15,
         pushDeckStrategy: 'counter',
         pushDeckId: 0,
+        pushFriendAttr: 0,
         pushUseApPotion: true,
+        pushApLimitedOnly: true,
         pushMaxApPotions: 10,
+        wqMode: 'farm',
+        wqMult: 6,
+        wqMaxRuns: 10,
+        wqAllowTickets: false,
+        wqUseApPotion: false,
+        wqMaxApPotions: 5,
         miningLimit: 25,
+        miningCategories: ['character', 'summon', 'main', 'side', 'event'],
+        saMaxBattles: 5,
+        saDeckStrategy: 'last',
+        saDeckId: 0,
+        ringUnitType: 'character',
+        ringBatchSize: 50,
+        ringMaxDraws: 100,
+        ringStopMinRank: 0,
+        ringStopKeyword: '',
+        ringStopMatchMode: 'any',
+        ringStopMinValue: 0,
         deckStartId: 0,
         deckDamageType: 'auto',
         deckAttr: 0,
       },
+      deckSnapshots: [],
       keepScreenOn: true,
       cnPatchEnabled: false,
       powerSaverMode: false,
       siteEdition: 'tw_com',
     };
 
-    let runningState = { active: false, mode: null, progressText: '', taskStatuses: {} };
+    let runningState = { active: false, stopping: false, mode: null, progressText: '', taskStatuses: {} };
     let latestCapabilities = null;
+    let latestDecks = [];
+    let latestAccountFingerprint = '';
     let logs = [];
 
+    // Cached dynamic module payloads
+    let repeatStagesCache = [];
+    let weaponOverviewCache = null;
+    let selectedWeaponKeys = new Set();
+    let raidBossCatalogCache = [];
+    let scoreAttackCache = null;
+    let ringOverviewCache = null;
+    const MUTATING_ACTIONS = new Set([
+      'runDaily', 'runSingleDaily', 'runRaid', 'runPush', 'runWeaponQuest', 'runMining',
+      'runScoreAttack', 'saSkip', 'saToggleOrder', 'runRingDraw', 'installRingAbility',
+      'deckSingle', 'deckSixAttrs', 'deckEventBoost', 'deckUpgradeMain', 'deckEquipsOnly',
+      'deckClearEquips', 'deckClearAll', 'deckCopy', 'deckRename', 'deckRestoreSnapshot',
+    ]);
+    let lastMutatingCmdAt = 0;
+
     function $(id) { return document.getElementById(id); }
+
+    function currentRegionGroup() {
+      return normalizeEditionId(config.siteEdition).startsWith('jp_') ? 'jp' : 'tw';
+    }
+
+    function safeNum(v, fallback = 0) {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fallback;
+    }
+
+    function safeLogLevel(lvl) {
+      return ['info', 'success', 'warn', 'error', 'skip'].includes(lvl) ? lvl : 'info';
+    }
+
+    function escHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function buildRunConfig(extraOptions) {
+      const safeOpts = { ...config.options, ...(extraOptions || {}) };
+      delete safeOpts.raidBossDecksByRegion;
+      return {
+        tasks: { ...config.tasks },
+        options: safeOpts,
+        siteEdition: config.siteEdition,
+      };
+    }
+
+    function resetDeckSelectsToDefault() {
+      const defaults = [
+        { id: 'opt-deckStartId', label: '默认（G1-部队1）' },
+        { id: 'opt-raidDeckId', label: '默认主队' },
+        { id: 'opt-pushDeckId', label: '默认主队' },
+        { id: 'opt-saDeckId', label: '默认主队' },
+        { id: 'sel-raid-boss-deck', label: '选择编队' },
+        { id: 'sel-deck-copy-target', label: '选目标槽' },
+      ];
+      for (const d of defaults) {
+        const el = $(d.id);
+        if (el) {
+          el.innerHTML = `<option value="0">${d.label}</option>`;
+          el.value = '0';
+        }
+      }
+    }
+
+    function clearTransientCaches() {
+      repeatStagesCache = [];
+      weaponOverviewCache = null;
+      selectedWeaponKeys.clear();
+      raidBossCatalogCache = [];
+      scoreAttackCache = null;
+      ringOverviewCache = null;
+      latestDecks = [];
+      lastDeckSig = '';
+      latestCapabilities = null;
+
+      // Close any pending confirm modal from previous region/account
+      pendingConfirmAction = null;
+      if ($('confirm-modal')) $('confirm-modal').style.display = 'none';
+      if (typeof disarmClearSnapshots === 'function') disarmClearSnapshots();
+
+      // Clear stale selected deck & stage IDs so old region/account targets can NEVER be submitted
+      config.options.deckStartId = 0;
+      config.options.raidDeckId = 0;
+      config.options.pushDeckId = 0;
+      config.options.saDeckId = 0;
+      config.options.repeatStageId = 0;
+      config.options.repeatStageSource = 'event';
+      resetDeckSelectsToDefault();
+      saveConfig();
+
+      $('opt-repeatStageId').innerHTML = '<option value="0">请先刷新关卡</option>';
+      $('opt-repeatStageId').value = '0';
+      $('wq-list').innerHTML = '<div class="empty-hint">点击右上角「刷新」读取角色武器碎片进度</div>';
+      $('sel-raid-boss').innerHTML = '<option value="">请先刷新列表</option>';
+      $('sel-sa-event').innerHTML = '<option value="0">请先刷新</option>';
+      $('sel-sa-stage').innerHTML = '<option value="0">请先选择活动</option>';
+      $('st-sa-info').textContent = '-';
+      $('sa-orders-wrap').style.display = 'none';
+      $('sel-ring-book').innerHTML = '<option value="">请先刷新数据</option>';
+      $('sel-ring-unit').innerHTML = '<option value="0">请先刷新洗练数据</option>';
+      $('sel-ring-slot').innerHTML = '<option value="0">请先选择单位</option>';
+      $('sel-ring-ability').innerHTML = '<option value="0">请先刷新洗练数据</option>';
+      $('party-status-box').innerHTML = '<div class="empty-hint">点击「刷新排速」查看所选编队全员 ATK / MATK / SPD 与行动顺位</div>';
+      $('schedule-box').innerHTML = '<div class="empty-hint">点击「刷新日程」查看进行中/即将开放的活动与卡池</div>';
+      $('equip-sale-preview-box').style.display = 'none';
+      renderRaidBossBindings();
+      renderDeckSnapshots();
+      renderDailyTasks();
+    }
+
+    function getRegionRaidBossDecks() {
+      const rg = currentRegionGroup();
+      if (!config.options.raidBossDecksByRegion || typeof config.options.raidBossDecksByRegion !== 'object') {
+        config.options.raidBossDecksByRegion = { tw: {}, jp: {} };
+      }
+      if (!config.options.raidBossDecksByRegion[rg] || typeof config.options.raidBossDecksByRegion[rg] !== 'object') {
+        config.options.raidBossDecksByRegion[rg] = {};
+      }
+      return config.options.raidBossDecksByRegion[rg];
+    }
 
     function saveConfig() {
       try {
@@ -721,6 +1341,11 @@
     }
 
     function sendCommand(action, extra) {
+      if (MUTATING_ACTIONS.has(action)) {
+        const now = Date.now();
+        if (now - lastMutatingCmdAt < 400) return;
+        lastMutatingCmdAt = now;
+      }
       try {
         const b = bridge();
         if (b && b.sendCommand) b.sendCommand(JSON.stringify({ action, ...(extra || {}) }));
@@ -730,13 +1355,15 @@
     function renderDailyTasks() {
       const grid = $('daily-task-grid');
       grid.innerHTML = '';
+      const busy = Boolean(runningState.active);
       for (const [key, label] of DAILY_ITEMS) {
         const st = (runningState.taskStatuses && runningState.taskStatuses[key]) || '';
         const cap = latestCapabilities && latestCapabilities[key];
         const unsupported = Boolean(cap && cap.supported === false);
-        const item = document.createElement('label');
+        const item = document.createElement('div');
         item.className = 'check-item ' + st + (unsupported ? ' unsupported' : '');
         if (unsupported && cap.reason) item.title = cap.reason;
+
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.checked = unsupported ? false : Boolean(config.tasks[key]);
@@ -745,15 +1372,43 @@
           config.tasks[key] = cb.checked;
           saveConfig();
         });
+
         const span = document.createElement('span');
+        span.className = 'task-name';
         span.textContent = label;
+        span.addEventListener('click', () => {
+          if (unsupported) return;
+          cb.checked = !cb.checked;
+          config.tasks[key] = cb.checked;
+          saveConfig();
+        });
+
         item.appendChild(cb);
         item.appendChild(span);
+
         if (unsupported) {
           const tag = document.createElement('span');
           tag.className = 'cap-tag';
           tag.textContent = '未实装';
           item.appendChild(tag);
+        } else {
+          const runBtn = document.createElement('button');
+          runBtn.type = 'button';
+          runBtn.className = 'single-run-btn';
+          runBtn.textContent = '▶';
+          runBtn.title = `单项执行：${label}`;
+          runBtn.disabled = busy;
+          runBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (key === 'equipSale') {
+              openConfirmModal('确认单项清理狗粮武器？', '将出售未锁定、未装备、未强化的 N+R 武器（不动 SSR+），确认继续吗？', () => {
+                sendCommand('runSingleDaily', { taskKey: key, config: buildRunConfig() });
+              });
+              return;
+            }
+            sendCommand('runSingleDaily', { taskKey: key, config: buildRunConfig() });
+          });
+          item.appendChild(runBtn);
         }
         grid.appendChild(item);
       }
@@ -777,41 +1432,374 @@
       if (loginBtn) {
         loginBtn.textContent = isJp ? '打开 DMM/FANZA 登录页' : '打开 EROLABS 登录页';
       }
+      const cnRow = $('row-cnPatchEnabled');
+      if (cnRow) {
+        cnRow.style.display = isJp ? 'flex' : 'none';
+      }
       for (const btn of document.querySelectorAll('#edition-strip .ed-pill')) {
         btn.classList.toggle('active', btn.dataset.ed === ed);
       }
     }
 
+    function renderRaidBossBindings() {
+      const box = $('raid-boss-bindings');
+      if (!box) return;
+      const map = getRegionRaidBossDecks();
+      const entries = Object.entries(map).filter(([, v]) => Number(v) > 0);
+      if (!entries.length) {
+        box.innerHTML = '<div style="font-size:11px;color:var(--muted);">暂无专属队伍绑定（将按上方默认策略出战）</div>';
+        return;
+      }
+      box.innerHTML = entries
+        .map(([k, deckId]) => {
+          const d = latestDecks.find((x) => Number(x.id) === Number(deckId));
+          const deckLabel = d ? d.name || `#${safeNum(deckId)}` : `部队#${safeNum(deckId)}`;
+          return `<span class="tag-chip">${escHtml(k)} → ${escHtml(deckLabel)}<button type="button" data-unbind-boss="${escHtml(k)}">×</button></span>`;
+        })
+        .join('');
+      for (const btn of box.querySelectorAll('[data-unbind-boss]')) {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-unbind-boss');
+          if (key && map[key] !== undefined) {
+            delete map[key];
+            saveConfig();
+            renderRaidBossBindings();
+          }
+        });
+      }
+    }
+
+    function renderWeaponQuestList() {
+      const box = $('wq-list');
+      if (!box) return;
+      const ov = weaponOverviewCache;
+      if (!ov || !Array.isArray(ov.areas) || ov.areas.length === 0) {
+        box.innerHTML = '<div class="empty-hint">暂无可刷武器碎片关卡，请点击「刷新」</div>';
+        return;
+      }
+      box.innerHTML = '';
+      for (const area of ov.areas) {
+        const key = `${area.areaId}:${area.unitId}:${area.equipmentId}`;
+        const remainSum = (area.stages || []).reduce((acc, s) => acc + (Number(s.remainCount) || 0), 0);
+        const clearedCount = (area.stages || []).filter((s) => s.cleared).length;
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        const label = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = selectedWeaponKeys.has(key);
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedWeaponKeys.add(key);
+          else selectedWeaponKeys.delete(key);
+        });
+        const text = document.createElement('span');
+        text.style.overflow = 'hidden';
+        text.style.textOverflow = 'ellipsis';
+        text.style.whiteSpace = 'nowrap';
+        text.textContent = `[${area.attr || '无'}] ${area.name || area.areaName}${area.weaponName ? ' · ' + area.weaponName : ''}`;
+        label.appendChild(cb);
+        label.appendChild(text);
+
+        const meta = document.createElement('span');
+        meta.className = 'list-meta';
+        const exTag = area.exchanged ? '已换 ' : '';
+        meta.textContent = `${exTag}碎片${area.count || 0} · 剩${remainSum}次(${clearedCount}/${(area.stages || []).length}通)`;
+        row.appendChild(label);
+        row.appendChild(meta);
+        box.appendChild(row);
+      }
+    }
+
+    function isValidSnapshotPreset(preset) {
+      return Boolean(preset && typeof preset === 'object' && (Array.isArray(preset.characters) || Array.isArray(preset.summons)));
+    }
+
+    function renderDeckSnapshots() {
+      const box = $('deck-snapshot-list');
+      if (!box) return;
+      const rg = currentRegionGroup();
+      // Strictly require confirmed account identity before showing any snapshots
+      if (!latestAccountFingerprint) {
+        box.innerHTML = '<div class="empty-hint">等待游戏账号身份同步后显示本账号快照</div>';
+        return;
+      }
+      const allList = Array.isArray(config.deckSnapshots) ? config.deckSnapshots : [];
+      const list = allList.filter((s) => {
+        if (!s || !s.preset) return false;
+        if (s.regionGroup !== rg) return false;
+        if (s.accountFingerprint !== latestAccountFingerprint) return false;
+        return true;
+      });
+      if (!list.length) {
+        box.innerHTML = '<div class="empty-hint">执行配队/清空/复制覆盖前将自动保存快照（按区服账号隔离）</div>';
+        return;
+      }
+      box.innerHTML = '';
+      for (const snap of list.slice(0, 12)) {
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        const dt = new Date(snap.savedAt || Date.now());
+        const tm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+        const valid = isValidSnapshotPreset(snap.preset);
+        const info = document.createElement('span');
+        info.style.flex = '1';
+        info.textContent = `[${tm}] ${snap.slotLabel || '编队'} · ${snap.reason || '自动备份'}${valid ? '' : '（旧版空快照·不可还原）'}`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mini-btn gold';
+        btn.textContent = valid ? '还原' : '无效';
+        btn.disabled = !valid || Boolean(runningState.active);
+        btn.addEventListener('click', () => {
+          if (!valid) return;
+          openConfirmModal('确认还原编队快照？', `将把「${snap.slotLabel}」还原至 [${tm}] ${snap.reason} 时的角色/神器/武器配置，确认继续吗？`, () => {
+            sendCommand('deckRestoreSnapshot', {
+              options: {
+                deckId: snap.deckId,
+                preset: snap.preset,
+                regionGroup: snap.regionGroup || rg,
+                accountFingerprint: snap.accountFingerprint || '',
+                expectedAccountKey: `${rg}:${latestAccountFingerprint}`,
+              },
+            });
+          });
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        box.appendChild(row);
+      }
+    }
+
+    function renderPartyStatus(st) {
+      const box = $('party-status-box');
+      if (!box) return;
+      if (!st || !st.ok || !Array.isArray(st.members) || !st.members.length) {
+        box.innerHTML = `<div class="empty-hint">${escHtml((st && st.error) || '暂无队伍属性数据')}</div>`;
+        return;
+      }
+      const ordered = st.members.slice().sort((a, b) => safeNum(a.speedRank, 99) - safeNum(b.speedRank, 99));
+      box.innerHTML = `<div style="font-size:11px;color:var(--gold);padding:3px 6px 6px;border-bottom:1px solid var(--border);">当前编队：${escHtml(st.deckName || st.sourceLabel || '')}（按速度 SPD 降序）</div>` +
+        ordered
+          .map((m) => {
+            const s = m.stats || {};
+            return `<div class="speed-row">
+              <div style="min-width:0;flex:1;">
+                <span class="speed-rank">#${safeNum(m.speedRank, 0) || '-'}</span>
+                <b style="margin-left:4px;">${escHtml(m.name || '')}</b>
+                <span style="color:var(--muted);margin-left:4px;">[${escHtml(m.attr || '')} Lv.${safeNum(m.level, 1)}]</span>
+                <div style="color:var(--muted);font-size:10.5px;margin-top:2px;">
+                  HP ${safeNum(s.hp)} · ATK ${safeNum(s.atk)} · MATK ${safeNum(s.matk)} · DEF ${safeNum(s.def)} · MDEF ${safeNum(s.mdef)}
+                </div>
+              </div>
+              <div style="text-align:right;flex-shrink:0;">
+                <span style="color:var(--crystal);font-weight:700;font-size:13px;">SPD ${safeNum(s.spd)}</span>
+              </div>
+            </div>`;
+          })
+          .join('');
+    }
+
+    function renderScoreAttack() {
+      const ov = scoreAttackCache;
+      const evSel = $('sel-sa-event');
+      const stSel = $('sel-sa-stage');
+      const infoEl = $('st-sa-info');
+      const ordersWrap = $('sa-orders-wrap');
+      const orderPills = $('sa-order-pills');
+      if (!ov || !Array.isArray(ov.events) || !ov.events.length) {
+        evSel.innerHTML = '<option value="0">当前无开放武斗会</option>';
+        stSel.innerHTML = '<option value="0">-</option>';
+        infoEl.textContent = '无开放场次';
+        ordersWrap.style.display = 'none';
+        return;
+      }
+      const prevEvId = Number(evSel.value) || safeNum(ov.events[0].eventId);
+      evSel.innerHTML = ov.events
+        .map((e) => `<option value="${safeNum(e.eventId)}">[${escHtml(e.typeLabel)}] ${escHtml(e.name)}</option>`)
+        .join('');
+      const chosen = ov.events.find((e) => safeNum(e.eventId) === prevEvId) || ov.events[0];
+      evSel.value = String(safeNum(chosen.eventId));
+
+      const stages = chosen.stages || [];
+      const prevStId = Number(stSel.value) || (stages[0] && safeNum(stages[0].stageId)) || 0;
+      stSel.innerHTML = stages.length
+        ? stages.map((s) => `<option value="${safeNum(s.stageId)}">${escHtml(s.name || '关卡#' + safeNum(s.stageId))}${safeNum(s.bestScore) ? ' (高分 ' + safeNum(s.bestScore).toLocaleString() + ')' : ''}</option>`).join('')
+        : '<option value="0">暂无开放关卡</option>';
+      if (stages.some((s) => safeNum(s.stageId) === prevStId)) stSel.value = String(prevStId);
+
+      infoEl.textContent = chosen.limitKnown
+        ? `今日剩 ${safeNum(chosen.remainDailyCount)}/${safeNum(chosen.maxDailyCount)} 次`
+        : `今日已打 ${safeNum(chosen.todayUsedTotal)} 次`;
+
+      const orders = chosen.orders || [];
+      if (chosen.isSoloV2 && orders.length > 0) {
+        ordersWrap.style.display = 'block';
+        orderPills.innerHTML = '';
+        for (const o of orders) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pill' + (o.selected ? ' on' : '');
+          btn.textContent = `${o.name}${safeNum(o.bonus) ? ' +' + safeNum(o.bonus) + '%' : ''}`;
+          btn.disabled = Boolean(runningState.active);
+          btn.addEventListener('click', () => {
+            sendCommand('saToggleOrder', {
+              payload: { eventId: safeNum(chosen.eventId), items: [{ orderUniqueId: safeNum(o.orderUniqueId), isSelected: !o.selected }] },
+            });
+          });
+          orderPills.appendChild(btn);
+        }
+      } else {
+        ordersWrap.style.display = 'none';
+      }
+    }
+
+    function renderRingOverview() {
+      const ov = ringOverviewCache;
+      const bookSel = $('sel-ring-book');
+      const unitSel = $('sel-ring-unit');
+      const slotSel = $('sel-ring-slot');
+      const abSel = $('sel-ring-ability');
+      if (!ov) return;
+
+      const books = ov.books || [];
+      const prevBook = bookSel.value;
+      bookSel.innerHTML = books.length
+        ? books.map((b) => `<option value="${safeNum(b.itemType)}:${safeNum(b.itemId)}">${escHtml(b.name)} (剩${safeNum(b.count)})</option>`).join('')
+        : '<option value="">背包暂无洗练书</option>';
+      if (prevBook && books.some((b) => `${safeNum(b.itemType)}:${safeNum(b.itemId)}` === prevBook)) {
+        bookSel.value = prevBook;
+      }
+
+      const units = ov.units || [];
+      const prevUnit = unitSel.value;
+      unitSel.innerHTML = units.length
+        ? units.map((u) => `<option value="${safeNum(u.unitId)}">[${escHtml(u.attr)}] ${escHtml(u.name)} Lv.${safeNum(u.level, 1)}</option>`).join('')
+        : '<option value="0">暂无可装槽单位</option>';
+      if (prevUnit && units.some((u) => String(safeNum(u.unitId)) === prevUnit)) {
+        unitSel.value = prevUnit;
+      }
+
+      const syncSlots = () => {
+        const curU = units.find((u) => String(safeNum(u.unitId)) === unitSel.value) || units[0];
+        const unlocked = curU ? (curU.slots || []).filter((s) => s.unlocked) : [];
+        slotSel.innerHTML = unlocked.length
+          ? unlocked.map((s) => `<option value="${safeNum(s.slotNum)}">槽位 ${safeNum(s.slotNum)}${s.ability ? ' · 现:R' + safeNum(s.ability.rank) + ' ' + escHtml(s.ability.name) : ' · 空'}</option>`).join('')
+          : '<option value="0">无已解锁槽位</option>';
+      };
+      syncSlots();
+      unitSel.onchange = syncSlots;
+
+      const abilities = ov.ownedAbilities || [];
+      abSel.innerHTML = abilities.length
+        ? abilities.map((a) => `<option value="${safeNum(a.ringEffectId)}">R${safeNum(a.rank)} ${escHtml(a.name)} ×${safeNum(a.count, 1)}</option>`).join('')
+        : '<option value="0">暂无已拥有词条</option>';
+    }
+
+    function renderSchedule(arc) {
+      const box = $('schedule-box');
+      if (!box) return;
+      if (!arc) {
+        box.innerHTML = '<div class="empty-hint">暂无日程数据</div>';
+        return;
+      }
+      const rows = [];
+      for (const e of arc.events || []) {
+        const tag = e.status === 'active' ? '进行中' : '即将';
+        rows.push(`<div class="list-item"><span><b>[${tag}活动]</b> ${escHtml(e.name)}</span><span class="list-meta">${escHtml(e.endAt || e.startAt || '')}</span></div>`);
+      }
+      for (const g of arc.gachas || []) {
+        const tag = g.status === 'active' ? '卡池' : '预告';
+        rows.push(`<div class="list-item"><span><b>[${tag}]</b> ${escHtml(g.name)}</span><span class="list-meta">${escHtml(g.endAt || '')}</span></div>`);
+      }
+      for (const c of arc.campaigns || []) {
+        rows.push(`<div class="list-item"><span><b>[增益]</b> ${escHtml(c.name)}</span><span class="list-meta">${escHtml(c.endAt || '')}</span></div>`);
+      }
+      box.innerHTML = rows.length ? rows.join('') : '<div class="empty-hint">暂无进行中活动或卡池</div>';
+    }
+
+    function syncWqModeUi() {
+      const mode = config.options.wqMode || 'farm';
+      for (const b of document.querySelectorAll('#wq-mode-group .pill')) {
+        b.classList.toggle('on', b.dataset.wqMode === mode);
+      }
+      $('row-wq-mult').style.display = mode === 'battle' ? 'flex' : 'none';
+      $('row-wq-tickets').style.display = mode === 'farm' ? 'flex' : 'none';
+      $('btn-run-wq').textContent =
+        mode === 'battle' ? '开始普通打关（不消耗扫荡券）' : mode === 'first' ? '开始首通拿石' : '开始扫荡武器碎片';
+    }
+
     function syncFormFromConfig() {
       renderDailyTasks();
       $('opt-dailyUseApPotion').checked = Boolean(config.options.dailyUseApPotion);
+      $('opt-dailyApLimitedOnly').checked = config.options.dailyApLimitedOnly !== false;
       $('opt-allowSkipTickets').checked = Boolean(config.options.allowSkipTickets);
       $('opt-maxApPotions').value = String(config.options.maxApPotions || 5);
+      $('opt-growthAttr').value = String(config.options.growthAttr || 0);
+      $('opt-eventBoxAutoReset').checked = Boolean(config.options.eventBoxAutoReset);
+      $('opt-claimEventMissions').checked = Boolean(config.options.claimEventMissions);
+
       $('opt-raidCategory').value = config.options.raidCategory || 'auto';
       $('opt-raidMode').value = config.options.raidMode || 'rescue';
       $('opt-raidRescueSource').value = config.options.raidRescueSource || 'all';
-      $('opt-raidMaxMembers').value = String(config.options.raidMaxMembers || 0);
-      $('opt-raidMinHpPct').value = String(config.options.raidMinHpPct || 0);
+      $('opt-raidHostAttr').value = String(config.options.raidHostAttr || 0);
+      $('opt-raidFriendAttr').value = String(config.options.raidFriendAttr || 0);
+      $('opt-raidFollowGameBossFilter').checked = config.options.raidFollowGameBossFilter !== false;
+      const maxMembers = config.options.raidMaxEntryCount !== undefined ? config.options.raidMaxEntryCount : config.options.raidMaxMembers;
+      const minHp = config.options.raidMinBossHpPct !== undefined ? config.options.raidMinBossHpPct : config.options.raidMinHpPct;
+      $('opt-raidMaxMembers').value = String(maxMembers || 0);
+      $('opt-raidMinHpPct').value = String(minHp || 0);
+      $('opt-raidMaxDurationMin').value = String(config.options.raidMaxDurationMin || 0);
+      $('opt-raidMaxConsecutiveLosses').value = String(config.options.raidMaxConsecutiveLosses || 0);
       $('opt-raidMaxBattles').value = String(config.options.raidMaxBattles || 20);
       $('opt-raidSwitchTurn').value = String(config.options.raidSwitchTurn || 0);
       $('opt-raidDeckStrategy').value = config.options.raidDeckStrategy || 'last';
       $('opt-raidDeckId').value = String(config.options.raidDeckId || 0);
       $('row-raidDeckId').style.display = $('opt-raidDeckStrategy').value === 'fixed' ? 'flex' : 'none';
       $('opt-raidUseBpPotion').checked = config.options.raidUseBpPotion !== false;
+      $('opt-raidBpLimitedOnly').checked = config.options.raidBpLimitedOnly !== false;
       $('opt-raidMaxBpPotions').value = String(config.options.raidMaxBpPotions || 10);
       $('opt-raidUseApPotion').checked = config.options.raidUseApPotion !== false;
+      $('opt-raidApLimitedOnly').checked = config.options.raidApLimitedOnly !== false;
       $('opt-raidMaxApPotions').value = String(config.options.raidMaxApPotions || 5);
       $('opt-raidAutoRescue').checked = config.options.raidAutoRescue !== false;
+
       $('opt-pushTarget').value = config.options.pushTarget || 'main_normal';
+      $('row-repeat-stage').style.display = $('opt-pushTarget').value === 'repeat_stage' ? 'block' : 'none';
+      $('opt-pushApBoostMult').value = String(config.options.pushApBoostMult || 6);
       $('opt-pushMaxStages').value = String(config.options.pushMaxStages || 15);
       $('opt-pushDeckStrategy').value = config.options.pushDeckStrategy || 'counter';
       $('opt-pushDeckId').value = String(config.options.pushDeckId || 0);
       $('row-pushDeckId').style.display = $('opt-pushDeckStrategy').value === 'fixed' ? 'flex' : 'none';
+      $('opt-pushFriendAttr').value = String(config.options.pushFriendAttr || 0);
       $('opt-pushUseApPotion').checked = config.options.pushUseApPotion !== false;
+      $('opt-pushApLimitedOnly').checked = config.options.pushApLimitedOnly !== false;
       $('opt-pushMaxApPotions').value = String(config.options.pushMaxApPotions || 10);
+
+      $('opt-wqMult').value = String(config.options.wqMult || 6);
+      $('opt-wqMaxRuns').value = String(config.options.wqMaxRuns || 10);
+      $('opt-wqAllowTickets').checked = Boolean(config.options.wqAllowTickets);
+      $('opt-wqUseApPotion').checked = Boolean(config.options.wqUseApPotion);
+      $('opt-wqMaxApPotions').value = String(config.options.wqMaxApPotions || 5);
+      syncWqModeUi();
+
       $('opt-miningLimit').value = String(config.options.miningLimit || 25);
-      $('opt-eventBoxAutoReset').checked = Boolean(config.options.eventBoxAutoReset);
-      $('opt-claimEventMissions').checked = Boolean(config.options.claimEventMissions);
+      const mcats = new Set(Array.isArray(config.options.miningCategories) && config.options.miningCategories.length ? config.options.miningCategories : ['character', 'summon', 'main', 'side', 'event']);
+      for (const b of document.querySelectorAll('#mining-cat-group .pill')) {
+        b.classList.toggle('on', mcats.has(b.dataset.mcat));
+      }
+
+      $('opt-saMaxBattles').value = String(config.options.saMaxBattles || 5);
+      $('opt-saDeckStrategy').value = config.options.saDeckStrategy || 'last';
+      $('opt-saDeckId').value = String(config.options.saDeckId || 0);
+      $('row-saDeckId').style.display = $('opt-saDeckStrategy').value === 'fixed' ? 'flex' : 'none';
+
+      $('opt-ringUnitType').value = config.options.ringUnitType || 'character';
+      $('opt-ringBatchSize').value = String(config.options.ringBatchSize || 50);
+      $('opt-ringMaxDraws').value = String(config.options.ringMaxDraws || 100);
+      $('opt-ringStopMinRank').value = String(config.options.ringStopMinRank || 0);
+      $('opt-ringStopKeyword').value = config.options.ringStopKeyword || '';
+      $('opt-ringStopMatchMode').value = config.options.ringStopMatchMode || 'any';
+      $('opt-ringStopMinValue').value = String(config.options.ringStopMinValue || 0);
+
       $('opt-upgradeCharAbilities').checked = Boolean(config.options.upgradeCharAbilities);
       $('opt-deckStartId').value = String(config.options.deckStartId || 0);
       $('opt-deckDamageType').value = config.options.deckDamageType || 'auto';
@@ -820,6 +1808,8 @@
       $('opt-cnPatchEnabled').checked = Boolean(config.cnPatchEnabled);
       $('opt-powerSaverMode').checked = Boolean(config.powerSaverMode);
       syncEditionUi();
+      renderRaidBossBindings();
+      renderDeckSnapshots();
 
       const diffs = new Set((config.options.raidDifficulties || [20, 30, 40, 41, 50, 60]).map(Number));
       for (const btn of document.querySelectorAll('#raid-diff-group .pill')) {
@@ -837,21 +1827,24 @@
       $('st-scene').textContent = placeLabel;
 
       const p = snap && snap.player;
-      if (p && typeof p.ap === 'number') {
-        $('st-ap').textContent = `${p.ap}/${p.maxAp || 0}`;
-      } else {
-        $('st-ap').textContent = '-';
+      const incomingFp = (p && p.accountFingerprint) ? String(p.accountFingerprint) : '';
+      const isLoggedOut = !ready || snap.loggedIn === false || !incomingFp;
+      if (isLoggedOut) {
+        const modalOpen = $('confirm-modal') && $('confirm-modal').style.display !== 'none';
+        if (latestAccountFingerprint || latestDecks.length > 0 || modalOpen) {
+          latestAccountFingerprint = '';
+          clearTransientCaches();
+        }
+      } else if (latestAccountFingerprint && incomingFp !== latestAccountFingerprint) {
+        latestAccountFingerprint = incomingFp;
+        clearTransientCaches();
+      } else if (!latestAccountFingerprint) {
+        latestAccountFingerprint = incomingFp;
+        renderDeckSnapshots();
       }
-      if (p && typeof p.bp === 'number') {
-        $('st-bp').textContent = `${p.bp}/${p.maxBp || 5}`;
-      } else {
-        $('st-bp').textContent = '-';
-      }
-      if (p && typeof p.totalGem === 'number') {
-        $('st-gem').textContent = p.totalGem.toLocaleString();
-      } else {
-        $('st-gem').textContent = '-';
-      }
+      $('st-ap').textContent = p && typeof p.ap === 'number' ? `${p.ap}/${p.maxAp || 0}` : '-';
+      $('st-bp').textContent = p && typeof p.bp === 'number' ? `${p.bp}/${p.maxBp || 5}` : '-';
+      $('st-gem').textContent = p && typeof p.totalGem === 'number' ? p.totalGem.toLocaleString() : '-';
 
       const b = snap && snap.badges;
       const unreadEl = $('st-unread');
@@ -873,8 +1866,10 @@
         }
       }
 
-      if (snap && Array.isArray(snap.decks) && snap.decks.length > 0) {
+      if (!isLoggedOut && snap && Array.isArray(snap.decks) && snap.decks.length > 0) {
+        latestDecks = snap.decks;
         syncDeckSlotOptions(snap.decks);
+        renderRaidBossBindings();
       }
     }
 
@@ -884,10 +1879,14 @@
       if (sig === lastDeckSig) return;
       lastDeckSig = sig;
       const targets = [
-        { el: $('opt-deckStartId'), cur: String(config.options.deckStartId || 0), defLabel: '默认（G1-部队1）' },
-        { el: $('opt-raidDeckId'), cur: String(config.options.raidDeckId || 0), defLabel: '默认主队' },
-        { el: $('opt-pushDeckId'), cur: String(config.options.pushDeckId || 0), defLabel: '默认主队' },
+        { el: $('opt-deckStartId'), optKey: 'deckStartId', cur: String(config.options.deckStartId || 0), defLabel: '默认（G1-部队1）' },
+        { el: $('opt-raidDeckId'), optKey: 'raidDeckId', cur: String(config.options.raidDeckId || 0), defLabel: '默认主队' },
+        { el: $('opt-pushDeckId'), optKey: 'pushDeckId', cur: String(config.options.pushDeckId || 0), defLabel: '默认主队' },
+        { el: $('opt-saDeckId'), optKey: 'saDeckId', cur: String(config.options.saDeckId || 0), defLabel: '默认主队' },
+        { el: $('sel-raid-boss-deck'), optKey: null, cur: $('sel-raid-boss-deck').value || '0', defLabel: '选择编队' },
+        { el: $('sel-deck-copy-target'), optKey: null, cur: $('sel-deck-copy-target').value || '0', defLabel: '选目标槽' },
       ];
+      let cfgChanged = false;
       for (const t of targets) {
         if (!t.el) continue;
         t.el.innerHTML = `<option value="0">${t.defLabel}</option>`;
@@ -901,8 +1900,15 @@
           t.el.appendChild(opt);
         });
         t.el.value = t.cur;
-        if (t.el.value !== t.cur) t.el.value = '0';
+        if (t.el.value !== t.cur) {
+          t.el.value = '0';
+          if (t.optKey && config.options[t.optKey] !== 0) {
+            config.options[t.optKey] = 0;
+            cfgChanged = true;
+          }
+        }
       }
+      if (cfgChanged) saveConfig();
     }
 
     function renderRunning(rs) {
@@ -910,24 +1916,24 @@
       const busy = Boolean(runningState.active);
       $('run-banner').classList.toggle('show', busy);
       $('run-text').textContent = runningState.progressText || '任务运行中…';
-      $('btn-run-daily').disabled = busy;
-      $('btn-run-raid').disabled = busy;
-      $('btn-run-push').disabled = busy;
-      $('btn-run-mining').disabled = busy;
-      $('btn-deck-single').disabled = busy;
-      $('btn-deck-six').disabled = busy;
-      $('btn-deck-event').disabled = busy;
-      $('btn-deck-upgrade').disabled = busy;
-      $('btn-hot-update').disabled = busy;
-      $('btn-hot-rollback').disabled = busy;
-      $('btn-reload').disabled = busy;
-      $('btn-login').disabled = busy;
-      $('btn-clear-cache').disabled = busy;
-      $('opt-siteEdition').disabled = busy;
+      $('btn-stop').textContent = runningState.stopping ? '强制复位' : '停止';
+      const disableIds = [
+        'btn-run-daily', 'btn-run-raid', 'btn-run-push', 'btn-run-wq', 'btn-run-mining',
+        'btn-sa-run', 'btn-sa-skip', 'btn-sa-order-all', 'btn-sa-order-clear',
+        'btn-ring-draw', 'btn-ring-install',
+        'btn-deck-single', 'btn-deck-six', 'btn-deck-event', 'btn-deck-upgrade',
+        'btn-deck-equips', 'btn-deck-clear-equips', 'btn-deck-clear-all', 'btn-deck-copy', 'btn-deck-rename',
+        'btn-hot-update', 'btn-hot-rollback', 'btn-reload', 'btn-login', 'btn-clear-cache', 'opt-siteEdition',
+      ];
+      for (const id of disableIds) {
+        const el = $(id);
+        if (el) el.disabled = busy;
+      }
       for (const btn of document.querySelectorAll('#edition-strip .ed-pill')) {
         btn.disabled = busy;
       }
       renderDailyTasks();
+      renderDeckSnapshots();
     }
 
     function renderLogs() {
@@ -943,11 +1949,7 @@
           const hh = String(d.getHours()).padStart(2, '0');
           const mm = String(d.getMinutes()).padStart(2, '0');
           const ss = String(d.getSeconds()).padStart(2, '0');
-          const safe = String(l.text || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-          return `<div class="log-line ${l.level || 'info'}">[${hh}:${mm}:${ss}] ${safe}</div>`;
+          return `<div class="log-line ${safeLogLevel(l.level)}">[${hh}:${mm}:${ss}] ${escHtml(l.text || '')}</div>`;
         })
         .join('');
       box.scrollTop = box.scrollHeight;
@@ -967,20 +1969,100 @@
 
     window.__ON_NATIVE_EVENT__ = function (ev) {
       if (!ev || !ev.type) return;
-      if (ev.type === 'snapshot') renderSnapshot(ev.payload);
-      else if (ev.type === 'running') renderRunning(ev.payload);
-      else if (ev.type === 'toast') showToast(ev.payload && ev.payload.level, ev.payload && ev.payload.text);
+      const p = ev.payload;
+      if (ev.type === 'snapshot') renderSnapshot(p);
+      else if (ev.type === 'running') renderRunning(p);
+      else if (ev.type === 'toast') showToast(p && p.level, p && p.text);
       else if (ev.type === 'log') {
-        logs.push(ev.payload);
+        logs.push(p);
         if (logs.length > 120) logs = logs.slice(-120);
         renderLogs();
-        if (ev.payload && (ev.payload.level === 'skip' || ev.payload.level === 'error') && /未读剧情|配队|升级/.test(ev.payload.text || '')) {
-          showToast(ev.payload.level === 'error' ? 'error' : 'warn', ev.payload.text);
+        if (p && (p.level === 'skip' || p.level === 'error') && /未读剧情|配队|升级|洗练|武斗会|武器/.test(p.text || '')) {
+          showToast(p.level === 'error' ? 'error' : 'warn', p.text);
         }
+      } else if (ev.type === 'raidReport' && p) {
+        $('rep-raid-battles').textContent = String(p.battlesDone || 0);
+        $('rep-raid-claims').textContent = String(p.resultsClaimed || 0);
+        $('rep-raid-mvp').textContent = `${p.mvpCount || 0}/${p.semiMvpCount || 0}`;
+        $('rep-raid-potions').textContent = `${p.bpPotionsUsed || 0}/${p.apPotionsUsed || 0}`;
+      } else if (ev.type === 'equipSalePreview' && p) {
+        const box = $('equip-sale-preview-box');
+        const cnt = Number(p.candidateCount ?? (Array.isArray(p.candidates) ? p.candidates.length : 0));
+        const gold = Number(p.estimatedGold || 0);
+        box.style.display = 'block';
+        box.innerHTML = cnt > 0
+          ? `待售安全狗粮（N+R 未锁未装备）：<b>${cnt} 件</b>${gold ? `（预计 +${gold.toLocaleString()} 金币）` : ''}`
+          : '当前背包没有符合安全条件（N+R 未锁定/未装备）的待售狗粮武器。';
+      } else if (ev.type === 'repeatStages' && p) {
+        repeatStagesCache = Array.isArray(p.stages) ? p.stages : [];
+        const sel = $('opt-repeatStageId');
+        sel.innerHTML = repeatStagesCache.length
+          ? repeatStagesCache.map((s) => `<option value="${safeNum(s.stageId)}" data-src="${escHtml(s.source || 'event')}">[${escHtml(s.group || '')}] ${escHtml(s.name)} (${safeNum(s.unitAp)}AP)</option>`).join('')
+          : '<option value="0">暂无可连刷关卡</option>';
+        if (repeatStagesCache.length) {
+          const cur = String(config.options.repeatStageId || 0);
+          if (repeatStagesCache.some((s) => String(safeNum(s.stageId)) === cur)) sel.value = cur;
+          else {
+            sel.value = String(safeNum(repeatStagesCache[0].stageId));
+            config.options.repeatStageId = safeNum(repeatStagesCache[0].stageId);
+            config.options.repeatStageSource = repeatStagesCache[0].source || 'event';
+            saveConfig();
+          }
+          showToast('success', `已读取 ${repeatStagesCache.length} 个可连刷关卡`);
+        }
+      } else if (ev.type === 'weaponQuestOverview' && p) {
+        weaponOverviewCache = p;
+        const validKeys = new Set((p.areas || []).map((a) => `${a.areaId}:${a.unitId}:${a.equipmentId}`));
+        for (const k of [...selectedWeaponKeys]) {
+          if (!validKeys.has(k)) selectedWeaponKeys.delete(k);
+        }
+        renderWeaponQuestList();
+        showToast('success', `已扫描 ${(p.areas || []).length} 位角色的武器碎片关卡`);
+      } else if (ev.type === 'raidBossCatalog' && p) {
+        raidBossCatalogCache = Array.isArray(p.groups) ? p.groups : [];
+        const sel = $('sel-raid-boss');
+        const opts = [];
+        for (const g of raidBossCatalogCache) {
+          const catTag = g.category === 'event' ? '活动' : '常驻';
+          opts.push(`<option value="${escHtml(g.key)}">[${catTag}] ${escHtml(g.name)} (全难度)</option>`);
+          for (const s of g.stages || []) {
+            opts.push(`<option value="${escHtml(s.key)}">└ [${catTag}] ${escHtml(g.name)} · ${escHtml(s.label)}</option>`);
+          }
+        }
+        sel.innerHTML = opts.length ? opts.join('') : '<option value="">暂无 RAID Boss</option>';
+        showToast('success', `已刷新 ${raidBossCatalogCache.length} 组 RAID Boss`);
+      } else if (ev.type === 'scoreAttackOverview' && p) {
+        scoreAttackCache = p;
+        renderScoreAttack();
+      } else if (ev.type === 'ringOverview' && p) {
+        ringOverviewCache = p;
+        renderRingOverview();
+        showToast('success', `洗练数据已刷新（洗练书 ${p.totalBooks || 0} 本，词条 ${p.totalOwnedAbilities || 0} 个）`);
+      } else if (ev.type === 'partyStatus' && p) {
+        renderPartyStatus(p);
+      } else if (ev.type === 'scheduleOverview' && p) {
+        renderSchedule(p);
+      } else if (ev.type === 'deckSnapshotSaved' && p && p.preset) {
+        if (!Array.isArray(config.deckSnapshots)) config.deckSnapshots = [];
+        config.deckSnapshots.unshift(p);
+        // Keep up to 10 snapshots PER (regionGroup, accountFingerprint) so one account never evicts another!
+        const counts = new Map();
+        const pruned = [];
+        for (const s of config.deckSnapshots) {
+          const k = `${s.regionGroup || ''}:${s.accountFingerprint || ''}`;
+          const c = counts.get(k) || 0;
+          if (c < 10) {
+            counts.set(k, c + 1);
+            pruned.push(s);
+          }
+        }
+        config.deckSnapshots = pruned.slice(0, 40);
+        saveConfig();
+        renderDeckSnapshots();
       }
     };
 
-    // Tabs
+    // Main Tabs
     for (const tab of document.querySelectorAll('.tab')) {
       tab.addEventListener('click', () => {
         for (const t of document.querySelectorAll('.tab')) t.classList.remove('active');
@@ -990,14 +2072,20 @@
       });
     }
 
-    // Primary actions
-    $('btn-close').addEventListener('click', () => bridge() && bridge().closePanel());
-    $('btn-stop').addEventListener('click', () => sendCommand('stop'));
-    $('btn-run-daily').addEventListener('click', () => sendCommand('runDaily', { config }));
-    $('btn-run-raid').addEventListener('click', () => sendCommand('runRaid', { config }));
-    $('btn-run-push').addEventListener('click', () => sendCommand('runPush', { config }));
-    $('btn-run-mining').addEventListener('click', () => sendCommand('runMining', { config }));
+    // Sub Tabs
+    for (const bar of document.querySelectorAll('.sub-tabs')) {
+      const grp = bar.dataset.subGroup;
+      for (const btn of bar.querySelectorAll('.sub-tab')) {
+        btn.addEventListener('click', () => {
+          for (const b of bar.querySelectorAll('.sub-tab')) b.classList.remove('active');
+          for (const sp of document.querySelectorAll(`[id^="sub-${grp}-"]`)) sp.classList.remove('active');
+          btn.classList.add('active');
+          $(`sub-${grp}-${btn.dataset.sub}`).classList.add('active');
+        });
+      }
+    }
 
+    // Confirm Modal
     let pendingConfirmAction = null;
     function openConfirmModal(title, message, onConfirm) {
       $('confirm-title').textContent = title;
@@ -1015,51 +2103,348 @@
       $('confirm-modal').style.display = 'none';
       if (typeof fn === 'function') fn();
     });
-    function getSelectedDeckSlotLabel() {
+
+    function resolveConcreteDeckTarget() {
       const sel = $('opt-deckStartId');
-      return (sel && sel.options && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex].text) || '默认（G1-部队1）';
+      const rawVal = Number(sel ? sel.value : config.options.deckStartId) || 0;
+      const validIds = new Set(latestDecks.map((d) => Number(d.id)));
+      if (rawVal > 0 && validIds.has(rawVal)) {
+        const idx = latestDecks.findIndex((d) => Number(d.id) === rawVal);
+        const d = latestDecks[idx];
+        const grp = Math.floor(idx / 10) + 1;
+        const pos = (idx % 10) + 1;
+        return {
+          deckId: rawVal,
+          label: `G${grp}-部队${pos}${d && d.name ? ' · ' + d.name : ''}`,
+        };
+      }
+      if (latestDecks.length > 0 && Number(latestDecks[0].id) > 0) {
+        const first = latestDecks[0];
+        return {
+          deckId: Number(first.id),
+          label: `默认（G1-部队1${first.name ? ' · ' + first.name : ''}）`,
+        };
+      }
+      return { deckId: 0, label: '默认（G1-部队1）' };
     }
 
+    function currentExpectedAccountKey() {
+      return latestAccountFingerprint ? `${currentRegionGroup()}:${latestAccountFingerprint}` : '';
+    }
+
+    // Primary actions
+    $('btn-close').addEventListener('click', () => bridge() && bridge().closePanel());
+    $('btn-stop').addEventListener('click', () => {
+      if (runningState && runningState.stopping && bridge() && bridge().forceResetRunning) {
+        bridge().forceResetRunning();
+        return;
+      }
+      sendCommand('stop');
+    });
+    $('btn-run-daily').addEventListener('click', () => sendCommand('runDaily', { config: buildRunConfig() }));
+    $('btn-preview-equip-sale').addEventListener('click', () => sendCommand('previewEquipSale'));
+    $('btn-run-raid').addEventListener('click', () => {
+      sendCommand('runRaid', { config: buildRunConfig({ raidBossDecks: { ...getRegionRaidBossDecks() } }) });
+    });
+    $('btn-scan-raid-bosses').addEventListener('click', () => sendCommand('scanRaidBosses'));
+    $('btn-bind-raid-boss').addEventListener('click', () => {
+      const bossKey = $('sel-raid-boss').value;
+      const deckId = Number($('sel-raid-boss-deck').value) || 0;
+      if (!bossKey || !deckId) {
+        showToast('warn', '请先选择 Boss 和要绑定的编队');
+        return;
+      }
+      const map = getRegionRaidBossDecks();
+      map[bossKey] = deckId;
+      saveConfig();
+      renderRaidBossBindings();
+      showToast('success', '已绑定当前区服的 Boss 专属队伍');
+    });
+
+    $('btn-run-push').addEventListener('click', () => {
+      const repeatId = Number($('opt-repeatStageId').value) || 0;
+      if (config.options.pushTarget === 'repeat_stage' && repeatId <= 0) {
+        showToast('warn', '请先点击「刷新」并选择要连刷的指定关卡');
+        return;
+      }
+      sendCommand('runPush', { config: buildRunConfig({ repeatStageId: repeatId }) });
+    });
+    $('btn-scan-repeat').addEventListener('click', () => sendCommand('scanRepeatStages'));
+
+    // Weapon Quest actions
+    $('btn-wq-scan').addEventListener('click', () => sendCommand('scanWeaponQuests'));
+    $('btn-wq-select-all').addEventListener('click', () => {
+      if (!weaponOverviewCache || !Array.isArray(weaponOverviewCache.areas)) return;
+      if (selectedWeaponKeys.size === weaponOverviewCache.areas.length) {
+        selectedWeaponKeys.clear();
+      } else {
+        for (const a of weaponOverviewCache.areas) {
+          selectedWeaponKeys.add(`${a.areaId}:${a.unitId}:${a.equipmentId}`);
+        }
+      }
+      renderWeaponQuestList();
+    });
+    for (const b of document.querySelectorAll('#wq-mode-group .pill')) {
+      b.addEventListener('click', () => {
+        config.options.wqMode = b.dataset.wqMode;
+        saveConfig();
+        syncWqModeUi();
+      });
+    }
+    $('btn-run-wq').addEventListener('click', () => {
+      if (!weaponOverviewCache || !Array.isArray(weaponOverviewCache.areas)) {
+        showToast('warn', '请先点击「刷新」扫描武器碎片关卡');
+        return;
+      }
+      const targets = weaponOverviewCache.areas
+        .filter((a) => selectedWeaponKeys.has(`${a.areaId}:${a.unitId}:${a.equipmentId}`))
+        .map((a) => ({ areaId: a.areaId, unitId: a.unitId, equipmentId: a.equipmentId }));
+      if (!targets.length) {
+        showToast('warn', '请至少勾选一位角色');
+        return;
+      }
+      sendCommand('runWeaponQuest', {
+        payload: {
+          mode: config.options.wqMode || 'farm',
+          targets,
+          apBoostMult: Number(config.options.wqMult) || 6,
+          maxRuns: Number(config.options.wqMaxRuns) || 10,
+          allowSkipTickets: Boolean(config.options.wqAllowTickets),
+          useApPotion: Boolean(config.options.wqUseApPotion),
+          maxApPotions: Number(config.options.wqMaxApPotions) || 5,
+          deckStrategy: config.options.pushDeckStrategy || 'counter',
+          deckId: Number(config.options.pushDeckId) || 0,
+        },
+      });
+    });
+
+    // Mining actions
+    $('btn-run-mining').addEventListener('click', () => sendCommand('runMining', { config: buildRunConfig() }));
+    for (const b of document.querySelectorAll('#mining-cat-group .pill')) {
+      b.addEventListener('click', () => {
+        const cur = new Set(Array.isArray(config.options.miningCategories) ? config.options.miningCategories : ['character', 'summon', 'main', 'side', 'event']);
+        const cat = b.dataset.mcat;
+        if (cur.has(cat) && cur.size > 1) cur.delete(cat);
+        else cur.add(cat);
+        config.options.miningCategories = [...cur];
+        saveConfig();
+        syncFormFromConfig();
+      });
+    }
+
+    // Score Attack actions
+    $('btn-sa-scan').addEventListener('click', () => sendCommand('scanScoreAttack'));
+    $('sel-sa-event').addEventListener('change', () => renderScoreAttack());
+    $('btn-sa-order-all').addEventListener('click', () => {
+      const ev = scoreAttackCache && (scoreAttackCache.events || []).find((e) => String(e.eventId) === $('sel-sa-event').value);
+      if (!ev || !ev.orders || !ev.orders.length) return;
+      sendCommand('saToggleOrder', {
+        payload: { eventId: ev.eventId, items: ev.orders.map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: true })) },
+      });
+    });
+    $('btn-sa-order-clear').addEventListener('click', () => {
+      const ev = scoreAttackCache && (scoreAttackCache.events || []).find((e) => String(e.eventId) === $('sel-sa-event').value);
+      if (!ev || !ev.orders || !ev.orders.length) return;
+      sendCommand('saToggleOrder', {
+        payload: { eventId: ev.eventId, items: ev.orders.map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: false })) },
+      });
+    });
+    $('btn-sa-run').addEventListener('click', () => {
+      const eventId = Number($('sel-sa-event').value) || 0;
+      const stageId = Number($('sel-sa-stage').value) || 0;
+      if (!eventId || !stageId) {
+        showToast('warn', '请先刷新并选择武斗会活动与关卡');
+        return;
+      }
+      sendCommand('runScoreAttack', {
+        payload: {
+          eventId,
+          stageId,
+          maxBattles: Number(config.options.saMaxBattles) || 5,
+          deckStrategy: config.options.saDeckStrategy || 'last',
+          deckId: Number(config.options.saDeckId) || 0,
+        },
+      });
+    });
+    $('btn-sa-skip').addEventListener('click', () => {
+      const eventId = Number($('sel-sa-event').value) || 0;
+      const stageId = Number($('sel-sa-stage').value) || 0;
+      if (!eventId || !stageId) {
+        showToast('warn', '请先刷新并选择武斗会活动与关卡');
+        return;
+      }
+      openConfirmModal('确认一键扫荡武斗会？', '将按当前最高分扫荡所选武斗会关卡的今日剩余次数，确认继续吗？', () => {
+        sendCommand('saSkip', { payload: { eventId, stageId } });
+      });
+    });
+
+    // Ring Forge actions
+    $('btn-ring-scan').addEventListener('click', () => {
+      sendCommand('scanRing', { unitType: config.options.ringUnitType || 'character' });
+    });
+    $('btn-ring-draw').addEventListener('click', () => {
+      const bookKey = $('sel-ring-book').value;
+      if (!bookKey) {
+        showToast('warn', '请先刷新洗练数据并选择洗练书');
+        return;
+      }
+      const bookText = $('sel-ring-book').options[$('sel-ring-book').selectedIndex].text;
+      const maxDraws = Number(config.options.ringMaxDraws) || 100;
+      const batchSize = Number(config.options.ringBatchSize) || 50;
+      openConfirmModal(
+        '确认开始批量洗练？',
+        `将消耗「${bookText}」，最多抽 ${maxDraws} 次（每批 ${batchSize} 抽，命中条件自动停手），消耗不可撤销，确认继续吗？`,
+        () => {
+          sendCommand('runRingDraw', {
+            payload: {
+              unitType: config.options.ringUnitType || 'character',
+              bookKey,
+              batchSize,
+              maxDraws,
+              stopMinRank: Number(config.options.ringStopMinRank) || 0,
+              stopKeyword: config.options.ringStopKeyword || '',
+              stopMatchMode: config.options.ringStopMatchMode || 'any',
+              stopMinValue: Number(config.options.ringStopMinValue) || 0,
+            },
+          });
+        }
+      );
+    });
+    $('btn-ring-install').addEventListener('click', () => {
+      const unitId = Number($('sel-ring-unit').value) || 0;
+      const slotNum = Number($('sel-ring-slot').value) || 0;
+      const ringEffectId = Number($('sel-ring-ability').value) || 0;
+      if (!unitId || !slotNum || !ringEffectId) {
+        showToast('warn', '请先选择完整的单位、已解锁槽位与待装词条');
+        return;
+      }
+      const unitName = $('sel-ring-unit').options[$('sel-ring-unit').selectedIndex].text;
+      const abName = $('sel-ring-ability').options[$('sel-ring-ability').selectedIndex].text;
+      openConfirmModal('确认安装洗练词条？', `将把「${abName}」安装到「${unitName}」的槽位 ${slotNum}（原槽位词条会被覆盖），确认继续吗？`, () => {
+        sendCommand('installRingAbility', {
+          payload: { unitType: config.options.ringUnitType || 'character', unitId, slotNum, ringEffectId },
+        });
+      });
+    });
+
+    // Deck actions (resolve concrete deckId & account key BEFORE confirm modal!)
     $('btn-deck-single').addEventListener('click', () => {
-      const slotLabel = getSelectedDeckSlotLabel();
-      openConfirmModal('确认覆盖单队编队？', `将覆盖「${slotLabel}」的现有角色/武器/神器配置，确认继续吗？`, () => {
-        sendCommand('deckSingle', { options: { deckStartId: Number(config.options.deckStartId) || 0, damageType: config.options.deckDamageType || 'auto', deckAttr: Number(config.options.deckAttr) || 0 } });
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      openConfirmModal('确认覆盖单队编队？', `将自动备份快照后覆盖「${target.label}」的现有角色/武器/神器配置，确认继续吗？`, () => {
+        sendCommand('deckSingle', { options: { deckStartId: target.deckId, expectedAccountKey, damageType: config.options.deckDamageType || 'auto', deckAttr: Number(config.options.deckAttr) || 0 } });
       });
     });
     $('btn-deck-six').addEventListener('click', () => {
-      const slotLabel = getSelectedDeckSlotLabel();
-      openConfirmModal('确认覆盖连续 6 个编队？', `将从「${slotLabel}」起连续覆盖 6 个部队并自动重命名为六属性队，确认继续吗？`, () => {
-        sendCommand('deckSixAttrs', { options: { deckStartId: Number(config.options.deckStartId) || 0, damageType: config.options.deckDamageType || 'auto' } });
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      openConfirmModal('确认覆盖连续 6 个编队？', `将从「${target.label}」起连续备份并覆盖 6 个部队，确认继续吗？`, () => {
+        sendCommand('deckSixAttrs', { options: { deckStartId: target.deckId, expectedAccountKey, damageType: config.options.deckDamageType || 'auto' } });
       });
     });
     $('btn-deck-event').addEventListener('click', () => {
-      const slotLabel = getSelectedDeckSlotLabel();
-      openConfirmModal('确认覆盖活动加成队？', `将覆盖「${slotLabel}」并优先放入活动加成角色（可能含低等级角色），确认继续吗？`, () => {
-        sendCommand('deckEventBoost', { options: { deckStartId: Number(config.options.deckStartId) || 0 } });
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      openConfirmModal('确认覆盖活动加成队？', `将自动备份快照后覆盖「${target.label}」并优先放入活动加成角色，确认继续吗？`, () => {
+        sendCommand('deckEventBoost', { options: { deckStartId: target.deckId, expectedAccountKey } });
       });
     });
     $('btn-deck-upgrade').addEventListener('click', () => {
-      const slotLabel = getSelectedDeckSlotLabel();
-      const abNote = config.options.upgradeCharAbilities ? '（已勾选同时升级魂友能力，将消耗能力素材）' : '（未勾选魂友能力升级，不消耗能力素材）';
-      openConfirmModal('确认一键升级编队？', `将消耗经验书/狗粮升级「${slotLabel}」中的角色、神器与装备${abNote}，不消耗突破石与神绊石，确认继续吗？`, () => {
-        sendCommand('deckUpgradeMain', { options: { deckStartId: Number(config.options.deckStartId) || 0, upgradeCharAbilities: Boolean(config.options.upgradeCharAbilities) } });
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      const abNote = config.options.upgradeCharAbilities ? '（含魂友能力升级，将消耗能力素材）' : '（不升级魂友能力）';
+      openConfirmModal('确认一键升级编队？', `将消耗经验书/狗粮升级「${target.label}」中的角色、神器与装备${abNote}，不消耗突破石与神绊石，确认继续吗？`, () => {
+        sendCommand('deckUpgradeMain', { options: { deckStartId: target.deckId, expectedAccountKey, upgradeCharAbilities: Boolean(config.options.upgradeCharAbilities) } });
       });
     });
+    $('btn-deck-equips').addEventListener('click', () => {
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      openConfirmModal('确认仅配装最优武器？', `将保留「${target.label}」现有魂友与神器，自动重新配满最优武器（已自动备份快照），确认继续吗？`, () => {
+        sendCommand('deckEquipsOnly', { options: { deckStartId: target.deckId, expectedAccountKey } });
+      });
+    });
+    $('btn-deck-clear-equips').addEventListener('click', () => {
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      openConfirmModal('确认卸下所有武器？', `将卸下「${target.label}」中全部已装备武器（已自动备份快照），确认继续吗？`, () => {
+        sendCommand('deckClearEquips', { options: { deckStartId: target.deckId, expectedAccountKey } });
+      });
+    });
+    $('btn-deck-clear-all').addEventListener('click', () => {
+      const target = resolveConcreteDeckTarget();
+      if (!target.deckId) { showToast('warn', '请等待游戏编队数据加载完成后再试'); return; }
+      const expectedAccountKey = currentExpectedAccountKey();
+      openConfirmModal('确认清空整个编队？', `将清空「${target.label}」的全部魂友、神器与武器（已自动备份快照），确认继续吗？`, () => {
+        sendCommand('deckClearAll', { options: { deckStartId: target.deckId, expectedAccountKey } });
+      });
+    });
+    $('btn-deck-copy').addEventListener('click', () => {
+      const src = resolveConcreteDeckTarget();
+      const dstId = Number($('sel-deck-copy-target').value) || 0;
+      if (!src.deckId || !dstId || dstId === src.deckId) {
+        showToast('warn', '请选择与源编队不同的目标编队槽');
+        return;
+      }
+      const expectedAccountKey = currentExpectedAccountKey();
+      const dstLabel = $('sel-deck-copy-target').options[$('sel-deck-copy-target').selectedIndex].text;
+      openConfirmModal('确认复制覆盖编队？', `将把「${src.label}」复制并覆盖到「${dstLabel}」（目标槽已自动备份快照），确认继续吗？`, () => {
+        sendCommand('deckCopy', { options: { sourceDeckId: src.deckId, targetDeckId: dstId, expectedAccountKey } });
+      });
+    });
+    $('btn-deck-rename').addEventListener('click', () => {
+      const target = resolveConcreteDeckTarget();
+      const name = ($('inp-deck-rename').value || '').trim();
+      if (!target.deckId || !name) {
+        showToast('warn', '请先等待编队加载并输入新队名（最多 12 字）');
+        return;
+      }
+      sendCommand('deckRename', { options: { deckStartId: target.deckId, expectedAccountKey: currentExpectedAccountKey(), name } });
+    });
+    let clearSnapArmed = false;
+    let clearSnapTimer = null;
+    function disarmClearSnapshots() {
+      clearSnapArmed = false;
+      if (clearSnapTimer) { clearTimeout(clearSnapTimer); clearSnapTimer = null; }
+      const b = $('btn-clear-snapshots');
+      if (b) { b.textContent = '清空'; b.classList.remove('danger'); }
+    }
+    $('btn-clear-snapshots').addEventListener('click', () => {
+      if (!latestAccountFingerprint) {
+        showToast('warn', '当前账号身份未就绪，无法清空快照');
+        return;
+      }
+      if (!clearSnapArmed) {
+        clearSnapArmed = true;
+        const b = $('btn-clear-snapshots');
+        if (b) { b.textContent = '确认清空?'; b.classList.add('danger'); }
+        showToast('warn', '再次点击「确认清空?」将仅清空当前账号的本地快照（不影响其他区服与其他账号）');
+        clearSnapTimer = setTimeout(disarmClearSnapshots, 4500);
+        return;
+      }
+      disarmClearSnapshots();
+      const rg = currentRegionGroup();
+      const fp = latestAccountFingerprint;
+      config.deckSnapshots = (Array.isArray(config.deckSnapshots) ? config.deckSnapshots : []).filter(
+        (s) => !(s && s.regionGroup === rg && s.accountFingerprint === fp)
+      );
+      saveConfig();
+      renderDeckSnapshots();
+      showToast('success', '已清空当前账号的本地编队快照');
+    });
+    $('btn-party-refresh').addEventListener('click', () => {
+      const target = resolveConcreteDeckTarget();
+      sendCommand('scanPartyStatus', { deckId: target.deckId });
+    });
 
-    $('opt-deckStartId').addEventListener('change', (e) => {
-      config.options.deckStartId = Number(e.target.value) || 0;
-      saveConfig();
-    });
-    $('opt-deckDamageType').addEventListener('change', (e) => {
-      config.options.deckDamageType = e.target.value || 'auto';
-      saveConfig();
-    });
-    $('opt-deckAttr').addEventListener('change', (e) => {
-      config.options.deckAttr = Number(e.target.value) || 0;
-      saveConfig();
-    });
-
-    // Teleport buttons
+    // Schedule & Teleports
+    $('btn-scan-schedule').addEventListener('click', () => sendCommand('scanSchedule'));
     for (const btn of document.querySelectorAll('.tp-btn')) {
       btn.addEventListener('click', () => {
         sendCommand('teleport', { target: btn.dataset.tp });
@@ -1075,16 +2460,35 @@
     };
 
     $('opt-dailyUseApPotion').addEventListener('change', (e) => { config.options.dailyUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-dailyApLimitedOnly').addEventListener('change', (e) => { config.options.dailyApLimitedOnly = e.target.checked; saveConfig(); });
     $('opt-allowSkipTickets').addEventListener('change', (e) => { config.options.allowSkipTickets = e.target.checked; saveConfig(); });
     $('opt-maxApPotions').addEventListener('change', (e) => { config.options.maxApPotions = clampInt(e.target.value, 1, 999, 5); e.target.value = String(config.options.maxApPotions); saveConfig(); });
+    $('opt-growthAttr').addEventListener('change', (e) => { config.options.growthAttr = Number(e.target.value) || 0; saveConfig(); });
     $('opt-eventBoxAutoReset').addEventListener('change', (e) => { config.options.eventBoxAutoReset = e.target.checked; saveConfig(); });
     $('opt-claimEventMissions').addEventListener('change', (e) => { config.options.claimEventMissions = e.target.checked; saveConfig(); });
-    $('opt-upgradeCharAbilities').addEventListener('change', (e) => { config.options.upgradeCharAbilities = e.target.checked; saveConfig(); });
+
     $('opt-raidCategory').addEventListener('change', (e) => { config.options.raidCategory = e.target.value; saveConfig(); });
     $('opt-raidMode').addEventListener('change', (e) => { config.options.raidMode = e.target.value; saveConfig(); });
     $('opt-raidRescueSource').addEventListener('change', (e) => { config.options.raidRescueSource = e.target.value; saveConfig(); });
-    $('opt-raidMaxMembers').addEventListener('change', (e) => { config.options.raidMaxMembers = clampInt(e.target.value, 0, 30, 0); e.target.value = String(config.options.raidMaxMembers); saveConfig(); });
-    $('opt-raidMinHpPct').addEventListener('change', (e) => { config.options.raidMinHpPct = clampInt(e.target.value, 0, 100, 0); e.target.value = String(config.options.raidMinHpPct); saveConfig(); });
+    $('opt-raidHostAttr').addEventListener('change', (e) => { config.options.raidHostAttr = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-raidFriendAttr').addEventListener('change', (e) => { config.options.raidFriendAttr = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-raidFollowGameBossFilter').addEventListener('change', (e) => { config.options.raidFollowGameBossFilter = e.target.checked; saveConfig(); });
+    $('opt-raidMaxMembers').addEventListener('change', (e) => {
+      const v = clampInt(e.target.value, 0, 30, 0);
+      config.options.raidMaxMembers = v;
+      config.options.raidMaxEntryCount = v;
+      e.target.value = String(v);
+      saveConfig();
+    });
+    $('opt-raidMinHpPct').addEventListener('change', (e) => {
+      const v = clampInt(e.target.value, 0, 100, 0);
+      config.options.raidMinHpPct = v;
+      config.options.raidMinBossHpPct = v;
+      e.target.value = String(v);
+      saveConfig();
+    });
+    $('opt-raidMaxDurationMin').addEventListener('change', (e) => { config.options.raidMaxDurationMin = clampInt(e.target.value, 0, 720, 0); e.target.value = String(config.options.raidMaxDurationMin); saveConfig(); });
+    $('opt-raidMaxConsecutiveLosses').addEventListener('change', (e) => { config.options.raidMaxConsecutiveLosses = clampInt(e.target.value, 0, 50, 0); e.target.value = String(config.options.raidMaxConsecutiveLosses); saveConfig(); });
     $('opt-raidMaxBattles').addEventListener('change', (e) => { config.options.raidMaxBattles = Number(e.target.value) || 20; saveConfig(); });
     $('opt-raidSwitchTurn').addEventListener('change', (e) => { config.options.raidSwitchTurn = Number(e.target.value) || 0; saveConfig(); });
     $('opt-raidDeckStrategy').addEventListener('change', (e) => {
@@ -1094,11 +2498,25 @@
     });
     $('opt-raidDeckId').addEventListener('change', (e) => { config.options.raidDeckId = Number(e.target.value) || 0; saveConfig(); });
     $('opt-raidUseBpPotion').addEventListener('change', (e) => { config.options.raidUseBpPotion = e.target.checked; saveConfig(); });
+    $('opt-raidBpLimitedOnly').addEventListener('change', (e) => { config.options.raidBpLimitedOnly = e.target.checked; saveConfig(); });
     $('opt-raidMaxBpPotions').addEventListener('change', (e) => { config.options.raidMaxBpPotions = clampInt(e.target.value, 1, 999, 10); e.target.value = String(config.options.raidMaxBpPotions); saveConfig(); });
     $('opt-raidUseApPotion').addEventListener('change', (e) => { config.options.raidUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-raidApLimitedOnly').addEventListener('change', (e) => { config.options.raidApLimitedOnly = e.target.checked; saveConfig(); });
     $('opt-raidMaxApPotions').addEventListener('change', (e) => { config.options.raidMaxApPotions = clampInt(e.target.value, 1, 999, 5); e.target.value = String(config.options.raidMaxApPotions); saveConfig(); });
     $('opt-raidAutoRescue').addEventListener('change', (e) => { config.options.raidAutoRescue = e.target.checked; saveConfig(); });
-    $('opt-pushTarget').addEventListener('change', (e) => { config.options.pushTarget = e.target.value; saveConfig(); });
+
+    $('opt-pushTarget').addEventListener('change', (e) => {
+      config.options.pushTarget = e.target.value;
+      $('row-repeat-stage').style.display = e.target.value === 'repeat_stage' ? 'block' : 'none';
+      saveConfig();
+    });
+    $('opt-repeatStageId').addEventListener('change', (e) => {
+      config.options.repeatStageId = Number(e.target.value) || 0;
+      const opt = e.target.options[e.target.selectedIndex];
+      config.options.repeatStageSource = (opt && opt.dataset && opt.dataset.src) || 'event';
+      saveConfig();
+    });
+    $('opt-pushApBoostMult').addEventListener('change', (e) => { config.options.pushApBoostMult = Number(e.target.value) || 6; saveConfig(); });
     $('opt-pushMaxStages').addEventListener('change', (e) => { config.options.pushMaxStages = Number(e.target.value) || 15; saveConfig(); });
     $('opt-pushDeckStrategy').addEventListener('change', (e) => {
       config.options.pushDeckStrategy = e.target.value;
@@ -1106,22 +2524,54 @@
       saveConfig();
     });
     $('opt-pushDeckId').addEventListener('change', (e) => { config.options.pushDeckId = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-pushFriendAttr').addEventListener('change', (e) => { config.options.pushFriendAttr = Number(e.target.value) || 0; saveConfig(); });
     $('opt-pushUseApPotion').addEventListener('change', (e) => { config.options.pushUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-pushApLimitedOnly').addEventListener('change', (e) => { config.options.pushApLimitedOnly = e.target.checked; saveConfig(); });
     $('opt-pushMaxApPotions').addEventListener('change', (e) => { config.options.pushMaxApPotions = clampInt(e.target.value, 1, 999, 10); e.target.value = String(config.options.pushMaxApPotions); saveConfig(); });
+
+    $('opt-wqMult').addEventListener('change', (e) => { config.options.wqMult = Number(e.target.value) || 6; saveConfig(); });
+    $('opt-wqMaxRuns').addEventListener('change', (e) => { config.options.wqMaxRuns = clampInt(e.target.value, 1, 200, 10); e.target.value = String(config.options.wqMaxRuns); saveConfig(); });
+    $('opt-wqAllowTickets').addEventListener('change', (e) => { config.options.wqAllowTickets = e.target.checked; saveConfig(); });
+    $('opt-wqUseApPotion').addEventListener('change', (e) => { config.options.wqUseApPotion = e.target.checked; saveConfig(); });
+    $('opt-wqMaxApPotions').addEventListener('change', (e) => { config.options.wqMaxApPotions = clampInt(e.target.value, 1, 999, 5); e.target.value = String(config.options.wqMaxApPotions); saveConfig(); });
+
     $('opt-miningLimit').addEventListener('change', (e) => { config.options.miningLimit = Number(e.target.value) || 25; saveConfig(); });
+
+    $('opt-saMaxBattles').addEventListener('change', (e) => { config.options.saMaxBattles = clampInt(e.target.value, 1, 30, 5); e.target.value = String(config.options.saMaxBattles); saveConfig(); });
+    $('opt-saDeckStrategy').addEventListener('change', (e) => {
+      config.options.saDeckStrategy = e.target.value;
+      $('row-saDeckId').style.display = e.target.value === 'fixed' ? 'flex' : 'none';
+      saveConfig();
+    });
+    $('opt-saDeckId').addEventListener('change', (e) => { config.options.saDeckId = Number(e.target.value) || 0; saveConfig(); });
+
+    $('opt-ringUnitType').addEventListener('change', (e) => {
+      config.options.ringUnitType = e.target.value === 'summon' ? 'summon' : 'character';
+      saveConfig();
+      sendCommand('scanRing', { unitType: config.options.ringUnitType });
+    });
+    $('opt-ringBatchSize').addEventListener('change', (e) => { config.options.ringBatchSize = Number(e.target.value) || 50; saveConfig(); });
+    $('opt-ringMaxDraws').addEventListener('change', (e) => { config.options.ringMaxDraws = clampInt(e.target.value, 1, 9999, 100); e.target.value = String(config.options.ringMaxDraws); saveConfig(); });
+    $('opt-ringStopMinRank').addEventListener('change', (e) => { config.options.ringStopMinRank = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-ringStopKeyword').addEventListener('change', (e) => { config.options.ringStopKeyword = e.target.value.trim(); saveConfig(); });
+    $('opt-ringStopMatchMode').addEventListener('change', (e) => { config.options.ringStopMatchMode = e.target.value === 'all' ? 'all' : 'any'; saveConfig(); });
+    $('opt-ringStopMinValue').addEventListener('change', (e) => { config.options.ringStopMinValue = clampInt(e.target.value, 0, 999, 0); e.target.value = String(config.options.ringStopMinValue); saveConfig(); });
+
+    $('opt-upgradeCharAbilities').addEventListener('change', (e) => { config.options.upgradeCharAbilities = e.target.checked; saveConfig(); });
+    $('opt-deckStartId').addEventListener('change', (e) => { config.options.deckStartId = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-deckDamageType').addEventListener('change', (e) => { config.options.deckDamageType = e.target.value || 'auto'; saveConfig(); });
+    $('opt-deckAttr').addEventListener('change', (e) => { config.options.deckAttr = Number(e.target.value) || 0; saveConfig(); });
 
     $('opt-cnPatchEnabled').addEventListener('change', (e) => {
       config.cnPatchEnabled = e.target.checked;
       saveConfig();
       sendCommand('setI18n', { enabled: config.cnPatchEnabled });
     });
-
     $('opt-powerSaverMode').addEventListener('change', (e) => {
       config.powerSaverMode = e.target.checked;
       saveConfig();
       sendCommand('setPowerSaver', { enabled: config.powerSaverMode });
     });
-
     $('opt-keepScreenOn').addEventListener('change', (e) => {
       config.keepScreenOn = e.target.checked;
       saveConfig();
@@ -1144,44 +2594,67 @@
       const ed = normalizeEditionId(nextEd);
       if (ed === config.siteEdition) return;
       config.siteEdition = ed;
+      latestAccountFingerprint = '';
       saveConfig();
       syncEditionUi();
+      clearTransientCaches();
       if (bridge() && bridge().switchEdition) bridge().switchEdition(ed);
     }
 
-    $('opt-siteEdition').addEventListener('change', (e) => {
-      applyEditionSwitch(e.target.value);
-    });
-
+    $('opt-siteEdition').addEventListener('change', (e) => applyEditionSwitch(e.target.value));
     for (const btn of document.querySelectorAll('#edition-strip .ed-pill')) {
-      btn.addEventListener('click', () => {
-        applyEditionSwitch(btn.dataset.ed);
-      });
+      btn.addEventListener('click', () => applyEditionSwitch(btn.dataset.ed));
     }
 
     $('btn-hot-update').addEventListener('click', () => bridge() && bridge().checkHotUpdate && bridge().checkHotUpdate());
     $('btn-hot-rollback').addEventListener('click', () => bridge() && bridge().rollbackHotUpdate && bridge().rollbackHotUpdate());
-    $('btn-reload').addEventListener('click', () => bridge() && bridge().reloadGame());
-    $('btn-login').addEventListener('click', () => bridge() && bridge().goLogin());
-    $('btn-clear-cache').addEventListener('click', () => bridge() && bridge().clearCacheAndReload());
+    $('btn-reload').addEventListener('click', () => {
+      latestAccountFingerprint = '';
+      clearTransientCaches();
+      if (bridge() && bridge().reloadGame) bridge().reloadGame();
+    });
+    $('btn-login').addEventListener('click', () => {
+      latestAccountFingerprint = '';
+      clearTransientCaches();
+      if (bridge() && bridge().goLogin) bridge().goLogin();
+    });
+    $('btn-clear-cache').addEventListener('click', () => {
+      latestAccountFingerprint = '';
+      clearTransientCaches();
+      if (bridge() && bridge().clearCacheAndReload) bridge().clearCacheAndReload();
+    });
 
     try {
       const b = bridge();
       if (b && b.getInitialState) {
         const init = JSON.parse(b.getInitialState());
         if (init.config) {
+          const mergedOpts = { ...config.options, ...(init.config.options || {}) };
+          if (init.config.options && init.config.options.raidMaxEntryCount === undefined && init.config.options.raidMaxMembers !== undefined) {
+            mergedOpts.raidMaxEntryCount = init.config.options.raidMaxMembers;
+          }
+          if (init.config.options && init.config.options.raidMinBossHpPct === undefined && init.config.options.raidMinHpPct !== undefined) {
+            mergedOpts.raidMinBossHpPct = init.config.options.raidMinHpPct;
+          }
+          if (!mergedOpts.raidBossDecksByRegion && mergedOpts.raidBossDecks && typeof mergedOpts.raidBossDecks === 'object') {
+            const initEd = normalizeEditionId(init.config.siteEdition || config.siteEdition);
+            const initRg = initEd.startsWith('jp_') ? 'jp' : 'tw';
+            mergedOpts.raidBossDecksByRegion = { tw: {}, jp: {} };
+            mergedOpts.raidBossDecksByRegion[initRg] = { ...mergedOpts.raidBossDecks };
+          }
           config = {
             ...config,
             ...init.config,
             tasks: { ...config.tasks, ...(init.config.tasks || {}) },
-            options: { ...config.options, ...(init.config.options || {}) },
+            options: mergedOpts,
+            deckSnapshots: Array.isArray(init.config.deckSnapshots) ? init.config.deckSnapshots : [],
           };
         }
         if (Array.isArray(init.logs)) logs = init.logs;
         if (init.snapshot) renderSnapshot(init.snapshot);
         if (init.running) renderRunning(init.running);
         if (init.runtime) {
-          const v = init.runtime.version || '1.1.22';
+          const v = init.runtime.version || '2.0.0';
           if (init.runtime.siteEdition) {
             config.siteEdition = normalizeEditionId(init.runtime.siteEdition);
           }

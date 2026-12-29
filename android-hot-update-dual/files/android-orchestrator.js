@@ -65,11 +65,102 @@
   const running = {
     active: false,
     stopping: false,
-    mode: null, // 'daily' | 'raid' | 'push' | 'mining' | null
+    mode: null, // 'daily' | 'raid' | 'push' | 'mining' | 'weapon' | 'scoreAttack' | 'ring' | 'deck' | null
     currentTask: null,
     progressText: '',
     taskStatuses: {},
   };
+
+  function extractAffixNumericValue(item) {
+    if (!item || typeof item !== 'object') return 0;
+    for (const key of ['value', 'effectValue', 'num', 'power', 'rate']) {
+      const n = Number(item[key]);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const text = `${item.name || ''} ${item.description || ''} ${item.desc || ''}`;
+    const matches = text.match(/(\d+(?:\.\d+)?)\s*%?/g);
+    if (!matches || !matches.length) return 0;
+    let best = 0;
+    for (const m of matches) {
+      const n = parseFloat(m);
+      if (Number.isFinite(n) && n > best) best = n;
+    }
+    return best;
+  }
+
+  function evaluateRingBatch(batchItems, opts = {}) {
+    const items = Array.isArray(batchItems) ? batchItems : [];
+    const stopMinRank = Math.max(0, Number(opts.ringStopMinRank) || 0);
+    const stopMinValue = Math.max(0, Number(opts.ringStopMinValue) || 0);
+    const stopKeywords = String(opts.ringStopKeyword || '')
+      .split(/[,，、;\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const matchMode = opts.ringStopMatchMode === 'all' ? 'all' : 'any';
+
+    if ((stopMinRank <= 0 && stopKeywords.length === 0 && stopMinValue <= 0) || items.length === 0) {
+      return { hit: false, hits: [], reason: '' };
+    }
+
+    const hits = [];
+    for (const it of items) {
+      const rank = Number(it.rank || 0);
+      const val = extractAffixNumericValue(it);
+      const haystack = `${it.name || ''} ${it.description || ''} ${it.desc || ''}`.toLowerCase();
+      const rankOk = stopMinRank <= 0 || rank >= stopMinRank;
+      const valOk = stopMinValue <= 0 || val >= stopMinValue;
+      const itemKws = stopKeywords.filter((kw) => haystack.includes(kw));
+
+      let itemHit = false;
+      if (matchMode === 'all') {
+        itemHit = rankOk && valOk && (stopKeywords.length === 0 || itemKws.length === stopKeywords.length);
+      } else if (stopKeywords.length > 0) {
+        if (stopMinValue > 0) {
+          const kwTrigger = itemKws.length > 0 && rankOk && valOk;
+          const rankValTrigger = stopMinRank > 0 && rank >= stopMinRank && val >= stopMinValue;
+          itemHit = kwTrigger || rankValTrigger;
+        } else {
+          itemHit = (stopMinRank > 0 && rank >= stopMinRank) || itemKws.length > 0;
+        }
+      } else {
+        itemHit = rankOk && valOk;
+      }
+
+      if (itemHit) {
+        const valTag = val > 0 ? `(${val})` : '';
+        hits.push(`R${rank} ${it.name}${valTag}×${it.count || 1}`);
+      }
+    }
+
+    if (hits.length > 0) {
+      return { hit: true, hits, reason: `命中目标词条：${hits.slice(0, 3).join('、')}` };
+    }
+    return { hit: false, hits: [], reason: '' };
+  }
+
+  function buildDailyTaskPayload(opts) {
+    const o = opts || {};
+    return {
+      trainingScope: o.trainingScope === 'gold' ? 'gold' : 'all',
+      trainingLimit: 10,
+      growthAttr: Math.max(0, Math.min(6, Number(o.growthAttr) || 0)),
+      onlyZeroAp: false,
+      apReserve: Math.max(0, Number(o.apReserve) || 0),
+      dailyUseApPotion: Boolean(o.dailyUseApPotion),
+      dailyApLimitedOnly: o.dailyApLimitedOnly !== false,
+      maxApPotions: Math.max(1, Math.min(999, Number(o.maxApPotions) || 5)),
+      deckId: 0,
+      allowSkipTickets: Boolean(o.allowSkipTickets),
+      harvestAutoReceive: true,
+      harvestAutoReplant: true,
+      claimEventMissions: Boolean(o.claimEventMissions),
+      eventBoxAutoReset: Boolean(o.eventBoxAutoReset),
+      allowApOverflow: false,
+      skipPresentStamina: true,
+      equipSaleMaxRarity: 2, // Safe: N+R only, never SSR+
+      humanizedDelay: true,
+    };
+  }
 
   function postEvent(type, payload) {
     try {
@@ -80,12 +171,166 @@
     } catch {}
   }
 
+  function sanitizeLogText(text) {
+    return String(text || '')
+      .replace(
+        /((?:["']?)(?:displayId|userCd|raidCd|characterCd|summonCd|equipmentCd|token|access_token|accessToken|session_id|sessionId|password|cookie)(?:["']?)\s*[:=]\s*["']?)([^"',\s;，；)}\]]+)/gi,
+        '$1***'
+      )
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***');
+  }
+
+  function postToast(level, text) {
+    const safeLevel = ['info', 'success', 'warn', 'error'].includes(level) ? level : 'info';
+    postEvent('toast', {
+      level: safeLevel,
+      text: sanitizeLogText(text),
+    });
+  }
+
   function addLog(level, text) {
+    const safeLevel = ['info', 'success', 'warn', 'error', 'skip'].includes(level) ? level : 'info';
     postEvent('log', {
-      level,
-      text: String(text || ''),
+      level: safeLevel,
+      text: sanitizeLogText(text),
       ts: Date.now(),
     });
+  }
+
+  const scanEpochs = {};
+  function nextScanEpoch(key) {
+    scanEpochs[key] = (scanEpochs[key] || 0) + 1;
+    return scanEpochs[key];
+  }
+
+  function isValidDeckPreset(preset) {
+    return Boolean(
+      preset &&
+      typeof preset === 'object' &&
+      !Array.isArray(preset) &&
+      typeof preset.then !== 'function' &&
+      Array.isArray(preset.characters) &&
+      Array.isArray(preset.summons)
+    );
+  }
+
+  function getAccountContext(helper) {
+    try {
+      const id = helper && typeof helper.getAccountIdentity === 'function' ? helper.getAccountIdentity() : null;
+      const fp = (id && id.accountFingerprint) || '';
+      let regionGroup = 'tw';
+      try {
+        const b = bridge();
+        if (b && typeof b.getSavedConfig === 'function') {
+          const saved = JSON.parse(b.getSavedConfig() || '{}');
+          if (/^jp_/i.test(String((saved && saved.siteEdition) || ''))) regionGroup = 'jp';
+        }
+      } catch {}
+      return {
+        ready: Boolean(id && id.ready && fp),
+        accountFingerprint: fp,
+        regionGroup,
+        expectedAccountKey: fp ? `${regionGroup}:${fp}` : '',
+      };
+    } catch {
+      return { ready: false, accountFingerprint: '', regionGroup: 'tw', expectedAccountKey: '' };
+    }
+  }
+
+  function captureGemSnapshot(helper) {
+    try {
+      const snap = helper && typeof helper.getSnapshot === 'function' ? helper.getSnapshot() : null;
+      const p = snap && snap.player;
+      if (!p || typeof p.totalGem !== 'number') return null;
+      return {
+        totalGem: Number(p.totalGem),
+        paidGem: typeof p.paidGem === 'number' ? Number(p.paidGem) : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function checkGemCircuitBreaker(helper, beforeSnap, contextLabel) {
+    if (!beforeSnap) return false;
+    const afterSnap = captureGemSnapshot(helper);
+    if (!afterSnap) return false;
+    const paidDropped = beforeSnap.paidGem !== null && afterSnap.paidGem !== null && afterSnap.paidGem < beforeSnap.paidGem;
+    const totalDropped = afterSnap.totalGem < beforeSnap.totalGem;
+    if (!paidDropped && !totalDropped) return false;
+    const diffPaid = paidDropped ? beforeSnap.paidGem - afterSnap.paidGem : 0;
+    const diffTotal = totalDropped ? beforeSnap.totalGem - afterSnap.totalGem : 0;
+    running.stopping = true;
+    if (helper && typeof helper.requestStop === 'function') {
+      try { helper.requestStop(); } catch {}
+    }
+    const msg = `🚨 神绊石安全熔断触发（${contextLabel}）：检测到神绊石异常减少（总石 -${diffTotal}${diffPaid ? `，付费石 -${diffPaid}` : ''}），已立即中止全部后续操作！`;
+    addLog('error', msg);
+    postToast('error', msg);
+    return true;
+  }
+
+  function compactWeaponOverview(ov) {
+    if (!ov || typeof ov !== 'object') return { totalAreas: 0, totalStages: 0, areas: [] };
+    return {
+      totalAreas: Number(ov.totalAreas) || 0,
+      totalStages: Number(ov.totalStages) || 0,
+      areas: (ov.areas || []).map((a) => ({
+        areaId: Number(a.areaId) || 0,
+        areaName: String(a.areaName || ''),
+        unitId: Number(a.unitId) || 0,
+        equipmentId: Number(a.equipmentId) || 0,
+        name: String(a.name || ''),
+        weaponName: String(a.weaponName || ''),
+        attr: String(a.attr || ''),
+        count: Number(a.count) || 0,
+        exchanged: Boolean(a.exchanged),
+        owned: a.owned,
+        stages: (a.stages || []).map((s) => ({
+          stageId: Number(s.stageId) || 0,
+          stageName: String(s.stageName || ''),
+          apCost: Number(s.apCost) || 0,
+          cleared: Boolean(s.cleared),
+          remainCount: Number(s.remainCount) || 0,
+          playable: Boolean(s.playable),
+          difficulty: Number(s.difficulty) || 0,
+        })),
+      })),
+    };
+  }
+
+  function compactRingOverview(ov) {
+    if (!ov || typeof ov !== 'object') return { unitType: 'character', totalBooks: 0, totalOwnedAbilities: 0, books: [], ownedAbilities: [], units: [] };
+    return {
+      unitType: ov.unitType === 'summon' ? 'summon' : 'character',
+      totalBooks: Number(ov.totalBooks) || 0,
+      totalOwnedAbilities: Number(ov.totalOwnedAbilities) || 0,
+      books: (ov.books || []).map((b) => ({
+        itemType: Number(b.itemType) || 0,
+        itemId: Number(b.itemId) || 0,
+        name: String(b.name || ''),
+        count: Number(b.count) || 0,
+      })),
+      ownedAbilities: (ov.ownedAbilities || []).slice(0, 120).map((a) => ({
+        ringEffectId: Number(a.ringEffectId) || 0,
+        name: String(a.name || ''),
+        rank: Number(a.rank) || 0,
+        count: Number(a.count) || 0,
+        description: String(a.description || a.desc || ''),
+      })),
+      units: (ov.units || []).slice(0, 120).map((u) => ({
+        unitId: Number(u.unitId) || 0,
+        name: String(u.name || ''),
+        attr: String(u.attr || ''),
+        rarity: Number(u.rarity) || 0,
+        level: Number(u.level) || 1,
+        slots: (u.slots || []).map((s) => ({
+          slotNum: Number(s.slotNum) || 0,
+          unlocked: Boolean(s.unlocked),
+          ability: s.ability ? { name: String(s.ability.name || ''), rank: Number(s.ability.rank) || 0 } : null,
+        })),
+      })),
+    };
   }
 
   function pushRunning() {
@@ -369,6 +614,10 @@
         addLog('success', '已自动从标题画面进入游戏主页');
       }
 
+      let doneCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+
       for (const key of taskKeys) {
         if (running.stopping) {
           addLog('warn', '已按请求停止后续日常任务');
@@ -382,37 +631,35 @@
         addLog('info', `开始执行：${title}…`);
 
         try {
-          const payload = {
-            trainingScope: 'all',
-            trainingLimit: 10,
-            onlyZeroAp: false,
-            apReserve: 0,
-            dailyUseApPotion: Boolean(opts.dailyUseApPotion),
-            maxApPotions: Math.max(1, Math.min(999, Number(opts.maxApPotions) || 5)),
-            deckId: 0,
-            allowSkipTickets: Boolean(opts.allowSkipTickets),
-            harvestAutoReceive: true,
-            harvestAutoReplant: true,
-            claimEventMissions: Boolean(opts.claimEventMissions),
-            eventBoxAutoReset: Boolean(opts.eventBoxAutoReset),
-            allowApOverflow: false,
-            skipPresentStamina: true,
-            equipSaleMaxRarity: 2, // Safe: N+R only, never SSR+
-            humanizedDelay: true,
-          };
+          const gemBefore = captureGemSnapshot(helper);
+          const payload = buildDailyTaskPayload(opts);
           const result = await helper.runTask(key, payload);
+          if (checkGemCircuitBreaker(helper, gemBefore, `日常·${title}`)) {
+            failedCount++;
+            running.taskStatuses[key] = 'failed';
+            break;
+          }
           if (result && result.status === 'done') {
+            doneCount++;
             running.taskStatuses[key] = 'done';
             addLog('success', `${title}：${result.summary}`);
             if (result.details) addLog('info', `└ 明细：${result.details}`);
           } else if (result && (result.status === 'unconfirmed' || result.status === 'stopped')) {
-            running.taskStatuses[key] = result.status === 'unconfirmed' ? 'failed' : 'skipped';
+            if (result.status === 'unconfirmed') {
+              failedCount++;
+              running.taskStatuses[key] = 'failed';
+            } else {
+              skippedCount++;
+              running.taskStatuses[key] = 'skipped';
+            }
             addLog('warn', `${title}：${result.summary || '已停止或回执未确认'}`);
           } else {
+            skippedCount++;
             running.taskStatuses[key] = 'skipped';
             addLog('skip', `${title}：${(result && result.summary) || '无需执行'}`);
           }
         } catch (err) {
+          failedCount++;
           running.taskStatuses[key] = 'failed';
           addLog('error', `${title}失败：${err && err.message ? err.message : err}`);
         }
@@ -423,10 +670,85 @@
       }
 
       if (!running.stopping) {
-        addLog('success', '一键日常流水线全部执行完毕！');
+        if (failedCount > 0 && failedCount === taskKeys.length) {
+          const errMsg = `一键日常执行结束：全部 ${failedCount} 项任务均失败，请检查日志或重新连接游戏。`;
+          addLog('error', errMsg);
+          postToast('error', errMsg);
+        } else if (failedCount > 0) {
+          addLog('warn', `一键日常执行结束：成功 ${doneCount} 项，跳过 ${skippedCount} 项，失败 ${failedCount} 项`);
+        } else {
+          addLog('success', '一键日常流水线全部执行完毕！');
+        }
       }
     } catch (err) {
       addLog('error', err && err.message ? err.message : String(err));
+    } finally {
+      running.active = false;
+      running.stopping = false;
+      running.mode = null;
+      running.currentTask = null;
+      running.progressText = '';
+      pushSnapshot();
+      pushRunning();
+    }
+  }
+
+  async function executeSingleDailyTask(taskKey, cfg) {
+    if (running.active) {
+      addLog('warn', '已有任务在运行中，请先停止当前任务');
+      return;
+    }
+    const helper = getHelper();
+    if (!helper) {
+      addLog('error', '游戏引擎尚未就绪，请等待进入游戏标题/主页后再试');
+      return;
+    }
+    if (!TASK_META[taskKey]) {
+      addLog('warn', `未知日常任务：${taskKey}`);
+      return;
+    }
+
+    const title = TASK_META[taskKey];
+    const opts = (cfg && cfg.options) || {};
+    running.active = true;
+    running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
+    running.mode = 'daily';
+    running.currentTask = taskKey;
+    running.progressText = `正在单项执行：${title}…`;
+    running.taskStatuses = { [taskKey]: 'running' };
+    pushRunning();
+
+    try {
+      await helper.ensureInGame();
+      const gemBefore = captureGemSnapshot(helper);
+      addLog('info', `单项执行：${title}…`);
+      const result = await helper.runTask(taskKey, buildDailyTaskPayload(opts));
+      if (checkGemCircuitBreaker(helper, gemBefore, `单项日常·${title}`)) {
+        running.taskStatuses[taskKey] = 'failed';
+        return;
+      }
+      if (result && result.status === 'done') {
+        running.taskStatuses[taskKey] = 'done';
+        addLog('success', `${title}：${result.summary}`);
+        if (result.details) addLog('info', `└ 明细：${result.details}`);
+        postToast('success', `${title}：${result.summary}`);
+      } else if (result && (result.status === 'unconfirmed' || result.status === 'stopped')) {
+        running.taskStatuses[taskKey] = result.status === 'unconfirmed' ? 'failed' : 'skipped';
+        const msg = `${title}：${result.summary || '已停止或回执未确认'}`;
+        addLog('warn', msg);
+        postToast('warn', msg);
+      } else {
+        running.taskStatuses[taskKey] = 'skipped';
+        const msg = `${title}：${(result && result.summary) || '无需执行'}`;
+        addLog('skip', msg);
+        postToast('warn', msg);
+      }
+    } catch (err) {
+      running.taskStatuses[taskKey] = 'failed';
+      const msg = `${title}失败：${err && err.message ? err.message : err}`;
+      addLog('error', msg);
+      postToast('error', msg);
     } finally {
       running.active = false;
       running.stopping = false;
@@ -450,6 +772,14 @@
     }
 
     const rawOpts = (cfg && cfg.options) || {};
+    const raidMaxEntryCount = Math.max(
+      0,
+      Number(rawOpts.raidMaxEntryCount !== undefined ? rawOpts.raidMaxEntryCount : rawOpts.raidMaxMembers) || 0
+    );
+    const raidMinBossHpPct = Math.max(
+      0,
+      Math.min(100, Number(rawOpts.raidMinBossHpPct !== undefined ? rawOpts.raidMinBossHpPct : rawOpts.raidMinHpPct) || 0)
+    );
     const opts = {
       raidCategory: rawOpts.raidCategory || 'auto',
       raidMode: rawOpts.raidMode || 'rescue',
@@ -459,18 +789,25 @@
           ? rawOpts.raidDifficulties.map(Number)
           : [20, 30, 40, 41, 50, 60],
       raidRescueSource: rawOpts.raidRescueSource || 'all',
-      raidMaxMembers: Math.max(0, Number(rawOpts.raidMaxMembers) || 0),
-      raidMinHpPct: Math.max(0, Math.min(100, Number(rawOpts.raidMinHpPct) || 0)),
+      raidMaxEntryCount,
+      raidMinBossHpPct,
+      raidFollowGameBossFilter: rawOpts.raidFollowGameBossFilter !== false,
       raidHostAttr: Number(rawOpts.raidHostAttr) || 0,
+      raidFriendAttr: Math.max(0, Math.min(6, Number(rawOpts.raidFriendAttr) || 0)),
+      raidBossDecks: rawOpts.raidBossDecks && typeof rawOpts.raidBossDecks === 'object' ? { ...rawOpts.raidBossDecks } : {},
       raidAutoRescue: rawOpts.raidAutoRescue !== false,
       raidRescueScope: 'all',
       raidSwitchTurn: Number(rawOpts.raidSwitchTurn) || 0,
       raidDeckStrategy: rawOpts.raidDeckStrategy || 'last',
       raidDeckId: Number(rawOpts.raidDeckId) || 0,
       raidUseBpPotion: rawOpts.raidUseBpPotion !== false,
+      raidBpLimitedOnly: rawOpts.raidBpLimitedOnly !== false,
       raidMaxBpPotions: Math.max(1, Math.min(999, Number(rawOpts.raidMaxBpPotions) || 10)),
       raidUseApPotion: rawOpts.raidUseApPotion !== false,
+      raidApLimitedOnly: rawOpts.raidApLimitedOnly !== false,
       raidMaxApPotions: Math.max(1, Math.min(999, Number(rawOpts.raidMaxApPotions) || 5)),
+      raidMaxDurationMin: Math.max(0, Math.min(720, Number(rawOpts.raidMaxDurationMin) || 0)),
+      raidMaxConsecutiveLosses: Math.max(0, Math.min(50, Number(rawOpts.raidMaxConsecutiveLosses) || 0)),
     };
 
     const maxBattles = opts.raidMaxBattles;
@@ -497,10 +834,27 @@
     pushRunning();
 
     const budgetState = { bpPotionsUsed: 0, apPotionsUsed: 0 };
+    const startedAt = Date.now();
     let battlesDone = 0;
     let resultsClaimed = 0;
+    let mvpCount = 0;
+    let semiMvpCount = 0;
+    let consecutiveLosses = 0;
     let emptyWaitStreak = 0;
     let loggedFallbackTip = false;
+    let lastBattleCategory = opts.raidCategory;
+
+    const pushRaidReport = () => {
+      postEvent('raidReport', {
+        battlesDone,
+        resultsClaimed,
+        mvpCount,
+        semiMvpCount,
+        bpPotionsUsed: budgetState.bpPotionsUsed,
+        apPotionsUsed: budgetState.apPotionsUsed,
+        elapsedMin: Math.floor((Date.now() - startedAt) / 60000),
+      });
+    };
 
     try {
       const enterRes = await helper.ensureInGame();
@@ -509,10 +863,20 @@
       }
 
       addLog('info', `开始 ${catLabel} 挂机（模式：${modeLabel}，上限 ${maxBattles} 场）…`);
+      pushRaidReport();
+      let gemSnap = captureGemSnapshot(helper);
 
       while (battlesDone < maxBattles) {
         if (running.stopping) {
           addLog('warn', `已按请求停止 RAID 挂机（已参战 ${battlesDone} 场，领取结算 ${resultsClaimed} 场）`);
+          break;
+        }
+        if (opts.raidMaxDurationMin > 0 && Date.now() - startedAt >= opts.raidMaxDurationMin * 60000) {
+          addLog('warn', `已达到最长挂机时长上限（${opts.raidMaxDurationMin} 分钟），自动停止 RAID 挂机`);
+          break;
+        }
+        if (opts.raidMaxConsecutiveLosses > 0 && consecutiveLosses >= opts.raidMaxConsecutiveLosses) {
+          addLog('warn', `连续失败/全灭已达 ${consecutiveLosses} 场上限，自动停止 RAID 挂机`);
           break;
         }
 
@@ -536,6 +900,18 @@
           addLog('info', step.fallbackTip);
         }
 
+        if (step.action === 'stopped') {
+          addLog('warn', step.summary || `已按请求停止 RAID 挂机（已参战 ${battlesDone} 场，领取结算 ${resultsClaimed} 场）`);
+          break;
+        }
+
+        if (step.action === 'disconnected') {
+          const reason = step.summary || '检测到游戏断线或已退回标题画面，已安全停止 RAID 挂机';
+          addLog('error', `RAID 异常中止：${reason}`);
+          postToast('error', reason);
+          break;
+        }
+
         if (step.action === 'blocked') {
           addLog('warn', step.summary || 'RAID 条件不满足，已停止挂机');
           break;
@@ -543,7 +919,10 @@
 
         if (step.action === 'claimed_results') {
           resultsClaimed += step.claimedCount || 0;
+          mvpCount += step.mvpCount || 0;
+          semiMvpCount += step.semiMvpCount || 0;
           addLog('success', `领取结算：${step.summary}`);
+          pushRaidReport();
           pushSnapshot();
           await humanizedSleep(500, 1200);
           continue;
@@ -567,6 +946,12 @@
 
         if (step.action === 'battle_started') {
           emptyWaitStreak = 0;
+          lastBattleCategory = step.isEventRaid ? 'event' : 'regular';
+
+          if (step.lateAccepted || running.stopping) {
+            addLog('warn', step.summary || `已按请求停止 RAID 挂机（场次「${step.stageName || '当前战斗'}」已开战，请在游戏内接管或结算）`);
+            break;
+          }
 
           addLog(
             'info',
@@ -582,7 +967,7 @@
 
           if (battleOutcome.outcome === 'fatal_title') {
             addLog('error', `RAID 异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
-            postEvent('toast', { level: 'error', text: battleOutcome.reason || '游戏已返回标题画面，已安全停止' });
+            postToast('error', battleOutcome.reason || '游戏已返回标题画面，已安全停止');
             break;
           }
 
@@ -593,38 +978,49 @@
 
           battlesDone++;
           pushSnapshot();
+          if (checkGemCircuitBreaker(helper, gemSnap, `RAID「${step.stageName}」`)) break;
+          gemSnap = captureGemSnapshot(helper) || gemSnap;
 
           if (battleOutcome.outcome === 'suspended_wipe') {
+            consecutiveLosses++;
             addLog('warn', `「${step.stageName}」队伍全灭，已自动求援并切下一车`);
           } else if (battleOutcome.outcome === 'suspended_turn') {
+            consecutiveLosses = 0;
             addLog(
               'success',
               `「${step.stageName}」已打满 ${opts.raidSwitchTurn} 回合（伤害 ${(battleOutcome.damage || 0).toLocaleString()}），切下一车`
             );
           } else if (battleOutcome.outcome === 'lose') {
+            consecutiveLosses++;
             addLog('warn', `「${step.stageName}」讨伐超时或失败`);
           } else if (battleOutcome.outcome === 'not_in_battle') {
             addLog('warn', `「${step.stageName}」战斗状态异常退出（可能断线或已结束）`);
           } else {
+            consecutiveLosses = 0;
             addLog('success', `讨伐完成：「${step.stageName}」（${battlesDone}/${maxBattles}）`);
           }
+          pushRaidReport();
 
           await humanizedSleep(600, 1400);
+          continue;
         }
+
+        addLog('warn', `RAID 收到未知步骤状态（${step.action || 'empty'}），已安全停止以防死循环`);
+        break;
       }
 
-      if (!running.stopping && battlesDone > 0) {
+      if (!running.stopping && battlesDone > 0 && typeof helper.claimRaidResultsOnly === 'function') {
         try {
-          const finalSweep = await helper.raidNextStep(
-            { ...opts, claimOnly: true },
-            budgetState
-          );
+          const finalSweep = await helper.claimRaidResultsOnly({ raidCategory: lastBattleCategory });
           if (finalSweep && finalSweep.action === 'claimed_results') {
             resultsClaimed += finalSweep.claimedCount || 0;
+            mvpCount += finalSweep.mvpCount || 0;
+            semiMvpCount += finalSweep.semiMvpCount || 0;
             addLog('success', `收尾结算：${finalSweep.summary}`);
           }
         } catch {}
       }
+      pushRaidReport();
 
       addLog(
         'success',
@@ -655,23 +1051,43 @@
     }
 
     const rawOpts = (cfg && cfg.options) || {};
+    const validMult = [1, 4, 6].includes(Number(rawOpts.pushApBoostMult)) ? Number(rawOpts.pushApBoostMult) : 6;
     const opts = {
       pushTarget: rawOpts.pushTarget || 'main_normal',
-      pushEventId: 0,
+      pushEventId: Number(rawOpts.pushEventId) || 0,
+      repeatStageId: Math.max(0, Number(rawOpts.repeatStageId) || 0),
+      repeatStageSource: rawOpts.repeatStageSource || 'event',
+      pushApBoostMult: validMult,
       pushMaxStages: Math.max(1, Math.min(100, Number(rawOpts.pushMaxStages) || 15)),
       pushDeckStrategy: rawOpts.pushDeckStrategy || 'counter',
       pushDeckId: Number(rawOpts.pushDeckId) || 0,
+      pushFriendAttr: Math.max(0, Math.min(6, Number(rawOpts.pushFriendAttr) || 0)),
       pushUseApPotion: rawOpts.pushUseApPotion !== false,
+      pushApLimitedOnly: rawOpts.pushApLimitedOnly !== false,
       pushMaxApPotions: Math.max(1, Math.min(999, Number(rawOpts.pushMaxApPotions) || 10)),
+      apReserve: Math.max(0, Number(rawOpts.apReserve) || 0),
+      ...(Array.isArray(rawOpts.targets) ? { targets: rawOpts.targets } : {}),
+      ...(rawOpts.includeExchanged !== undefined ? { includeExchanged: Boolean(rawOpts.includeExchanged) } : {}),
     };
 
     const maxStages = opts.pushMaxStages;
+    if (opts.pushTarget === 'repeat_stage' && (!opts.repeatStageId || opts.repeatStageId <= 0)) {
+      addLog('warn', '请先刷新并选择要连刷的指定关卡');
+      postToast('warn', '请先刷新并选择要连刷的指定关卡');
+      return;
+    }
     const modeLabel =
       opts.pushTarget === 'main_hard'
         ? '主线 HARD'
         : opts.pushTarget === 'event'
           ? '当前活动关卡'
-          : '主线 NORMAL';
+          : opts.pushTarget === 'repeat_stage'
+            ? `指定关卡 ${validMult}x 连刷`
+            : opts.pushTarget === 'weapon_repeat'
+              ? `武器碎片普通打关 (${validMult}x)`
+              : opts.pushTarget === 'weapon_first'
+                ? '武器关首通拿石'
+                : '主线 NORMAL';
 
     running.active = true;
     running.stopping = false;
@@ -694,6 +1110,7 @@
       }
 
       addLog('info', `开始自动推图：${modeLabel}（最多 ${maxStages} 战，自动跳过关联剧情）…`);
+      let gemSnap = captureGemSnapshot(helper);
 
       while (stagesCleared < maxStages) {
         if (running.stopping) {
@@ -707,6 +1124,20 @@
         const step = await helper.pushNextQuestStep(opts, budgetState);
         if (!step || step.action === 'complete') {
           addLog('success', (step && step.summary) || `${modeLabel}已全部推进完成！`);
+          break;
+        }
+        if ((step.apPotionsUsed || 0) > 0) {
+          budgetState.apPotionsUsed += step.apPotionsUsed || 0;
+          addLog('info', `自动补充体力：${(step.potionItems || []).join('、')}`);
+        }
+        if (step.action === 'stopped') {
+          addLog('warn', step.summary || `已按请求停止推图（已通关 ${stagesCleared} 关，读完 ${storiesRead} 篇剧情）`);
+          break;
+        }
+        if (step.action === 'disconnected') {
+          const reason = step.summary || '检测到游戏断线或已退回标题画面，已安全停止推图';
+          addLog('error', `自动推图异常中止：${reason}`);
+          postToast('error', reason);
           break;
         }
         if (step.action === 'blocked') {
@@ -723,18 +1154,20 @@
           continue;
         }
         if (step.action === 'battle_started') {
-          budgetState.apPotionsUsed += step.apPotionsUsed || 0;
-          if (step.apPotionsUsed > 0) {
-            addLog('info', `自动补充体力：${(step.potionItems || []).join('、')}`);
+          if (step.lateAccepted || running.stopping) {
+            addLog('warn', step.summary || `已按请求停止推图（关卡「${step.stageName || '当前战斗'}」已开战，请在游戏内接管或结算）`);
+            break;
           }
           addLog('info', `[${stagesCleared + 1}/${maxStages}] 出击「${step.stageName}」`);
 
           const battleOutcome = await waitForActiveBattle(step.stageName, 'QUEST_TOP', {});
           pushSnapshot();
+          if (checkGemCircuitBreaker(helper, gemSnap, `推图「${step.stageName}」`)) break;
+          gemSnap = captureGemSnapshot(helper) || gemSnap;
 
           if (battleOutcome.outcome === 'fatal_title') {
             addLog('error', `自动推图异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
-            postEvent('toast', { level: 'error', text: battleOutcome.reason || '游戏已返回标题画面，已安全停止' });
+            postToast('error', battleOutcome.reason || '游戏已返回标题画面，已安全停止');
             break;
           }
           if (battleOutcome.outcome === 'stopped') {
@@ -752,7 +1185,10 @@
           stagesCleared++;
           addLog('success', `通关「${step.stageName}」（${stagesCleared}/${maxStages}）`);
           await humanizedSleep(600, 1400);
+          continue;
         }
+        addLog('warn', `推图收到未知步骤状态（${step.action || 'empty'}），已安全停止以防死循环`);
+        break;
       }
 
       if (stagesCleared > 0 || storiesRead > 0) {
@@ -785,7 +1221,11 @@
 
     const rawOpts = (cfg && cfg.options) || {};
     const limit = Math.max(1, Math.min(100, Number(rawOpts.miningLimit) || 25));
-    const categories = ['character', 'summon', 'main', 'side', 'event'];
+    const allowedCats = ['character', 'summon', 'main', 'side', 'event'];
+    const rawCats = Array.isArray(rawOpts.miningCategories)
+      ? rawOpts.miningCategories.filter((c) => allowedCats.includes(c))
+      : [];
+    const categories = rawCats.length > 0 ? rawCats : allowedCats;
 
     running.active = true;
     running.stopping = false;
@@ -860,6 +1300,372 @@
     }
   }
 
+  async function executeWeaponQuest(payload) {
+    if (running.active) {
+      addLog('warn', '已有任务在运行中，请先停止当前任务');
+      return;
+    }
+    const helper = getHelper();
+    if (!helper) {
+      addLog('error', '游戏引擎尚未就绪，请等待进入游戏主页后再试');
+      return;
+    }
+    const p = payload || {};
+    const mode = p.mode === 'first' ? 'first' : p.mode === 'battle' ? 'battle' : 'farm';
+    const targets = Array.isArray(p.targets)
+      ? p.targets
+          .map((t) => ({
+            areaId: Number(t.areaId),
+            unitId: Number(t.unitId),
+            equipmentId: Number(t.equipmentId),
+          }))
+          .filter((t) => Number.isSafeInteger(t.areaId) && t.areaId > 0 && Number.isSafeInteger(t.unitId) && t.unitId > 0 && Number.isSafeInteger(t.equipmentId) && t.equipmentId > 0)
+      : [];
+    if (!targets.length) {
+      addLog('warn', '请先刷新并勾选至少一位目标角色');
+      postToast('warn', '请先勾选至少一位目标角色');
+      return;
+    }
+
+    if (mode === 'first' || mode === 'battle') {
+      await executeQuestPush({
+        options: {
+          pushTarget: mode === 'battle' ? 'weapon_repeat' : 'weapon_first',
+          targets,
+          includeExchanged: Boolean(p.includeExchanged),
+          pushMaxStages: Math.max(1, Math.min(100, Number(p.maxRuns) || 10)),
+          pushApBoostMult: [1, 4, 6].includes(Number(p.apBoostMult)) ? Number(p.apBoostMult) : 6,
+          pushDeckStrategy: p.deckStrategy || 'counter',
+          pushDeckId: Number(p.deckId) || 0,
+          pushUseApPotion: Boolean(p.useApPotion),
+          pushApLimitedOnly: p.apLimitedOnly !== false,
+          pushMaxApPotions: Math.max(1, Math.min(999, Number(p.maxApPotions) || 5)),
+          apReserve: Math.max(0, Number(p.apReserve) || 0),
+        },
+      });
+      try {
+        if (typeof helper.getWeaponQuestOverview === 'function') {
+          const refreshedOv = await Promise.resolve(helper.getWeaponQuestOverview());
+          postEvent('weaponQuestOverview', compactWeaponOverview(refreshedOv));
+        }
+      } catch {}
+      return;
+    }
+
+    running.active = true;
+    running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
+    running.mode = 'weapon';
+    running.currentTask = 'weaponQuest';
+    running.progressText = '正在扫荡武器碎片关卡…';
+    running.taskStatuses = {};
+    pushRunning();
+
+    try {
+      await helper.ensureInGame();
+      const gemSnap = captureGemSnapshot(helper);
+      const res = await helper.runWeaponQuestFarm({
+        targets,
+        includeExchanged: Boolean(p.includeExchanged),
+        maxRuns: Math.max(1, Math.min(200, Number(p.maxRuns) || 10)),
+        apReserve: Math.max(0, Number(p.apReserve) || 0),
+        allowSkipTickets: Boolean(p.allowSkipTickets),
+        useApPotion: Boolean(p.useApPotion),
+        maxApPotions: Math.max(1, Math.min(999, Number(p.maxApPotions) || 5)),
+        deckId: Number(p.deckId) || 0,
+      });
+      if (checkGemCircuitBreaker(helper, gemSnap, '武器碎片扫荡')) {
+        return;
+      }
+      if (res && res.status === 'done') {
+        addLog('success', `武器碎片扫荡：${res.summary}`);
+        if (res.details) addLog('info', `└ 明细：${res.details}`);
+        postToast('success', res.summary);
+      } else {
+        const lvl = res && (res.status === 'unconfirmed' || res.status === 'stopped') ? 'warn' : 'skip';
+        const msg = `武器碎片扫荡：${(res && res.summary) || '未执行'}`;
+        addLog(lvl, msg);
+        postToast('warn', msg);
+      }
+      try {
+        if (typeof helper.getWeaponQuestOverview === 'function') {
+          const refreshedOv = await Promise.resolve(helper.getWeaponQuestOverview());
+          postEvent('weaponQuestOverview', compactWeaponOverview(refreshedOv));
+        }
+      } catch {}
+    } catch (err) {
+      const msg = `武器碎片扫荡失败：${err && err.message ? err.message : err}`;
+      addLog('error', msg);
+      postToast('error', msg);
+    } finally {
+      running.active = false;
+      running.stopping = false;
+      running.mode = null;
+      running.currentTask = null;
+      running.progressText = '';
+      pushSnapshot();
+      pushRunning();
+    }
+  }
+
+  async function executeScoreAttack(payload) {
+    if (running.active) {
+      addLog('warn', '已有任务在运行中，请先停止当前任务');
+      return;
+    }
+    const helper = getHelper();
+    if (!helper) {
+      addLog('error', '游戏引擎尚未就绪，请等待进入游戏主页后再试');
+      return;
+    }
+    const p = payload || {};
+    const eventId = Number(p.eventId) || 0;
+    const stageId = Number(p.stageId) || 0;
+    if (!eventId || !stageId) {
+      addLog('warn', '请先刷新并选择武斗会活动与关卡');
+      postToast('warn', '请先选择武斗会活动与关卡');
+      return;
+    }
+    const maxBattles = Math.max(1, Math.min(30, Number(p.maxBattles) || 5));
+
+    running.active = true;
+    running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
+    running.mode = 'scoreAttack';
+    running.currentTask = 'scoreAttack';
+    running.progressText = `准备武斗会自动挑战（上限 ${maxBattles} 场）…`;
+    running.taskStatuses = {};
+    pushRunning();
+
+    let doneCount = 0;
+    try {
+      await helper.ensureInGame();
+      let gemSnap = captureGemSnapshot(helper);
+      addLog('info', `开始武斗会自动挑战（上限 ${maxBattles} 场）…`);
+      for (let i = 0; i < maxBattles; i++) {
+        if (running.stopping) {
+          addLog('warn', `已按请求停止武斗会挑战（已完成 ${doneCount} 场）`);
+          break;
+        }
+        running.progressText = `武斗会出击中 (${i + 1}/${maxBattles})…`;
+        pushRunning();
+        const step = await helper.scoreAttackNextStep({
+          eventId,
+          stageId,
+          deckStrategy: p.deckStrategy || 'last',
+          deckId: Number(p.deckId) || 0,
+        });
+        if (!step || step.action === 'done') {
+          addLog('skip', (step && step.summary) || '当前没有可挑战的武斗会场次');
+          break;
+        }
+        if (step.lateAccepted || (running.stopping && step.action === 'battle_started')) {
+          addLog('warn', step.summary || '开战已受理，请在游戏内接管或结算');
+          break;
+        }
+        if (step.action === 'stopped') {
+          addLog('warn', step.summary || `已按请求停止武斗会挑战（已完成 ${doneCount} 场）`);
+          break;
+        }
+        if (step.action === 'blocked') {
+          addLog('warn', step.summary || '武斗会出击条件未满足，已安全停止');
+          break;
+        }
+        if (step.action === 'battle_started') {
+          addLog('info', `[${i + 1}/${maxBattles}] 进入武斗会「${step.stageName || stageId}」${step.deckNote ? `（${step.deckNote}）` : ''}`);
+          const outcome = await waitForActiveBattle(step.stageName || '武斗会', 'EVENT', {});
+          pushSnapshot();
+          if (checkGemCircuitBreaker(helper, gemSnap, `武斗会「${step.stageName || stageId}」`)) break;
+          gemSnap = captureGemSnapshot(helper) || gemSnap;
+          if (outcome.outcome === 'fatal_title') {
+            addLog('error', `武斗会异常中止：${outcome.reason || '游戏已返回标题画面'}`);
+            postToast('error', outcome.reason || '游戏已返回标题画面');
+            break;
+          }
+          if (outcome.outcome === 'stopped') {
+            addLog('warn', `已按请求停止监控武斗会「${step.stageName || stageId}」`);
+            break;
+          }
+          if (outcome.outcome === 'lose') {
+            addLog('warn', `武斗会「${step.stageName || stageId}」挑战失败，已安全停止`);
+            break;
+          }
+          if (outcome.outcome === 'not_in_battle') {
+            addLog('warn', `武斗会「${step.stageName || stageId}」战斗异常退出，已安全停止`);
+            break;
+          }
+          doneCount++;
+          addLog('success', `武斗会完成第 ${doneCount} 场：「${step.stageName || stageId}」`);
+          await humanizedSleep(600, 1400);
+          continue;
+        }
+        addLog('warn', `武斗会收到未知状态（${step.action || 'empty'}），已安全停止`);
+        break;
+      }
+      if (doneCount > 0 && !running.stopping) {
+        postToast('success', `武斗会挑战结束：共完成 ${doneCount} 场`);
+      }
+      try {
+        if (typeof helper.getScoreAttackOverview === 'function') {
+          const saOv = await Promise.resolve(helper.getScoreAttackOverview());
+          if (saOv) postEvent('scoreAttackOverview', saOv);
+        }
+      } catch {}
+    } catch (err) {
+      const msg = `武斗会挑战异常：${err && err.message ? err.message : err}`;
+      addLog('error', msg);
+      postToast('error', msg);
+    } finally {
+      running.active = false;
+      running.stopping = false;
+      running.mode = null;
+      running.currentTask = null;
+      running.progressText = '';
+      pushSnapshot();
+      pushRunning();
+    }
+  }
+
+  async function executeRingDraw(payload) {
+    if (running.active) {
+      addLog('warn', '已有任务在运行中，请先停止当前任务');
+      return;
+    }
+    const helper = getHelper();
+    if (!helper) {
+      addLog('error', '游戏引擎尚未就绪，请等待进入游戏主页后再试');
+      return;
+    }
+    const p = payload || {};
+    const unitType = p.unitType === 'summon' ? 'summon' : 'character';
+    const unitLabel = unitType === 'summon' ? '神器' : '魂友';
+    const bookKey = String(p.bookKey || '');
+    const batchSize = Math.max(1, Math.min(999, Number(p.batchSize) || 50));
+    const drawAll = Boolean(p.drawAll);
+    const maxDraws = drawAll ? 999999 : Math.max(1, Math.min(9999, Number(p.maxDraws) || 100));
+
+    if (!bookKey) {
+      addLog('warn', '请先刷新并选择洗练书');
+      postToast('warn', '请先选择洗练书');
+      return;
+    }
+
+    running.active = true;
+    running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
+    running.mode = 'ring';
+    running.currentTask = 'ringDraw';
+    running.progressText = `准备为${unitLabel}批量洗练…`;
+    running.taskStatuses = {};
+    pushRunning();
+
+    let totalDrawn = 0;
+    let batchNo = 0;
+    let stopReason = '';
+    const recentGained = [];
+
+    try {
+      await helper.ensureInGame();
+      const acct = getAccountContext(helper);
+      let gemSnap = captureGemSnapshot(helper);
+      const overview = await helper.getRingOverview({ unitType });
+      postEvent('ringOverview', compactRingOverview(overview));
+      const books = (overview && overview.books) || [];
+      const targetBook = books.find((b) => `${b.itemType}:${b.itemId}` === bookKey);
+      if (!targetBook || targetBook.count <= 0) {
+        addLog('warn', '所选洗练书已失效或库存为 0，已安全中止');
+        postToast('warn', '所选洗练书库存不足，请刷新重试');
+        return;
+      }
+
+      const targetCap = drawAll ? targetBook.count : Math.min(maxDraws, targetBook.count);
+      addLog('info', `开始${unitLabel}洗练：「${targetBook.name}」（库存 ${targetBook.count}，本次目标 ${targetCap} 抽，每批 ${batchSize} 抽）`);
+
+      while (totalDrawn < targetCap) {
+        if (running.stopping) {
+          stopReason = '用户手动停止';
+          addLog('warn', `已按请求停止洗练（累计已抽 ${totalDrawn} 次）`);
+          break;
+        }
+        const remain = targetCap - totalDrawn;
+        const curBatch = Math.min(batchSize, remain);
+        batchNo++;
+        running.progressText = `${unitLabel}洗练中：已抽 ${totalDrawn}/${targetCap}（第 ${batchNo} 批 ${curBatch} 抽）`;
+        pushRunning();
+
+        const res = await helper.drawRingBatch({
+          unitType,
+          itemType: targetBook.itemType,
+          itemId: targetBook.itemId,
+          drawCount: curBatch,
+          expectedBookCount: targetBook.count - totalDrawn,
+          ...(acct.expectedAccountKey ? { expectedAccountKey: acct.expectedAccountKey } : {}),
+        });
+        if (checkGemCircuitBreaker(helper, gemSnap, `${unitLabel}洗练`)) {
+          stopReason = '神绊石安全熔断';
+          break;
+        }
+        gemSnap = captureGemSnapshot(helper) || gemSnap;
+        if (!res || res.done) {
+          addLog('skip', (res && res.summary) || '洗练书已耗尽');
+          break;
+        }
+        const drawnNow = Number(res.drawn || curBatch);
+        totalDrawn += drawnNow;
+        const items = Array.isArray(res.items) ? res.items : [];
+        for (const it of items) recentGained.push(it);
+
+        const evalRes = evaluateRingBatch(items, {
+          ringStopMinRank: p.stopMinRank,
+          ringStopKeyword: p.stopKeyword,
+          ringStopMatchMode: p.stopMatchMode,
+          ringStopMinValue: p.stopMinValue,
+        });
+        const topNames = items
+          .slice()
+          .sort((a, b) => (Number(b.rank) || 0) - (Number(a.rank) || 0))
+          .slice(0, 3)
+          .map((x) => `R${x.rank || 0} ${x.name}×${x.count || 1}`)
+          .join('、');
+        addLog('info', `第 ${batchNo} 批完成（+${drawnNow} 抽，剩余 ${res.remainingBooks ?? '?'}）：${topNames || '已入库'}`);
+
+        if (evalRes.hit) {
+          stopReason = evalRes.reason;
+          addLog('success', `✨ ${evalRes.reason}，已自动停手！（累计 ${totalDrawn} 抽）`);
+          postToast('success', `${evalRes.reason}（累计 ${totalDrawn} 抽）`);
+          break;
+        }
+        if (typeof res.remainingBooks === 'number' && res.remainingBooks <= 0) {
+          addLog('info', '所选洗练书已全部抽完');
+          break;
+        }
+        await humanizedSleep(350, 850);
+      }
+
+      if (!stopReason && !running.stopping && totalDrawn > 0) {
+        const msg = `${unitLabel}洗练完成：共抽 ${totalDrawn} 次`;
+        addLog('success', msg);
+        postToast('success', msg);
+      }
+      try {
+        const refreshed = await helper.getRingOverview({ unitType });
+        postEvent('ringOverview', compactRingOverview(refreshed));
+      } catch {}
+    } catch (err) {
+      const msg = `洗练抽取异常中止：${err && err.message ? err.message : err}`;
+      addLog('error', msg);
+      postToast('error', msg);
+    } finally {
+      running.active = false;
+      running.stopping = false;
+      running.mode = null;
+      running.currentTask = null;
+      running.progressText = '';
+      pushSnapshot();
+      pushRunning();
+    }
+  }
+
   async function executeDeckAction(kind, opts) {
     if (running.active) {
       addLog('warn', '已有任务在运行中，请先停止后再配队');
@@ -879,25 +1685,47 @@
         ? '组建活动加成队'
         : kind === 'upgradeMain'
           ? '一键升级目标编队'
-          : kind === 'single'
-            ? `单队智能配队${typeNote}`
-            : `一键六属性配队${typeNote}`;
+          : kind === 'equipsOnly'
+            ? '仅配装最优武器'
+            : kind === 'clearEquips'
+              ? '卸下编队所有武器'
+              : kind === 'clearAll'
+                ? '清空目标编队'
+                : kind === 'copy'
+                  ? '复制覆盖编队'
+                  : kind === 'rename'
+                    ? '修改编队名称'
+                    : kind === 'restoreSnapshot'
+                      ? '还原编队快照'
+                      : kind === 'single'
+                        ? `单队智能配队${typeNote}`
+                        : `一键六属性配队${typeNote}`;
     running.active = true;
     running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
     running.mode = 'deck';
     running.currentTask = kind;
     running.progressText = `正在执行：${label}…`;
     pushRunning();
     try {
       await helper.ensureInGame();
+      const acct = getAccountContext(helper);
+      const acctCtx = acct.expectedAccountKey ? { expectedAccountKey: acct.expectedAccountKey } : {};
       const snap = helper.getSnapshot();
       const decks = (snap && Array.isArray(snap.decks) && snap.decks) || [];
       const selectedDeckId = Number((opts && opts.deckStartId) || 0);
+      // Match UI default "默认（G1-部队1）": always default to decks[0].id first, NEVER silently jump to mainDeckId!
       const fallbackDeckId =
-        (snap && snap.player && Number(snap.player.mainDeckId || 0)) ||
         (decks[0] && Number(decks[0].id || 0)) ||
+        (snap && snap.player && Number(snap.player.mainDeckId || 0)) ||
         0;
       const targetDeckId = selectedDeckId || fallbackDeckId;
+
+      if (opts && opts.expectedAccountKey) {
+        if (!acct.ready || !acct.expectedAccountKey || opts.expectedAccountKey !== acct.expectedAccountKey) {
+          throw new Error('确认后目标账号身份已变化或丢失，已中止编队操作');
+        }
+      }
 
       const formatSlotTag = (deckId) => {
         const idx = decks.findIndex((d) => Number(d.id) === Number(deckId));
@@ -907,13 +1735,33 @@
         return `GROUP ${grp} 部队${pos}`;
       };
 
+      const saveSnapshotBeforeWrite = async (deckId, reason) => {
+        if (!deckId) throw new Error('编队快照备份失败：缺少有效编队 ID，已中止覆盖');
+        if (typeof helper.exportDeckPreset !== 'function') return;
+        const preset = await Promise.resolve(helper.exportDeckPreset({ deckId }));
+        if (!isValidDeckPreset(preset)) {
+          throw new Error(`编队「${formatSlotTag(deckId) || deckId}」快照导出无效，已安全中止覆盖`);
+        }
+        postEvent('deckSnapshotSaved', {
+          id: `snap_${Date.now()}_${deckId}`,
+          deckId,
+          slotLabel: formatSlotTag(deckId) || `部队 #${deckId}`,
+          reason,
+          savedAt: Date.now(),
+          regionGroup: acct.regionGroup,
+          accountFingerprint: acct.accountFingerprint,
+          preset,
+        });
+      };
+
       addLog('info', `开始执行：${label}…`);
       let res = null;
       let locNote = '';
       if (kind === 'event') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        await saveSnapshotBeforeWrite(targetDeckId, '组建活动加成队前');
         locNote = formatSlotTag(targetDeckId);
-        res = await helper.buildEventBoostDeck({ deckId: targetDeckId });
+        res = await helper.buildEventBoostDeck({ deckId: targetDeckId, ...acctCtx });
       } else if (kind === 'upgradeMain') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         locNote = formatSlotTag(targetDeckId);
@@ -925,9 +1773,52 @@
           upgradeSummons: true,
           upgradeEquips: true,
           forgeRings: false,
+          ...acctCtx,
         });
+      } else if (kind === 'equipsOnly') {
+        if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        await saveSnapshotBeforeWrite(targetDeckId, '自动配装武器前');
+        locNote = formatSlotTag(targetDeckId);
+        res = await helper.organizeDeckEquipmentsOnly({ deckId: targetDeckId, ...acctCtx });
+      } else if (kind === 'clearEquips' || kind === 'clearAll') {
+        if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        await saveSnapshotBeforeWrite(targetDeckId, kind === 'clearEquips' ? '卸下武器前' : '清空编队前');
+        locNote = formatSlotTag(targetDeckId);
+        res = await helper.clearDeck({ deckId: targetDeckId, releaseType: kind === 'clearEquips' ? 2 : 1, ...acctCtx });
+      } else if (kind === 'copy') {
+        const srcId = Number((opts && opts.sourceDeckId) || 0) || targetDeckId;
+        const dstId = Number((opts && opts.targetDeckId) || 0);
+        if (!srcId || !dstId || srcId === dstId) throw new Error('请选择不同的源编队与目标编队');
+        await saveSnapshotBeforeWrite(dstId, '复制覆盖前');
+        locNote = formatSlotTag(dstId);
+        res = await helper.copyDeck({ sourceDeckId: srcId, targetDeckId: dstId, ...acctCtx });
+      } else if (kind === 'rename') {
+        if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        const newName = String((opts && opts.name) || '').trim().slice(0, 12);
+        if (!newName) throw new Error('请输入编队新名称（最多 12 字）');
+        locNote = formatSlotTag(targetDeckId);
+        res = await helper.renameDeck({ deckId: targetDeckId, name: newName, ...acctCtx });
+      } else if (kind === 'restoreSnapshot') {
+        const dstId = Number((opts && opts.deckId) || targetDeckId);
+        const preset = opts && opts.preset;
+        if (!dstId || !isValidDeckPreset(preset)) {
+          throw new Error('该快照数据不完整或为旧版无效空快照，无法还原');
+        }
+        if (!acct.ready || !acct.accountFingerprint) {
+          throw new Error('当前游戏账号身份尚未确认，已禁止还原编队快照');
+        }
+        if (opts && opts.regionGroup && opts.regionGroup !== acct.regionGroup) {
+          throw new Error('该快照属于另一区服，已禁止跨服还原');
+        }
+        if (!opts || !opts.accountFingerprint || opts.accountFingerprint !== acct.accountFingerprint) {
+          throw new Error('该快照归属账号与当前账号不匹配，已禁止还原');
+        }
+        await saveSnapshotBeforeWrite(dstId, '还原快照前');
+        locNote = formatSlotTag(dstId);
+        res = await helper.applyDeckPreset({ deckId: dstId, preset, strictSnapshot: false, ...acctCtx });
       } else if (kind === 'single') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
+        await saveSnapshotBeforeWrite(targetDeckId, '单队智能配队前');
         locNote = formatSlotTag(targetDeckId);
         const attr = Number((opts && opts.deckAttr) || 0);
         res = await helper.autoOrganizeDeck({
@@ -935,26 +1826,72 @@
           attributes: attr > 0 ? [attr] : [],
           damageType,
           unitTypes: [1, 2, 3],
+          ...acctCtx,
         });
       } else {
         const startId = selectedDeckId || (decks[0] && Number(decks[0].id || 0)) || 0;
         const startIdx = Math.max(0, decks.findIndex((d) => Number(d.id) === startId));
+        let sixIds = [startId];
+        try {
+          if (typeof helper.getSixAttrTargetDeckIds === 'function') {
+            const ids = helper.getSixAttrTargetDeckIds({ startDeckId: startId });
+            if (Array.isArray(ids) && ids.length) sixIds = ids;
+          }
+        } catch {}
+        for (const sid of sixIds) {
+          await saveSnapshotBeforeWrite(sid, '一键六属性配队前');
+        }
         const endIdx = startIdx + 5;
         const g1 = Math.floor(startIdx / 10) + 1;
         const p1 = (startIdx % 10) + 1;
         const g2 = Math.floor(endIdx / 10) + 1;
         const p2 = (endIdx % 10) + 1;
         locNote = g1 === g2 ? `GROUP ${g1} 部队${p1}~${p2}` : `GROUP ${g1} 部队${p1} ~ GROUP ${g2} 部队${p2}`;
-        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId, damageType });
+        res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId, damageType, ...acctCtx });
       }
       const rawSummary = (res && res.summary) || `${label}完成！`;
       const summary = locNote ? `【已保存至 ${locNote}】${rawSummary}` : rawSummary;
       addLog('success', summary);
-      postEvent('toast', { level: 'success', text: summary });
+      postToast('success', summary);
     } catch (err) {
       const msg = `${label}失败：${err && err.message ? err.message : err}`;
       addLog('error', msg);
-      postEvent('toast', { level: 'error', text: msg });
+      postToast('error', msg);
+    } finally {
+      running.active = false;
+      running.stopping = false;
+      running.mode = null;
+      running.currentTask = null;
+      running.progressText = '';
+      pushSnapshot();
+      pushRunning();
+    }
+  }
+
+  async function runGuardedQuickAction(label, mode, fn) {
+    if (running.active) {
+      addLog('warn', '已有任务在运行中，请先停止当前任务');
+      postToast('warn', '已有任务在运行中，请先停止');
+      return;
+    }
+    const helper = getHelper();
+    if (!helper) {
+      addLog('error', '游戏引擎尚未就绪，请先进入游戏主页');
+      return;
+    }
+    running.active = true;
+    running.stopping = false;
+    if (typeof helper.clearStop === 'function') helper.clearStop();
+    running.mode = mode;
+    running.currentTask = mode;
+    running.progressText = `正在执行：${label}…`;
+    pushRunning();
+    try {
+      await fn(helper);
+    } catch (err) {
+      const msg = `${label}失败：${err && err.message ? err.message : err}`;
+      addLog('error', msg);
+      postToast('error', msg);
     } finally {
       running.active = false;
       running.stopping = false;
@@ -972,15 +1909,259 @@
       case 'runDaily':
         executeDaily(cmd.config || {});
         break;
+      case 'runSingleDaily':
+        executeSingleDailyTask(cmd.taskKey, cmd.config || {});
+        break;
+      case 'previewEquipSale': {
+        const helper = getHelper();
+        if (!helper || typeof helper.previewEquipSale !== 'function') {
+          postToast('warn', '引擎尚未就绪，无法预览待售武器');
+          break;
+        }
+        const myEpoch = nextScanEpoch('previewEquipSale');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.previewEquipSale({ equipSaleMaxRarity: 2 }))
+          .then((preview) => {
+            if (myEpoch !== scanEpochs.previewEquipSale) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            postEvent('equipSalePreview', preview || {});
+          })
+          .catch((err) => {
+            postToast('error', `预览失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
       case 'runRaid':
         executeRaid(cmd.config || {});
         break;
+      case 'scanRaidBosses': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getRaidBossCatalog !== 'function') {
+          postToast('warn', '请先进入游戏主页再刷新 Boss 列表');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanRaidBosses');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getRaidBossCatalog())
+          .then((catalog) => {
+            if (myEpoch !== scanEpochs.scanRaidBosses) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            const compact = (Array.isArray(catalog) ? catalog : []).map((g) => ({
+              key: g.key,
+              name: g.name,
+              category: g.category,
+              attr: g.attr,
+              stages: (g.stages || []).map((s) => ({ key: s.key, id: s.id, difficulty: s.difficulty, label: s.label })),
+            }));
+            postEvent('raidBossCatalog', { groups: compact });
+          })
+          .catch((err) => {
+            postToast('error', `刷新 Boss 列表失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
       case 'runPush':
         executeQuestPush(cmd.config || {});
+        break;
+      case 'scanRepeatStages': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getRepeatableQuestStages !== 'function') {
+          postToast('warn', '请先进入游戏主页再刷新可连刷关卡');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanRepeatStages');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getRepeatableQuestStages())
+          .then((res) => {
+            if (myEpoch !== scanEpochs.scanRepeatStages) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            postEvent('repeatStages', res || { ok: false, stages: [] });
+          })
+          .catch((err) => {
+            postToast('error', `刷新可连刷关卡失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
+      case 'scanWeaponQuests': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getWeaponQuestOverview !== 'function') {
+          postToast('warn', '请先进入游戏主页再扫描武器碎片关');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanWeaponQuests');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getWeaponQuestOverview())
+          .then((ov) => {
+            if (myEpoch !== scanEpochs.scanWeaponQuests) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            postEvent('weaponQuestOverview', compactWeaponOverview(ov));
+          })
+          .catch((err) => {
+            postToast('error', `扫描武器碎片关失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
+      case 'runWeaponQuest':
+        executeWeaponQuest(cmd.payload || {});
         break;
       case 'runMining':
         executeStoryMining(cmd.config || {});
         break;
+      case 'scanScoreAttack': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getScoreAttackOverview !== 'function') {
+          postToast('warn', '请先进入游戏主页再刷新武斗会');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanScoreAttack');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getScoreAttackOverview())
+          .then((ov) => {
+            if (myEpoch !== scanEpochs.scanScoreAttack) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            postEvent('scoreAttackOverview', ov || { events: [] });
+          })
+          .catch((err) => {
+            postToast('error', `刷新武斗会失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
+      case 'saToggleOrder':
+        runGuardedQuickAction('更新武斗会词条', 'scoreAttack', async (helper) => {
+          const res = await helper.toggleScoreAttackOrder(cmd.payload || {});
+          if (res && res.summary) {
+            addLog(res.status === 'stopped' ? 'warn' : 'success', res.summary);
+            postToast(res.status === 'stopped' ? 'warn' : 'success', res.summary);
+          }
+          if (typeof helper.getScoreAttackOverview === 'function') {
+            const ov = await Promise.resolve(helper.getScoreAttackOverview());
+            if (ov) postEvent('scoreAttackOverview', ov);
+          }
+        });
+        break;
+      case 'saSkip':
+        runGuardedQuickAction('一键扫荡武斗会', 'scoreAttack', async (helper) => {
+          const gemSnap = captureGemSnapshot(helper);
+          const res = await helper.skipScoreAttackStage(cmd.payload || {});
+          if (checkGemCircuitBreaker(helper, gemSnap, '武斗会扫荡')) {
+            return;
+          }
+          const msg = (res && res.summary) || '武斗会扫荡完成';
+          const lvl = res && res.status === 'done' ? 'success' : 'warn';
+          addLog(lvl, msg);
+          postToast(lvl, msg);
+          if (typeof helper.getScoreAttackOverview === 'function') {
+            const ov = await Promise.resolve(helper.getScoreAttackOverview());
+            if (ov) postEvent('scoreAttackOverview', ov);
+          }
+        });
+        break;
+      case 'runScoreAttack':
+        executeScoreAttack(cmd.payload || {});
+        break;
+      case 'scanRing': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getRingOverview !== 'function') {
+          postToast('warn', '请先进入游戏主页再刷新洗练数据');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanRing');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getRingOverview({ unitType: cmd.unitType === 'summon' ? 'summon' : 'character' }))
+          .then((ov) => {
+            if (!ov || myEpoch !== scanEpochs.scanRing) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            postEvent('ringOverview', compactRingOverview(ov));
+          })
+          .catch((err) => {
+            postToast('error', `刷新洗练数据失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
+      case 'runRingDraw':
+        executeRingDraw(cmd.payload || {});
+        break;
+      case 'installRingAbility':
+        runGuardedQuickAction('安装洗练词条', 'ring', async (helper) => {
+          const acct = getAccountContext(helper);
+          const gemSnap = captureGemSnapshot(helper);
+          const res = await helper.installRingAbility({
+            ...(cmd.payload || {}),
+            ...(acct.expectedAccountKey ? { expectedAccountKey: acct.expectedAccountKey } : {}),
+          });
+          if (checkGemCircuitBreaker(helper, gemSnap, '安装洗练词条')) {
+            return;
+          }
+          const msg = (res && res.summary) || '词条安装完成';
+          addLog('success', msg);
+          postToast('success', msg);
+          if (typeof helper.getRingOverview === 'function') {
+            const ov = await Promise.resolve(
+              helper.getRingOverview({ unitType: cmd.payload && cmd.payload.unitType === 'summon' ? 'summon' : 'character' })
+            );
+            if (ov) postEvent('ringOverview', compactRingOverview(ov));
+          }
+        });
+        break;
+      case 'scanPartyStatus': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getPartyStatus !== 'function') {
+          postToast('warn', '请先进入游戏主页再查看队伍排速');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanPartyStatus');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getPartyStatus({ deckId: Number(cmd.deckId) || 0 }))
+          .then((st) => {
+            if (myEpoch !== scanEpochs.scanPartyStatus) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            postEvent('partyStatus', st || { ok: false, error: '无法读取队伍属性' });
+          })
+          .catch((err) => {
+            postToast('error', `读取队伍属性失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
+      case 'scanSchedule': {
+        const helper = getHelper();
+        if (!helper || typeof helper.getUpdateAndScheduleArchive !== 'function') {
+          postToast('warn', '请先进入游戏主页再查看活动日程');
+          break;
+        }
+        const myEpoch = nextScanEpoch('scanSchedule');
+        const startAcct = getAccountContext(helper).expectedAccountKey;
+        Promise.resolve()
+          .then(() => helper.getUpdateAndScheduleArchive())
+          .then((arc) => {
+            if (myEpoch !== scanEpochs.scanSchedule) return;
+            if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
+            const a = arc || {};
+            const compact = {
+              summary: a.summary || {},
+              events: (a.events || [])
+                .filter((e) => e.status === 'active' || e.status === 'upcoming')
+                .slice(0, 20)
+                .map((e) => ({ name: e.name, status: e.status, startAt: e.startAt, endAt: e.endAt, typeLabel: e.typeLabel || '' })),
+              gachas: (a.gachas || [])
+                .filter((g) => g.status === 'active' || g.status === 'upcoming')
+                .slice(0, 15)
+                .map((g) => ({ name: g.name, status: g.status, endAt: g.endAt })),
+              campaigns: (a.campaigns || []).slice(0, 12).map((c) => ({ name: c.name || c.title, endAt: c.endAt || '' })),
+            };
+            postEvent('scheduleOverview', compact);
+          })
+          .catch((err) => {
+            postToast('error', `读取活动日程失败：${err && err.message ? err.message : err}`);
+          });
+        break;
+      }
       case 'deckSixAttrs':
         executeDeckAction('six', cmd.options || {});
         break;
@@ -992,6 +2173,24 @@
         break;
       case 'deckUpgradeMain':
         executeDeckAction('upgradeMain', cmd.options || {});
+        break;
+      case 'deckEquipsOnly':
+        executeDeckAction('equipsOnly', cmd.options || {});
+        break;
+      case 'deckClearEquips':
+        executeDeckAction('clearEquips', cmd.options || {});
+        break;
+      case 'deckClearAll':
+        executeDeckAction('clearAll', cmd.options || {});
+        break;
+      case 'deckCopy':
+        executeDeckAction('copy', cmd.options || {});
+        break;
+      case 'deckRename':
+        executeDeckAction('rename', cmd.options || {});
+        break;
+      case 'deckRestoreSnapshot':
+        executeDeckAction('restoreSnapshot', cmd.options || {});
         break;
       case 'setPowerSaver':
         applyPowerSaver(Boolean(cmd.enabled));
@@ -1016,7 +2215,7 @@
       case 'teleport': {
         if (running.active) {
           addLog('warn', '自动化任务正在运行中，请先停止后再使用场景快捷直达');
-          postEvent('toast', { level: 'warn', text: '任务运行中，请先停止后再传送' });
+          postToast('warn', '任务运行中，请先停止后再传送');
           break;
         }
         const helper = getHelper();
@@ -1094,7 +2293,7 @@
     }, { passive: false });
   }
 
-  // Initial bootstrap & auto-apply saved offline i18n
+  // Initial bootstrap & auto-apply saved offline i18n (JP editions only)
   setTimeout(() => {
     if (!hasCocosRuntimeOrDom()) return;
     applyInnerPureCanvas();
@@ -1102,7 +2301,8 @@
       const b = bridge();
       if (b && typeof b.getSavedConfig === 'function') {
         const saved = JSON.parse(b.getSavedConfig() || '{}');
-        if (saved && saved.cnPatchEnabled) {
+        const isJp = /^jp_/i.test(String((saved && saved.siteEdition) || ''));
+        if (saved && saved.cnPatchEnabled && isJp) {
           applyI18n(true);
         }
         if (saved && saved.powerSaverMode) {
