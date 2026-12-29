@@ -3482,6 +3482,8 @@ async function loadWeaponRoles() {
 
 function weaponControls(state) {
   const first = weaponMode === 'first';
+  const battle = weaponMode === 'battle';
+  const farm = weaponMode === 'farm';
   const ready = canLoadWeapons(state) && !weaponLoad;
   const amount = weaponSelection.size;
   $('wq-selection-count').textContent = amount ? '已选 ' + amount + ' 位' : '点击头像或卡片，可多选';
@@ -3491,18 +3493,24 @@ function weaponControls(state) {
   status.hidden = !status.textContent;
   const run = $('btn-run-weapon-quest');
   run.disabled = !ready || !amount;
-  run.textContent = (first ? '首通拿石' : '扫荡碎片') + (amount ? ' · 已选 ' + amount + ' 位' : '');
+  const actionLabel = first ? '首通拿石' : battle ? '普通打关' : '扫荡碎片';
+  run.textContent = actionLabel + (amount ? ' · 已选 ' + amount + ' 位' : '');
   $('btn-scan-weapon-quests').disabled = !ready;
   $('wq-select-all').disabled = !weaponRows.length || !ready;
   $('wq-select-all').textContent = amount && amount === weaponRows.length ? '取消全选' : '全选当前';
   $('weapon-stages-cnt').textContent = weaponRows.length + ' 位';
-  $('wq-target').hidden = $('wq-ticket-row').hidden = first;
+  $('wq-target').hidden = first;
+  $('wq-ticket-row').hidden = !farm;
+  if ($('wq-boost-row')) $('wq-boost-row').hidden = !battle;
   $('wq-first').setAttribute('aria-pressed', String(first));
-  $('wq-farm').setAttribute('aria-pressed', String(!first));
-  $('wq-max-runs').max = first ? '100' : '200';
+  if ($('wq-battle')) $('wq-battle').setAttribute('aria-pressed', String(battle));
+  $('wq-farm').setAttribute('aria-pressed', String(farm));
+  $('wq-max-runs').max = farm ? '200' : '100';
   $('wq-hint').textContent = first
     ? '从低难度开始，只打未首通且可挑战的关卡。奖励以游戏结算为准，失败即停。'
-    : '只扫已通关的最高可用难度。提交前复核碎片，不自动兑换。次数上限由所选角色共用。';
+    : battle
+      ? '不消耗扫荡券，自动战斗连刷所选角色的已通关最高难度（支持 1/4/6 倍单次执行，AP 不足自动降档，失败即停）。'
+      : '只扫已通关的最高可用难度。提交前复核碎片，不自动兑换。次数上限由所选角色共用。';
 }
 
 function renderWeaponQuestPanel(state) {
@@ -3609,11 +3617,11 @@ function renderWeaponQuestPanel(state) {
 for (const id of ['wq-attr','wq-target']) {
   $(id)?.addEventListener('change', () => renderWeaponQuestPanel(latestState));
 }
-for (const mode of ['first','farm']) $('wq-'+mode)?.addEventListener('click', () => {
+for (const mode of ['first','battle','farm']) $('wq-'+mode)?.addEventListener('click', () => {
   if (weaponMode === mode) return;
   weaponMode = mode;
   $('wq-use-ap-potion').checked = $('wq-allow-skip-tickets').checked = false;
-  if (mode === 'first') $('wq-max-runs').value = String(Math.min(100,Number($('wq-max-runs').value)||10));
+  if (mode !== 'farm') $('wq-max-runs').value = String(Math.min(100,Number($('wq-max-runs').value)||10));
   $('wq-message').textContent = '';
   renderWeaponQuestPanel(latestState);
 });
@@ -3647,14 +3655,16 @@ $('btn-run-weapon-quest')?.addEventListener('click', async () => {
   if (weaponLoad || !targets.length || latestState.runningState?.running) return;
   const owner = weaponQuestOwner;
   const first = weaponMode === 'first';
+  const battle = weaponMode === 'battle';
   const opts = {
     targets, mode:weaponMode, owner:latestState.engine.player?.accountFingerprint,
     includeExchanged:$('wq-target').value === 'stock',
-    maxRuns:Math.max(1,Math.min(first?100:200, Math.floor(Number($('wq-max-runs').value)||1))),
+    maxRuns:Math.max(1,Math.min(weaponMode === 'farm' ? 200 : 100, Math.floor(Number($('wq-max-runs').value)||1))),
     apReserve:Math.max(0,Math.min(900,Number($('wq-ap-reserve').value)||0)),
     useApPotion:$('wq-use-ap-potion').checked,
     maxApPotions:Math.max(0,Math.min(999,Number($('wq-max-ap-potions').value)||0)),
-    allowSkipTickets:!first && $('wq-allow-skip-tickets').checked,
+    allowSkipTickets:weaponMode === 'farm' && $('wq-allow-skip-tickets').checked,
+    ...(battle ? { apBoostMult: [1, 4, 6].includes(Number($('wq-ap-boost')?.value)) ? Number($('wq-ap-boost').value) : 6 } : {}),
   };
   $('wq-message').textContent = '';
   $('btn-run-weapon-quest').disabled = true;

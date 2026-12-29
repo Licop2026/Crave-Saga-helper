@@ -1062,6 +1062,7 @@
 
             <div class="wq-modes">
               <button id="wq-first" type="button" aria-pressed="false">首通拿石</button>
+              <button id="wq-battle" type="button" aria-pressed="false">普通打关</button>
               <button id="wq-farm" type="button" aria-pressed="true">扫荡碎片</button>
             </div>
             <div class="wq-filters">
@@ -1094,6 +1095,15 @@
               <label title="本次武器碎片扫荡累计最多喝 AP 药瓶数（0=不喝药，绝不碎石）">
                 <span>AP 药上限（瓶）</span>
                 <input id="wq-max-ap-potions" type="number" min="0" max="999" value="3">
+              </label>
+
+              <label class="wide" id="wq-boost-row" hidden title="不消耗扫荡券，按当前 AP 自动降档，绝不碎石">
+                <span>单次执行倍率（不耗扫荡券，AP 不足自动降档）</span>
+                <select id="wq-ap-boost">
+                  <option value="6" selected>最高 6 倍单次执行</option>
+                  <option value="4">最高 4 倍单次执行</option>
+                  <option value="1">1 倍普通单次打关</option>
+                </select>
               </label>
 
               <label class="check-line wide" id="wq-ticket-row">

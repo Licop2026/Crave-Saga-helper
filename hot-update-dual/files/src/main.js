@@ -3751,8 +3751,14 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       ? Math.max(1, Math.min(100, Math.floor(Number(extra.maxStages))))
       : null;
   const eventOverrides = weapon ? {
-    pushTarget: 'weapon_first', targets: weapon.targets, pushMaxStages: weapon.maxRuns,
-    apReserve: weapon.apReserve, pushUseApPotion: weapon.useApPotion, pushMaxApPotions: weapon.maxApPotions,
+    pushTarget: weapon.mode === 'battle' ? 'weapon_repeat' : 'weapon_first',
+    targets: weapon.targets,
+    includeExchanged: Boolean(weapon.includeExchanged),
+    pushMaxStages: weapon.maxRuns,
+    apReserve: weapon.apReserve,
+    pushUseApPotion: weapon.useApPotion,
+    pushMaxApPotions: weapon.maxApPotions,
+    ...(weapon.mode === 'battle' ? { pushApBoostMult: weapon.pushApBoostMult || 6 } : {}),
   } : fromEventHub
     ? {
         pushTarget: 'event',
@@ -3768,8 +3774,9 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
   const opts = { ...getSlotProfile(slotId).options, ...eventOverrides };
   const maxStages = Math.max(1, Math.min(100, Number(opts.pushMaxStages) || 15));
   const isRepeatMode = ['repeat_stage', 'event_repeat', 'weapon_repeat'].includes(opts.pushTarget);
-  const modeLabel = weapon ? '武器关首通' :
-    opts.pushTarget === 'main_hard'
+  const modeLabel = weapon
+    ? (weapon.mode === 'battle' ? '武器碎片普通打关' : '武器关首通')
+    : opts.pushTarget === 'main_hard'
       ? '主线 HARD'
       : opts.pushTarget === 'event'
         ? '当前活动关卡'
@@ -6996,11 +7003,12 @@ ipcMain.handle('helper:scan-weapon-quests', async (_event, slotId) => {
 ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) => {
   const target = normalizeSlotId(slotId);
   const first = payload.mode === 'first';
+  const battle = payload.mode === 'battle';
   const targets = Array.isArray(payload.targets) ? payload.targets.map(t => ({
     areaId:Number(t.areaId), unitId:Number(t.unitId), equipmentId:Number(t.equipmentId),
   })).filter(t => [t.areaId,t.unitId,t.equipmentId].every(n=>Number.isSafeInteger(n) && n>0)) : null;
   if (slots[target].runningState.running) return {ok:false, error:'当前账号正在运行其他任务'};
-  if (!targets?.length || (!first && payload.mode !== 'farm')) return {ok:false,error:'请先选择模式和角色'};
+  if (!targets?.length || (!first && !battle && payload.mode !== 'farm')) return {ok:false,error:'请先选择模式和角色'};
   if (target !== normalizeSlotId(config.activeSlot) || !slots[target].weaponQuestOverview ||
       !payload.owner || payload.owner !== slots[target].engine?.player?.accountFingerprint) {
     return {ok:false,error:'账号已变更，请重新扫描'};
@@ -7026,8 +7034,12 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
     if (slots[target].runningState.running || slots[target].engine?.player?.accountFingerprint !== payload.owner) return;
     await refreshWeaponOverview(target).catch(() => { slots[target].weaponQuestOverview = null; pushState(); });
   };
-  if (first) {
-    await executeQuestPushFlow(target, false, null, runOpts);
+  if (first || battle) {
+    await executeQuestPushFlow(target, false, null, {
+      ...runOpts,
+      mode: battle ? 'battle' : 'first',
+      pushApBoostMult: [1, 4, 6].includes(Number(payload.apBoostMult)) ? Number(payload.apBoostMult) : 6,
+    });
     await refresh();
     return {ok:true};
   }

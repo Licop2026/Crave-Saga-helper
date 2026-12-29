@@ -1,17 +1,15 @@
 {
   "region": "dual",
-  "version": "1.1.24",
+  "version": "1.1.25",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T02:29:20.848Z",
+  "publishedAt": "2026-12-29T02:37:03.071Z",
   "notes": [
-    "新增原生 4/6 倍单次执行连战（支持指定已通关关卡 / 活动最高关 / 武器碎片关，按 AP 自动降档，默认不吃药绝不碎石）",
-    "新增多开安全间隙渲染进程内存监控与自动刷新释放内存",
-    "重连与弹窗清理支持跨日自动跳过 LoginBonus SKIP"
+    "武器碎片页新增「普通打关」模式：不消耗任何扫荡券，直接自动战斗连刷所选角色的已通关最高难度（支持 1/4/6 倍单次执行，AP 不足自动降档）"
   ],
   "files": {
     "package.json": {
-      "sha256": "a78eabf0122cfc20d665ececdb2d2fcf1468647390cb09eaf1e9fc2b925753dc",
+      "sha256": "96f4ae81aba987fd13c125ccda5998505d01bf1f6d279db95dd3aa6c065df383",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -31,8 +29,8 @@
       "size": 22020
     },
     "src/main.js": {
-      "sha256": "2b40a34f08e866037ee6d57cb20a00f1dc8319759f00a4d4cc316a94f9893dc2",
-      "size": 316108
+      "sha256": "5df3548d7a44f8acdc9859634707d1bcf7bc96ef2e08be3dc4cc032fdc1da533",
+      "size": 316608
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -51,12 +49,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "89caa85517ce6e6b938b6858f2c4c757672548c55f69671f3b75161f2614d4e1",
-      "size": 210887
+      "sha256": "2783484b8098fd4b4e90f1aacf0f7bad83a46f0ff266a306af71c6945e0baba1",
+      "size": 211568
     },
     "src/renderer/index.html": {
-      "sha256": "ad46e7be721a0aa3f81e6bc4d819ccc0cdfabd916c2b78d6f1ba88a815ef295c",
-      "size": 124915
+      "sha256": "8fb147670591a48a13a7007cc2ff22238d2f818b994a65ef6e401c1a08bf0c0b",
+      "size": 125542
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
