@@ -957,8 +957,30 @@
                 <option value="main_normal">主线剧情关卡 · NORMAL（按序首通）</option>
                 <option value="main_hard">主线剧情关卡 · HARD（按序首通）</option>
                 <option value="event">当前开放活动关卡（按难度首通）</option>
+                <option value="repeat_stage">重复连战 · 指定已通关关卡（4/6 倍单次执行）</option>
+                <option value="event_repeat">重复连战 · 当前活动最高已通关（4/6 倍单次执行）</option>
+                <option value="weapon_repeat">重复连战 · 武器碎片已通关关卡（4/6 倍单次执行）</option>
               </select>
             </label>
+
+            <label class="wide" id="wrap-pushApBoostMult" hidden title="原生 AP 加乘倍率（当前 AP 不足时自动降档至可负担的最高倍率，默认不吃药、绝不碎石）">
+              <span>单次执行倍率（4/6 倍战斗）</span>
+              <select id="opt-pushApBoostMult">
+                <option value="6">最高 6 倍单次执行（不足自动降档）</option>
+                <option value="4">最高 4 倍单次执行（不足自动降档）</option>
+                <option value="1">1 倍普通单次执行</option>
+              </select>
+            </label>
+
+            <div class="wide" id="wrap-repeatStage" hidden>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                <span style="font-size:12px;color:var(--text-muted);">指定已通关关卡（活动 / 武器碎片 / 主线）</span>
+                <button type="button" class="ghost-btn mini-btn" id="btn-scan-repeat-stages">刷新关卡</button>
+              </div>
+              <select id="opt-repeatStage" style="width:100%;">
+                <option value="">点击右上角「刷新关卡」加载已通关关卡…</option>
+              </select>
+            </div>
 
             <label class="wide" id="wrap-pushEventId" hidden>
               <span>指定活动</span>
@@ -1018,7 +1040,7 @@
           </div>
 
           <div class="hint-box">
-            自动跳过已解锁的前置/后置剧情并领石，3 倍速 FULL AUTO 推进；战败绝不碎石复活。
+            自动跳过已解锁的前置/后置剧情并领石，3 倍速 FULL AUTO 推进；重复连战支持原生 4/6 倍单次执行（按当前 AP 自动降档，默认不吃药，战败绝不碎石复活）。
           </div>
           </div>
 

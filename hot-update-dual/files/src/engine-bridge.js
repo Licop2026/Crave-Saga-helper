@@ -436,6 +436,94 @@
   }
 
   let lastTitleTap = 0;
+  let lastLoginBonusSkipAt = 0;
+
+  function findActiveLoginBonusNode(scene) {
+    if (!scene) return null;
+    const stack = [scene];
+    let visited = 0;
+    while (stack.length > 0 && visited < 4000) {
+      const node = stack.pop();
+      if (!node || node.active === false || node.activeInHierarchy === false) continue;
+      visited++;
+      if (/^LoginBonus/i.test(String(node.name || ''))) return node;
+      const comps = node._components || [];
+      for (const c of comps) {
+        const cname = String((c && (c.__classname__ || c.name || (c.constructor && c.constructor.name))) || '');
+        if (/LoginBonus/i.test(cname) && c.enabled !== false) return node;
+      }
+      const children = node.children || node._children || [];
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (children[i]) stack.push(children[i]);
+      }
+    }
+    return null;
+  }
+
+  function tryDismissLoginBonusSkip(core) {
+    if (!core || !core.ready || !core.scene || detectFatalTitlePopup(core)) return false;
+    const lbNode = findActiveLoginBonusNode(core.scene);
+    if (!lbNode) return false;
+    if (Date.now() - lastLoginBonusSkipAt < 2500) return true; // Present, waiting cooldown
+
+    // Look for known LoginBonus skip button node or enabled SKIP cc.Button inside LoginBonus subtree
+    const stack = [lbNode];
+    let skipBtnNode = null;
+    let skipBtnComp = null;
+    let visited = 0;
+    while (stack.length > 0 && visited < 800) {
+      const n = stack.pop();
+      if (!n || n.active === false || n.activeInHierarchy === false) continue;
+      visited++;
+      const nName = String(n.name || '');
+      const comps = n._components || [];
+      const btn = comps.find((c) => c && c.enabled !== false && (c.__classname__ === 'cc.Button' || (c.constructor && c.constructor.name === 'cc.Button')));
+      if (btn && btn.interactable !== false) {
+        if (/DmmSkipButton|SkipButton/i.test(nName)) {
+          skipBtnNode = n;
+          skipBtnComp = btn;
+          break;
+        }
+        const txt = collectNodeText(n).trim();
+        if (/^SKIP$/i.test(txt)) {
+          skipBtnNode = n;
+          skipBtnComp = btn;
+        }
+      }
+      const children = n.children || n._children || [];
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (children[i]) stack.push(children[i]);
+      }
+    }
+
+    if (skipBtnComp && skipBtnNode) {
+      lastLoginBonusSkipAt = Date.now();
+      try {
+        if (window.cc && window.cc.Component && window.cc.Component.EventHandler && Array.isArray(skipBtnComp.clickEvents) && skipBtnComp.clickEvents.length > 0) {
+          window.cc.Component.EventHandler.emitEvents(skipBtnComp.clickEvents, { target: skipBtnNode, currentTarget: skipBtnNode });
+        } else if (typeof skipBtnNode.emit === 'function') {
+          skipBtnNode.emit('click', skipBtnComp);
+          skipBtnNode.emit('touchend');
+        }
+      } catch {}
+      return true;
+    }
+
+    // Fallback: component-level skip handler on LoginBonus itself
+    const lbComps = lbNode._components || [];
+    for (const c of lbComps) {
+      if (!c || c.enabled === false) continue;
+      for (const fn of ['_onTapSkipButton', 'onTapSkipButton', 'onClickSkip', 'skip']) {
+        if (typeof c[fn] === 'function') {
+          lastLoginBonusSkipAt = Date.now();
+          try { c[fn](); } catch {}
+          return true;
+        }
+      }
+    }
+    return true; // LoginBonus still active
+  }
+
   function recoveryProbe(expectedAccount) {
     const core = getCore();
     if (stopRequested) return {status:'blocked',reason:'用户已停止'};
@@ -457,6 +545,9 @@
     }
     if (issue || !core.basic || !getCurrentPlace(core).inGame) return {status:'loading'};
     if (!fp) return {status:'loading'};
+    if (tryDismissLoginBonusSkip(core)) {
+      return {status:'loading'};
+    }
     if (!recoveryProbeWithoutTap(core)) {
       return {status:'blocked',reason:'请先核对游戏内确认或结算弹窗'};
     }
@@ -591,6 +682,9 @@
           }
         } catch {}
       }
+    }
+    if (tryDismissLoginBonusSkip(core)) {
+      closed++;
     }
     if (closed > 0 && ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
       try { ButtonUtils.enableAllButtons(); } catch {}
@@ -1439,22 +1533,56 @@
           const eq = s && sc && s[sc.SERVICE_EVENT_QUEST];
           const gc = core && core.GameConst;
           const bc = req('BattleConst');
-          const pickKeys = (obj) =>
-            obj
-              ? Object.keys(obj)
-                  .filter((k) => /COUNT|MULTI|BOOST|RATE|REPEAT|LOOP|MAGN|STAMINA|PLAY/i.test(k))
-                  .slice(0, 40)
-              : [];
-          return {
-            questStartBattle: q && typeof q.startBattle === 'function' ? String(q.startBattle).slice(0, 600) : null,
-            eventQuestStartBattle: eq && typeof eq.startBattle === 'function' ? String(eq.startBattle).slice(0, 600) : null,
-            questMethods: q ? Object.getOwnPropertyNames(Object.getPrototypeOf(q)) : [],
-            eventQuestMethods: eq ? Object.getOwnPropertyNames(Object.getPrototypeOf(eq)) : [],
-            gameConstKeys: pickKeys(gc),
-            battleConstKeys: pickKeys(bc),
+          const walkProtoMethod = (obj, methodName) => {
+            const seen = [];
+            let cur = obj;
+            for (let depth = 0; depth < 7 && cur; depth++) {
+              if (Object.prototype.hasOwnProperty.call(cur, methodName) && typeof cur[methodName] === 'function') {
+                const src = String(cur[methodName]).slice(0, 700);
+                if (!seen.includes(src)) seen.push(src);
+              }
+              cur = Object.getPrototypeOf(cur);
+            }
+            return seen;
           };
-        } catch {
-          return null;
+          const inspectMod = (modName, re) => {
+            const mod = req(modName);
+            const proto = mod && (mod.prototype || mod);
+            if (!proto) return null;
+            const out = {};
+            let cur = proto;
+            for (let depth = 0; depth < 4 && cur && cur !== Object.prototype; depth++) {
+              for (const k of Object.getOwnPropertyNames(cur)) {
+                if (out[k] || !re.test(k)) continue;
+                if (typeof cur[k] === 'function') {
+                  out[k] = String(cur[k]).slice(0, 700);
+                }
+              }
+              cur = Object.getPrototypeOf(cur);
+            }
+            return Object.keys(out).length ? out : null;
+          };
+          const stageSample = (core && core.dao && (
+            (core.dao.QuestStageMasters && core.dao.QuestStageMasters[0]) ||
+            (core.dao.EventQuestStageMasters && core.dao.EventQuestStageMasters[0])
+          )) || null;
+          const stageMethods = stageSample
+            ? Object.getOwnPropertyNames(Object.getPrototypeOf(stageSample)).filter((k) => /boost|multi|stamina|count|limit/i.test(k))
+            : [];
+          return {
+            maxApBoostCount: gc ? gc.MAX_AP_BOOST_COUNT : null,
+            questBoostType: gc ? gc.QUEST_BOOST_TYPE : null,
+            questBoostTargetType: bc ? bc.QuestBoostTargetType : null,
+            questStartBattleChain: q ? walkProtoMethod(q, 'startBattle') : [],
+            eventQuestStartBattleChain: eq ? walkProtoMethod(eq, 'startBattle') : [],
+            questBoostCounter: inspectMod('QuestBoostCounter', /boost|ap|stamina|calc|limit|count|mult/i),
+            questStageConfirmPopup: inspectMod('QuestStageConfirmPopup', /sortie|start|battle|boost/i),
+            questSortieDeckSelectWindow: inspectMod('QuestSortieDeckSelectWindow', /sortie|start|battle|boost/i),
+            baseQuestService: inspectMod('BaseQuestService', /startBattle/i),
+            stageMasterBoostMethods: stageMethods,
+          };
+        } catch (err) {
+          return { error: err && err.message ? err.message : String(err) };
         }
       })(),
     };
@@ -4644,6 +4772,189 @@
       }
     }
 
+    if (targetMode === 'repeat_stage' || targetMode === 'event_repeat' || targetMode === 'weapon_repeat') {
+      const blocked = (summary) => ({ action: 'blocked', summary });
+      const desiredMult = Math.max(1, Math.min(6, Math.floor(Number(options.pushApBoostMult ?? 6) || 6)));
+      const useRepeatPotion = options.pushUseApPotion === true;
+
+      if (targetMode === 'weapon_repeat') {
+        const service = Singleton[SingletonConst.SERVICE_QUEST];
+        if (!service) return blocked('武器关卡服务未就绪');
+        const questModel = await requiredSync(callCb(service.getQuestData, service), 15000, '同步武器关卡数据');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
+        (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
+        await requiredSync(callCb(service.getUserData, service), 12000, '同步武器关卡记录');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
+
+        const areas = discoverWeaponQuestAreas(core);
+        const rows = weaponCatalog(core, areas);
+        const uqByStage = new Map();
+        for (const uq of core.dao.UserRegularQuests || []) {
+          const sid = safeCall(uq, 'getStageId', 0);
+          if (sid) uqByStage.set(sid, uq);
+        }
+        for (const row of rows) {
+          if (row.unitId && row.owned !== true) continue;
+          if (row.count >= 100) continue;
+          if (Array.isArray(options.targets) && options.targets.length > 0 && !weaponSelected(row, options)) continue;
+          const stages = weaponStages(core, row.areaId); // highest first
+          for (const st of stages) {
+            const sid = st.getStageId();
+            const uq = uqByStage.get(sid);
+            if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
+            if (!weaponPlayable(questModel, sid)) continue;
+            const rem = weaponRemaining(core, questModel, st);
+            if (rem === 0) continue;
+            return launchQuestStageBattle({
+              core,
+              service,
+              questModel,
+              stageMaster: st,
+              userQuestModel: uq,
+              eventName: `武器 · ${row.name}`,
+              apReserve,
+              isEvent: false,
+              deckStrategy,
+              fixedDeckId,
+              pushFriendAttr: options.pushFriendAttr,
+              useApPotion: useRepeatPotion,
+              apLimitedOnly: Boolean(options.pushApLimitedOnly),
+              maxApPotions,
+              apBoostMultiplier: desiredMult,
+              GuestMasterUtils,
+              CampaignUtils,
+              SceneConst,
+              GameConst,
+              UserUtils,
+            });
+          }
+        }
+        return { action: 'complete', summary: '没有可继续连战的已通关武器碎片关卡（或今日次数已用完 / 碎片已满）' };
+      }
+
+      if (targetMode === 'event_repeat') {
+        const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
+        if (!eqService) return blocked('活动关卡服务未就绪');
+        const targetEvId = Number(options.pushEventId || 0);
+        const openEvents = (EventMasterUtils && EventMasterUtils.getMainMasterAvailable ? EventMasterUtils.getMainMasterAvailable() : []) || [];
+        const pickedEvs = openEvents
+          .filter((ev) => !isScoreAttackEventType(GameConst, safeCall(ev, 'getEventType', 0)))
+          .filter((ev) => !targetEvId || ev.getEventId() === targetEvId);
+        if (!pickedEvs.length) return { action: 'complete', summary: '当前没有可连战的开放活动' };
+
+        const eventQuestModel = await requiredSync(callCb(eqService.getQuestData, eqService), 15000, '同步活动关卡数据');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
+        (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = eventQuestModel;
+        await requiredSync(callCb(eqService.getUserData, eqService), 12000, '同步活动关卡记录');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
+
+        const uqByStage = new Map();
+        for (const uq of core.dao.UserEventQuests || []) {
+          const sid = safeCall(uq, 'getStageId', 0);
+          if (sid) uqByStage.set(sid, uq);
+        }
+
+        const AP_BOOST = (GameConst.QUEST_BOOST_TYPE && GameConst.QUEST_BOOST_TYPE.AP_BOOST) ?? 1;
+        for (const ev of pickedEvs) {
+          const evId = ev.getEventId();
+          const evName = ev.getName ? ev.getName() : `活动 #${evId}`;
+          const worldId = ev.getWorldId ? ev.getWorldId() : 0;
+          const evStages = (eventQuestModel.stages || [])
+            .filter((s) => {
+              const sEvId = typeof s.getEventId === 'function' ? Number(s.getEventId() || 0) : 0;
+              return sEvId > 0 ? sEvId === evId : s.getWorldId && s.getWorldId() === worldId;
+            })
+            .slice()
+            .sort((a, b) => b.getStageId() - a.getStageId());
+
+          const ordered = [
+            ...evStages.filter((s) => safeCall(s, 'getClearBoostType', 0) === AP_BOOST || safeCall(s, 'getCompleteBoostType', 0) === AP_BOOST),
+            ...evStages.filter((s) => safeCall(s, 'getClearBoostType', 0) !== AP_BOOST && safeCall(s, 'getCompleteBoostType', 0) !== AP_BOOST),
+          ];
+          for (const st of ordered) {
+            const sid = st.getStageId();
+            if (EventQuestUtils && typeof EventQuestUtils.isOpeningByStageId === 'function' && !EventQuestUtils.isOpeningByStageId(sid)) continue;
+            const uq = uqByStage.get(sid);
+            if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
+            if (!eventQuestModel.isPlayableStage || !eventQuestModel.isPlayableStage(sid)) continue;
+            return launchQuestStageBattle({
+              core,
+              service: eqService,
+              questModel: eventQuestModel,
+              stageMaster: st,
+              userQuestModel: uq,
+              eventName: evName,
+              apReserve,
+              isEvent: true,
+              deckStrategy,
+              fixedDeckId,
+              pushFriendAttr: options.pushFriendAttr,
+              useApPotion: useRepeatPotion,
+              apLimitedOnly: Boolean(options.pushApLimitedOnly),
+              maxApPotions,
+              apBoostMultiplier: desiredMult,
+              GuestMasterUtils,
+              CampaignUtils,
+              SceneConst,
+              GameConst,
+              UserUtils,
+            });
+          }
+        }
+        return { action: 'complete', summary: '当前活动没有已通关且可继续挑战的关卡（或挑战次数已用完）' };
+      }
+
+      // targetMode === 'repeat_stage': user-specified cleared stage (event or regular)
+      const reqStageId = Number(options.repeatStageId) || 0;
+      const reqSource = options.repeatStageSource === 'event' ? 'event' : 'regular';
+      if (!reqStageId) return blocked('请先点击「刷新关卡」并选择要连战的已通关关卡');
+
+      const isEv = reqSource === 'event';
+      const service = Singleton[isEv ? SingletonConst.SERVICE_EVENT_QUEST : SingletonConst.SERVICE_QUEST];
+      if (!service) return blocked(isEv ? '活动关卡服务未就绪' : '关卡服务未就绪');
+      const questModel = await requiredSync(callCb(service.getQuestData, service), 15000, '同步指定关卡数据');
+      if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
+      (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
+      await requiredSync(callCb(service.getUserData, service), 12000, '同步指定关卡记录');
+      if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
+
+      const st = (questModel.stages || []).find((s) => s && s.getStageId && s.getStageId() === reqStageId);
+      if (!st) return blocked(`未找到指定关卡 #${reqStageId}（活动可能已结束），请刷新关卡列表`);
+      if (isEv && EventQuestUtils && typeof EventQuestUtils.isOpeningByStageId === 'function' && !EventQuestUtils.isOpeningByStageId(reqStageId)) {
+        return blocked(`关卡「${st.getName ? st.getName() : reqStageId}」当前未开放`);
+      }
+      const userList = (isEv ? core.dao.UserEventQuests : core.dao.UserRegularQuests) || [];
+      const uq = userList.find((q) => safeCall(q, 'getStageId', 0) === reqStageId) || null;
+      if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) {
+        return blocked(`关卡「${st.getName ? st.getName() : reqStageId}」尚未通关，无法重复连战`);
+      }
+      if (questModel.isPlayableStage && !questModel.isPlayableStage(reqStageId)) {
+        return { action: 'complete', summary: `关卡「${st.getName ? st.getName() : reqStageId}」今日挑战次数已用完，连战结束` };
+      }
+      return launchQuestStageBattle({
+        core,
+        service,
+        questModel,
+        stageMaster: st,
+        userQuestModel: uq,
+        eventName: isEv ? '活动' : '',
+        apReserve,
+        isEvent: isEv,
+        deckStrategy,
+        fixedDeckId,
+        pushFriendAttr: options.pushFriendAttr,
+        useApPotion: useRepeatPotion,
+        apLimitedOnly: Boolean(options.pushApLimitedOnly),
+        maxApPotions,
+        apBoostMultiplier: desiredMult,
+        GuestMasterUtils,
+        CampaignUtils,
+        SceneConst,
+        GameConst,
+        UserUtils,
+      });
+    }
+
     if (targetMode === 'weapon_first') {
       const service = Singleton[SingletonConst.SERVICE_QUEST];
       const blocked = summary => ({ action: 'blocked', summary });
@@ -4888,11 +5199,227 @@
     };
   }
 
+  function computeQuestApBoostLaps({
+    core,
+    stageMaster,
+    stageModel,
+    userQuestModel,
+    unitAp,
+    apReserve = 0,
+    desiredMult = 1,
+    currentStamina = 0,
+    GameConst,
+    CampaignUtils,
+  }) {
+    const reqMult = Math.max(1, Math.min(6, Math.floor(Number(desiredMult) || 1)));
+    if (reqMult <= 1) {
+      return { laps: 0, mult: 1, maxLaps: 0, totalAp: unitAp, downgraded: false };
+    }
+    const AP_BOOST = (GameConst.QUEST_BOOST_TYPE && GameConst.QUEST_BOOST_TYPE.AP_BOOST) ?? 1;
+    const clearBoost = safeCall(stageMaster, 'getClearBoostType', 0);
+    const compBoost = safeCall(stageMaster, 'getCompleteBoostType', 0);
+    const canBoost = clearBoost === AP_BOOST || compBoost === AP_BOOST;
+    const clearCount = userQuestModel ? Number(safeCall(userQuestModel, 'getClearCount', 0)) : 0;
+    if (!canBoost || clearCount <= 0) {
+      return { laps: 0, mult: 1, maxLaps: 0, totalAp: unitAp, downgraded: false };
+    }
+
+    const baseMax = Number(GameConst.MAX_AP_BOOST_COUNT ?? 3);
+    const limitBreak = Number(safeCall(CampaignUtils, 'getAPBoostLimitBreak', 0)) || 0;
+    let maxLaps = Math.max(0, baseMax + limitBreak);
+
+    if (safeCall(stageModel, 'isApBoostLimit', false) && userQuestModel) {
+      const stageMax = Number(safeCall(stageMaster, 'getMaxBoostCount', 0)) || 0;
+      const todayUsed = Number(safeCall(userQuestModel, 'getTodayBoostCount', 0)) || 0;
+      maxLaps = Math.min(maxLaps, Math.max(0, stageMax - todayUsed));
+    }
+    if (safeCall(stageModel, 'isBattleLimit', false) && userQuestModel) {
+      const remBattle = safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel);
+      if (remBattle !== null && Number.isFinite(Number(remBattle))) {
+        maxLaps = Math.max(0, Math.min(maxLaps, Number(remBattle) - 1));
+      }
+    }
+    const QuestUtils = req('QuestUtils');
+    if (safeCall(stageModel, 'isAreaLimit', false) && QuestUtils && typeof QuestUtils.getAreaRemainCount === 'function') {
+      const diff =
+        safeCall(stageMaster, 'getWorldId', 0) === (GameConst.WORLD_ID && GameConst.WORLD_ID.MAIN_QUEST)
+          ? safeCall(stageMaster, 'getDifficulty', 0)
+          : 0;
+      const areaRem = QuestUtils.getAreaRemainCount(safeCall(stageMaster, 'getAreaId', 0), diff);
+      if (Number.isFinite(Number(areaRem))) {
+        maxLaps = Math.max(0, Math.min(maxLaps, Number(areaRem) - 1));
+      }
+    }
+    if (typeof stageMaster.getCostItemCount === 'function' && stageMaster.getCostItemCount() > 0) {
+      const unitCost = stageMaster.getCostItemCount();
+      const owned = (core.ItemUtils && core.ItemUtils.getItemCountByTypeAndId(stageMaster.getCostItemType(), stageMaster.getCostItemId())) || 0;
+      const maxByItem = Math.max(0, Math.floor(owned / unitCost) - 1);
+      maxLaps = Math.min(maxLaps, maxByItem);
+    }
+
+    const targetLaps = Math.min(maxLaps, Math.max(0, reqMult - 1));
+    const availAp = Math.max(0, Number(currentStamina || 0) - Math.max(0, Number(apReserve || 0)));
+    let laps = targetLaps;
+    if (unitAp > 0) {
+      laps = 0;
+      for (let l = targetLaps; l >= 0; l--) {
+        if (unitAp * (l + 1) <= availAp) {
+          laps = l;
+          break;
+        }
+      }
+    }
+    return {
+      laps,
+      mult: laps + 1,
+      maxLaps,
+      targetLaps,
+      totalAp: unitAp * (laps + 1),
+      downgraded: laps < targetLaps,
+    };
+  }
+
+  async function getRepeatableQuestStages() {
+    const core = getCore();
+    if (!core.ready || !core.basic) {
+      throw new Error('游戏尚未进入主页，无法读取可连战关卡');
+    }
+    const { Singleton, SingletonConst, GameConst } = core;
+    const CampaignUtils = req('CampaignUtils');
+    const EventMasterUtils = req('EventMasterUtils');
+    const EventQuestUtils = req('EventQuestUtils');
+    const AP_BOOST = (GameConst.QUEST_BOOST_TYPE && GameConst.QUEST_BOOST_TYPE.AP_BOOST) ?? 1;
+    const maxMultGlobal = 1 + Number(GameConst.MAX_AP_BOOST_COUNT ?? 3) + (Number(safeCall(CampaignUtils, 'getAPBoostLimitBreak', 0)) || 0);
+    const out = [];
+
+    // 1) Open event cleared stages
+    try {
+      const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
+      const openEvents = (EventMasterUtils && EventMasterUtils.getMainMasterAvailable ? EventMasterUtils.getMainMasterAvailable() : []) || [];
+      const normalEvents = openEvents.filter((ev) => !isScoreAttackEventType(GameConst, safeCall(ev, 'getEventType', 0)));
+      if (eqService && normalEvents.length > 0) {
+        const eqModel = await requiredSync(callCb(eqService.getQuestData, eqService), 12000, '同步活动关卡');
+        await requiredSync(callCb(eqService.getUserData, eqService), 10000, '同步活动记录').catch(() => {});
+        const uqMap = new Map();
+        for (const uq of core.dao.UserEventQuests || []) {
+          const sid = safeCall(uq, 'getStageId', 0);
+          if (sid) uqMap.set(sid, uq);
+        }
+        for (const ev of normalEvents) {
+          const evId = ev.getEventId();
+          const evName = ev.getName ? ev.getName() : `活动 #${evId}`;
+          const worldId = ev.getWorldId ? ev.getWorldId() : 0;
+          const stages = (eqModel.stages || [])
+            .filter((s) => {
+              const sEvId = typeof s.getEventId === 'function' ? Number(s.getEventId() || 0) : 0;
+              return sEvId > 0 ? sEvId === evId : s.getWorldId && s.getWorldId() === worldId;
+            })
+            .slice()
+            .sort((a, b) => b.getStageId() - a.getStageId());
+          for (const st of stages) {
+            const sid = st.getStageId();
+            if (EventQuestUtils && typeof EventQuestUtils.isOpeningByStageId === 'function' && !EventQuestUtils.isOpeningByStageId(sid)) continue;
+            const uq = uqMap.get(sid);
+            if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
+            if (eqModel.isPlayableStage && !eqModel.isPlayableStage(sid)) continue;
+            const canBoost = safeCall(st, 'getClearBoostType', 0) === AP_BOOST || safeCall(st, 'getCompleteBoostType', 0) === AP_BOOST;
+            out.push({
+              stageId: sid,
+              source: 'event',
+              group: `活动 · ${evName}`,
+              name: st.getName ? st.getName() : `关卡 #${sid}`,
+              unitAp: Math.ceil(Number(safeCall(st, 'getStamina', 0)) || 0),
+              canApBoost: canBoost,
+              maxMult: canBoost ? maxMultGlobal : 1,
+            });
+          }
+        }
+      }
+    } catch {}
+
+    // 2) Weapon fragment & main quest cleared stages
+    try {
+      const qService = Singleton[SingletonConst.SERVICE_QUEST];
+      if (qService) {
+        const qModel = await requiredSync(callCb(qService.getQuestData, qService), 12000, '同步常驻关卡');
+        await requiredSync(callCb(qService.getUserData, qService), 10000, '同步常驻记录').catch(() => {});
+        const uqMap = new Map();
+        for (const uq of core.dao.UserRegularQuests || []) {
+          const sid = safeCall(uq, 'getStageId', 0);
+          if (sid) uqMap.set(sid, uq);
+        }
+        const weaponAreas = discoverWeaponQuestAreas(core);
+        const wRows = weaponCatalog(core, weaponAreas);
+        const seenStage = new Set();
+        for (const row of wRows) {
+          if (row.unitId && row.owned !== true) continue;
+          const stages = weaponStages(core, row.areaId);
+          for (const st of stages) {
+            const sid = st.getStageId();
+            if (seenStage.has(sid)) continue;
+            const uq = uqMap.get(sid);
+            if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
+            if (!weaponPlayable(qModel, sid)) continue;
+            const rem = weaponRemaining(core, qModel, st);
+            if (rem === 0) continue;
+            seenStage.add(sid);
+            const rate = CampaignUtils
+              ? CampaignUtils.getMaxRateByStageAndCampaignType(st, qModel, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
+              : 1;
+            const canBoost = safeCall(st, 'getClearBoostType', 0) === AP_BOOST || safeCall(st, 'getCompleteBoostType', 0) === AP_BOOST;
+            out.push({
+              stageId: sid,
+              source: 'regular',
+              group: '武器碎片关',
+              name: `${row.name} · ${st.getName ? st.getName() : `#${sid}`} (片${row.count}/100)`,
+              unitAp: Math.ceil((Number(safeCall(st, 'getStamina', 0)) || 0) * (rate !== undefined ? rate : 1)),
+              canApBoost: canBoost,
+              maxMult: canBoost ? maxMultGlobal : 1,
+            });
+            break;
+          }
+        }
+        const mainBoostStages = (qModel.stages || [])
+          .filter((st) => {
+            if (!st || !st.getStageId) return false;
+            const sid = st.getStageId();
+            if (seenStage.has(sid)) return false;
+            if (st.getWorldId && st.getWorldId() !== GameConst.WORLD_ID.MAIN_QUEST) return false;
+            const uq = uqMap.get(sid);
+            if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) return false;
+            if (qModel.isPlayableStage && !qModel.isPlayableStage(sid)) return false;
+            return safeCall(st, 'getClearBoostType', 0) === AP_BOOST || safeCall(st, 'getCompleteBoostType', 0) === AP_BOOST;
+          })
+          .sort((a, b) => b.getStageId() - a.getStageId())
+          .slice(0, 20);
+        for (const st of mainBoostStages) {
+          const sid = st.getStageId();
+          const diffLabel = st.getDifficulty && st.getDifficulty() === GameConst.DIFFICULTY.HARD ? 'HARD' : 'NORMAL';
+          const rate = CampaignUtils
+            ? CampaignUtils.getMaxRateByStageAndCampaignType(st, qModel, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
+            : 1;
+          out.push({
+            stageId: sid,
+            source: 'regular',
+            group: `主线 · ${diffLabel}`,
+            name: st.getName ? st.getName() : `关卡 #${sid}`,
+            unitAp: Math.ceil((Number(safeCall(st, 'getStamina', 0)) || 0) * (rate !== undefined ? rate : 1)),
+            canApBoost: true,
+            maxMult: maxMultGlobal,
+          });
+        }
+      }
+    } catch {}
+
+    return { ok: true, maxMultGlobal, stages: out };
+  }
+
   async function launchQuestStageBattle({
     core,
     service,
     questModel,
     stageMaster,
+    userQuestModel = null,
     eventName = '',
     apReserve = 0,
     isEvent,
@@ -4902,6 +5429,7 @@
     useApPotion,
     apLimitedOnly = false,
     maxApPotions,
+    apBoostMultiplier = 1,
     GuestMasterUtils,
     CampaignUtils,
     SceneConst,
@@ -5010,13 +5538,67 @@
         return { action: 'blocked', apPotionsUsed, potionItems, summary: preStartBlock };
       }
 
+      // Compute safe native AP-boost laps (auto-downgrades by current AP; never exceeds legal limit)
+      let boostPlan = computeQuestApBoostLaps({
+        core,
+        stageMaster,
+        stageModel,
+        userQuestModel,
+        unitAp: apNeeded,
+        apReserve,
+        desiredMult: isScoreAttack ? 1 : apBoostMultiplier,
+        currentStamina: UserUtils.getUserBasicData().getCurrentStamina(),
+        GameConst,
+        CampaignUtils,
+      });
+
+      if (!isScoreAttack && useApPotion && maxApPotions > apPotionsUsed && boostPlan.targetLaps > boostPlan.laps && !stopRequested) {
+        const wantAp = apNeeded * (boostPlan.targetLaps + 1) + apReserve;
+        await recoverApIfNeeded(wantAp, maxApPotions - apPotionsUsed, (cnt, label) => {
+          apPotionsUsed += cnt;
+          potionItems.push(label);
+        }, Boolean(apLimitedOnly));
+        if (stopRequested) {
+          return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
+        }
+        boostPlan = computeQuestApBoostLaps({
+          core,
+          stageMaster,
+          stageModel,
+          userQuestModel,
+          unitAp: apNeeded,
+          apReserve,
+          desiredMult: apBoostMultiplier,
+          currentStamina: UserUtils.getUserBasicData().getCurrentStamina(),
+          GameConst,
+          CampaignUtils,
+        });
+      }
+
+      const laps = boostPlan.laps;
+      const totalApNeeded = apNeeded * (laps + 1);
+      if (UserUtils.getUserBasicData().getCurrentStamina() < totalApNeeded + apReserve) {
+        return {
+          action: 'blocked',
+          apPotionsUsed,
+          potionItems,
+          summary: `体力不足（关卡「${stageName}」需 ${totalApNeeded} AP，当前 ${UserUtils.getUserBasicData().getCurrentStamina()} AP）`,
+        };
+      }
+      if (stageMaster.getCostItemCount?.() > 0) {
+        const ownedCost = core.ItemUtils.getItemCountByTypeAndId(stageMaster.getCostItemType(), stageMaster.getCostItemId()) || 0;
+        if (ownedCost < stageMaster.getCostItemCount() * (laps + 1)) {
+          return { action: 'blocked', apPotionsUsed, potionItems, summary: `门票不足，未发起战斗` };
+        }
+      }
+
       const battleStage = await withTimeout(
         callCbCompat(service.startBattle, service, [
           stageId,
           deckChoice.deckId,
           isScoreAttack ? '' : friendChoice.friendUserCd,
           isScoreAttack ? '' : friendChoice.friendSummonCd,
-          0,
+          laps,
         ]),
         20000,
         `进入关卡 ${stageName}`
@@ -5026,7 +5608,7 @@
       }
 
       if (stopRequested) {
-        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: apNeeded,
+        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: totalApNeeded, apBoostMult: laps + 1,
           apPotionsUsed, potionItems, summary: `关卡「${stageName}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
       }
       const ButtonUtils = req('ButtonUtils');
@@ -5051,7 +5633,9 @@
         action: 'battle_started',
         stageId,
         stageName,
-        apCost: apNeeded,
+        apCost: totalApNeeded,
+        apBoostLaps: laps,
+        apBoostMult: laps + 1,
         apPotionsUsed,
         potionItems,
         deckNote: deckChoice.note,
@@ -15962,6 +16546,7 @@
     scanUnreadStories,
     mineNextStory: exclusiveAction(mineNextStory),
     pushNextQuestStep: exclusiveAction(pushNextQuestStep),
+    getRepeatableQuestStages,
     raidNextStep: exclusiveAction(raidNextStep),
     claimRaidResultsOnly: exclusiveAction(claimRaidResultsOnly),
     pollActiveBattle,

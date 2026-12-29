@@ -664,15 +664,19 @@ function closeVisualDeckMenu() {
   }
 }
 
-document.addEventListener('click', (e) => {
-  if (!activeVisualDeckMenu) return;
-  if (activeVisualDeckMenu.wrap.contains(e.target) || activeVisualDeckMenu.menu.contains(e.target)) return;
-  closeVisualDeckMenu();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeVisualDeckMenu();
-});
-window.addEventListener('resize', closeVisualDeckMenu);
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (e) => {
+    if (!activeVisualDeckMenu) return;
+    if (activeVisualDeckMenu.wrap.contains(e.target) || activeVisualDeckMenu.menu.contains(e.target)) return;
+    closeVisualDeckMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeVisualDeckMenu();
+  });
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('resize', closeVisualDeckMenu);
+}
 
 function getDeckMembersList(deckObj) {
   if (!deckObj) return [];
@@ -698,7 +702,7 @@ function buildAvatarRow(members) {
 }
 
 function syncVisualDeckPicker(selectEl, decks) {
-  if (!selectEl) return;
+  if (!selectEl || typeof selectEl.insertAdjacentElement !== 'function' || !document.body) return;
   let state = visualDeckPickers.get(selectEl);
   if (!state) {
     const wrap = document.createElement('div');
@@ -2368,14 +2372,19 @@ function renderState(state) {
   $('opt-allowApOverflow').checked = Boolean(opts.allowApOverflow);
 
   // Sync Push inputs
-  setValIfIdle('opt-pushTarget', opts.pushTarget || 'main_normal');
+  const pTarget = opts.pushTarget || 'main_normal';
+  const isRepeatTarget = ['repeat_stage', 'event_repeat', 'weapon_repeat'].includes(pTarget);
+  setValIfIdle('opt-pushTarget', pTarget);
+  if ($('opt-pushApBoostMult')) setValIfIdle('opt-pushApBoostMult', opts.pushApBoostMult ?? 6);
   setValIfIdle('opt-pushDeckStrategy', opts.pushDeckStrategy || 'counter');
   setValIfIdle('opt-pushMaxStages', opts.pushMaxStages ?? 15);
   setValIfIdle('opt-pushFriendAttr', opts.pushFriendAttr ?? 0);
   setValIfIdle('opt-pushMaxApPotions', opts.pushMaxApPotions ?? 5);
   $('opt-pushUseApPotion').checked = Boolean(opts.pushUseApPotion);
   if ($('opt-pushApLimitedOnly')) $('opt-pushApLimitedOnly').checked = opts.pushApLimitedOnly !== false;
-  $('wrap-pushEventId').hidden = (opts.pushTarget || 'main_normal') !== 'event';
+  $('wrap-pushEventId').hidden = pTarget !== 'event' && pTarget !== 'event_repeat';
+  if ($('wrap-pushApBoostMult')) $('wrap-pushApBoostMult').hidden = !isRepeatTarget;
+  if ($('wrap-repeatStage')) $('wrap-repeatStage').hidden = pTarget !== 'repeat_stage';
   $('wrap-pushDeckId').hidden = (opts.pushDeckStrategy || 'counter') !== 'fixed';
 
   // Sync RAID inputs
@@ -4064,6 +4073,15 @@ const OPTION_PATCH_READERS = {
   'opt-allowApOverflow': () => ({ allowApOverflow: $('opt-allowApOverflow').checked }),
 
   'opt-pushTarget': () => ({ pushTarget: $('opt-pushTarget').value }),
+  'opt-pushApBoostMult': () => ({ pushApBoostMult: [1, 4, 6].includes(Number($('opt-pushApBoostMult').value)) ? Number($('opt-pushApBoostMult').value) : 6 }),
+  'opt-repeatStage': () => {
+    const raw = String($('opt-repeatStage').value || '');
+    const [src, idStr] = raw.split(':');
+    return {
+      repeatStageSource: src === 'event' ? 'event' : 'regular',
+      repeatStageId: Number(idStr) || 0,
+    };
+  },
   'opt-pushEventId': () => ({ pushEventId: Number($('opt-pushEventId').value) || 0 }),
   'opt-pushDeckStrategy': () => ({ pushDeckStrategy: $('opt-pushDeckStrategy').value }),
   'opt-pushDeckId': () => ({ pushDeckId: Number($('opt-pushDeckId').value) || 0 }),
@@ -4142,6 +4160,8 @@ const OPTION_INPUT_IDS = [
   'opt-claimEventMissions',
   'opt-allowApOverflow',
   'opt-pushTarget',
+  'opt-pushApBoostMult',
+  'opt-repeatStage',
   'opt-pushEventId',
   'opt-pushDeckStrategy',
   'opt-pushDeckId',
@@ -4932,6 +4952,66 @@ if ($('btn-cn-correct')) {
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   });
+})();
+
+(function initRepeatStageScanner() {
+  const btn = $('btn-scan-repeat-stages');
+  const sel = $('opt-repeatStage');
+  const targetSel = $('opt-pushTarget');
+  if (!btn || !sel) return;
+
+  async function refreshRepeatStages() {
+    btn.disabled = true;
+    const prevText = btn.textContent;
+    btn.textContent = '读取中…';
+    try {
+      const slot = latestState && latestState.config && latestState.config.activeSlot;
+      const res = await window.helperApi.scanRepeatStages(slot);
+      const stages = (res && Array.isArray(res.stages) ? res.stages : []);
+      const curOpts = (latestState && latestState.config && latestState.config.options) || {};
+      const curVal = curOpts.repeatStageId ? `${curOpts.repeatStageSource === 'event' ? 'event' : 'regular'}:${curOpts.repeatStageId}` : '';
+
+      sel.replaceChildren();
+      if (!stages.length) {
+        sel.add(new Option((res && res.error) || '暂无可连战的已通关关卡（请先进入游戏主页）', ''));
+      } else {
+        const byGroup = new Map();
+        for (const st of stages) {
+          const g = st.group || '关卡';
+          if (!byGroup.has(g)) byGroup.set(g, []);
+          byGroup.get(g).push(st);
+        }
+        for (const [groupName, list] of byGroup.entries()) {
+          const og = document.createElement('optgroup');
+          og.label = groupName;
+          for (const st of list) {
+            const boostTag = st.canApBoost ? `最高×${st.maxMult}` : '仅×1';
+            og.append(new Option(`${st.name}（${st.unitAp} AP · ${boostTag}）`, `${st.source}:${st.stageId}`));
+          }
+          sel.append(og);
+        }
+        const hasPrev = curVal && Array.from(sel.options).some((o) => o.value === curVal);
+        sel.value = hasPrev ? curVal : sel.options[0].value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    } catch (err) {
+      sel.replaceChildren(new Option((err && err.message) || '读取失败，请确认已进入游戏主页', ''));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevText;
+    }
+  }
+
+  btn.addEventListener('click', () => {
+    void refreshRepeatStages();
+  });
+  if (targetSel) {
+    targetSel.addEventListener('change', () => {
+      if (targetSel.value === 'repeat_stage' && sel.options.length <= 1 && !sel.value) {
+        void refreshRepeatStages();
+      }
+    });
+  }
 })();
 
 window.helperApi.onState(renderState);

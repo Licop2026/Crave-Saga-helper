@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('helperApi', {
   setRawZoom: (zoom) => ipcRenderer.invoke('helper:set-raw-zoom', zoom),
   togglePowerSaver: () => ipcRenderer.invoke('helper:toggle-power-saver'),
   getPartyStatus: (payload, slotId) => ipcRenderer.invoke('helper:get-party-status', payload, slotId),
+  scanRepeatStages: (slotId) => ipcRenderer.invoke('helper:scan-repeat-stages', slotId),
   openPartyStatus: () => ipcRenderer.invoke('helper:open-party-status'),
   setPartyStatusOnTop: (onTop) => ipcRenderer.invoke('helper:set-party-status-ontop', onTop),
   toggleCnPatch: () => ipcRenderer.invoke('helper:toggle-cn-patch'),

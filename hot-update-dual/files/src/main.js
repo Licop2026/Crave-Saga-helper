@@ -157,8 +157,11 @@ const DEFAULT_OPTIONS = {
   miningLimit: 25,
 
   // Quest auto-push options
-  pushTarget: 'main_normal', // 'main_normal' | 'main_hard' | 'event'
+  pushTarget: 'main_normal', // 'main_normal' | 'main_hard' | 'event' | 'repeat_stage' | 'event_repeat' | 'weapon_repeat'
   pushEventId: 0,
+  pushApBoostMult: 6, // 1 | 4 | 6 (auto-downgrades by current AP)
+  repeatStageId: 0,
+  repeatStageSource: 'event',
   pushMaxStages: 15,
   pushDeckStrategy: 'counter', // 'counter' | 'last' | 'fixed'
   pushDeckId: 0,
@@ -2335,7 +2338,7 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getPartyStatus|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getPartyStatus|getRepeatableQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -3577,6 +3580,54 @@ async function reconnectRaid(slotId, reason, prior, deadline) {
   return result;
 }
 
+const PREVENTIVE_MEM_THRESHOLD_MB = 2600;
+const PREVENTIVE_MEM_ROUNDS_STEP = 150;
+const PREVENTIVE_MEM_ROUNDS_MIN_MB = 1200;
+const PREVENTIVE_MEM_COOLDOWN_MS = 30 * 60 * 1000;
+
+function getSlotRendererMemoryMb(slotId) {
+  try {
+    const view = slots[slotId] && slots[slotId].view;
+    if (!view || view.webContents.isDestroyed()) return 0;
+    const pid = typeof view.webContents.getOSProcessId === 'function' ? view.webContents.getOSProcessId() : 0;
+    if (!pid || typeof app.getAppMetrics !== 'function') return 0;
+    const metrics = app.getAppMetrics();
+    const hit = Array.isArray(metrics) ? metrics.find((m) => m && m.pid === pid) : null;
+    const kb = Number(hit && hit.memory && (hit.memory.workingSetSize || hit.memory.privateBytes)) || 0;
+    return kb > 0 ? Math.round(kb / 1024) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function maybePreventiveMemoryReloadInSafeGap(slotId, battlesDone, deadline) {
+  const ctx = slots[slotId];
+  const rs = ctx && ctx.runningState;
+  if (!ctx || !rs || rs.stopping || !rs.running) return false;
+  if (ctx.engine && ctx.engine.place && ctx.engine.place.key === 'BATTLE') return false;
+  const now = Date.now();
+  if (ctx.lastMemoryReloadAt && now - ctx.lastMemoryReloadAt < PREVENTIVE_MEM_COOLDOWN_MS) return false;
+
+  const memMb = getSlotRendererMemoryMb(slotId);
+  const hitThreshold = memMb >= PREVENTIVE_MEM_THRESHOLD_MB;
+  const hitRounds = battlesDone > 0 && battlesDone % PREVENTIVE_MEM_ROUNDS_STEP === 0 && memMb >= PREVENTIVE_MEM_ROUNDS_MIN_MB;
+  if (!hitThreshold && !hitRounds) return false;
+
+  ctx.lastMemoryReloadAt = now;
+  if (!config || !config.raidReconnect) {
+    addLog(
+      'warn',
+      `⚠️ 内存提醒：当前窗口渲染进程占用 ${memMb} MB（已连刷 ${battlesDone} 场）。如需通宵挂机防爆内存，可在设置中开启「RAID 掉线自动重连」启用安全间隙自动刷新。`,
+      slotId
+    );
+    return false;
+  }
+  const reason = `内存保护安全刷新（${memMb} MB / ${battlesDone} 场）`;
+  addLog('info', `🧹 ${reason}：当前处于两局安全间隙，刷新单窗口释放内存…`, slotId);
+  await recoverRaidSlot(slotId, null, reason, deadline);
+  return true;
+}
+
 function recordRecovery(slotId, event, attempt) {
   try {
     const file = path.join(app.getPath('userData'), 'raid-reconnect.json');
@@ -3716,12 +3767,19 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
     : {};
   const opts = { ...getSlotProfile(slotId).options, ...eventOverrides };
   const maxStages = Math.max(1, Math.min(100, Number(opts.pushMaxStages) || 15));
+  const isRepeatMode = ['repeat_stage', 'event_repeat', 'weapon_repeat'].includes(opts.pushTarget);
   const modeLabel = weapon ? '武器关首通' :
     opts.pushTarget === 'main_hard'
       ? '主线 HARD'
       : opts.pushTarget === 'event'
         ? '当前活动关卡'
-        : '主线 NORMAL';
+        : opts.pushTarget === 'repeat_stage'
+          ? '指定关卡 4/6 倍连战'
+          : opts.pushTarget === 'event_repeat'
+            ? '活动关卡 4/6 倍连战'
+            : opts.pushTarget === 'weapon_repeat'
+              ? '武器碎片关 4/6 倍连战'
+              : '主线 NORMAL';
 
   beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
 
@@ -3809,9 +3867,10 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       }
 
       if (step.action === 'battle_started') {
+        const multTag = (step.apBoostMult || 1) > 1 ? ` ×${step.apBoostMult}` : '';
         addLog(
           'info',
-          `⚔️ [${stagesCleared + 1}/${maxStages}] 出击「${step.stageName}」（-${step.apCost} AP · ${step.deckNote} · 助战 ${step.friendName}）`,
+          `⚔️ [${stagesCleared + 1}/${maxStages}] 出击「${step.stageName}」${multTag}（-${step.apCost} AP · ${step.deckNote} · 助战 ${step.friendName}）`,
           slotId
         );
 
@@ -3837,18 +3896,20 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           break;
         }
 
-        if (step.stageId != null) budgetState.cleared.push(step.stageId);
+        if (!isRepeatMode && step.stageId != null) budgetState.cleared.push(step.stageId);
         stagesCleared++;
-        addLog('success', `✅ 通关「${step.stageName}」（已完成 ${stagesCleared}/${maxStages} 战）`, slotId);
+        addLog('success', `✅ ${isRepeatMode ? '连战完成' : '通关'}「${step.stageName}」${multTag}（已完成 ${stagesCleared}/${maxStages} 战）`, slotId);
         await humanizedSleep(slotId, 550, 1100, 2400);
       }
     }
 
     if (stagesCleared > 0 || storiesRead > 0) {
       const gemNote = storyGems > 0 ? `，剧情领石 +${storyGems}` : '';
-      const msg = `共首通 ${stagesCleared} 场战斗、完成 ${storiesRead} 篇关卡剧情${gemNote}！`;
-      addLog('success', `🏁 自动推图结束：${msg}`, slotId);
-      sendDesktopNotice('自动推图完成', msg, slotId);
+      const msg = isRepeatMode
+        ? `共完成 ${stagesCleared} 轮连战战斗！`
+        : `共首通 ${stagesCleared} 场战斗、完成 ${storiesRead} 篇关卡剧情${gemNote}！`;
+      addLog('success', `🏁 ${isRepeatMode ? '关卡连战' : '自动推图'}结束：${msg}`, slotId);
+      sendDesktopNotice(isRepeatMode ? '关卡连战完成' : '自动推图完成', msg, slotId);
     }
   } catch (err) {
     const errMsg = (err && err.message) || String(err);
@@ -4158,6 +4219,13 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       pushState();
       await humanizedSleep(slotId, 500, 1200, 2500);
       await maybeTakeMicroRest(slotId, battlesDone, 6, catLabel);
+      if (battlesDone < maxBattles && !rs.stopping) {
+        await maybePreventiveMemoryReloadInSafeGap(
+          slotId,
+          battlesDone,
+          maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : Infinity
+        );
+      }
     }
 
     if (!rs.stopping && battlesDone > 0) {
@@ -5663,6 +5731,15 @@ ipcMain.handle('helper:get-party-status', async (_event, payload, slotId) => {
     return res || { ok: false, error: '未读取到队伍属性' };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('helper:scan-repeat-stages', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId || (config && config.activeSlot) || 1);
+  try {
+    return await execInEngine(target, 'window.__CS_HELPER__.getRepeatableQuestStages()');
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err), stages: [] };
   }
 });
 
