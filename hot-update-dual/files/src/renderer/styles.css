@@ -3290,3 +3290,79 @@ body.mini-mode .preview-modal-backdrop {
   font-size: 10.5px;
   opacity: 0.65;
 }
+
+/* RAID Multi-Slot Relay Card */
+.raid-relay-card {
+  margin: 8px 0 10px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.raid-relay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.raid-relay-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-3, rgba(127, 127, 127, 0.12));
+  color: var(--ink-sub);
+}
+.raid-relay-badge.is-ready {
+  background: rgba(16, 185, 129, 0.14);
+  color: #0f8a5f;
+}
+.raid-relay-badge.is-live {
+  background: rgba(37, 99, 235, 0.16);
+  color: var(--accent);
+}
+.raid-relay-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.raid-relay-select-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-sub);
+}
+.raid-relay-launch-btn {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.raid-relay-status {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-sub);
+}
+.daily-quota-strip {
+  margin-bottom: 10px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-sub);
+}
+.daily-quota-strip.is-warn {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+  color: #dc2626;
+}

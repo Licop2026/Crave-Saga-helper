@@ -1,44 +1,56 @@
 {
   "region": "dual",
-  "version": "1.1.25",
+  "version": "2.0.0",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T02:37:03.071Z",
+  "publishedAt": "2026-12-29T05:08:06.499Z",
   "notes": [
-    "武器碎片页新增「普通打关」模式：不消耗任何扫荡券，直接自动战斗连刷所选角色的已通关最高难度（支持 1/4/6 倍单次执行，AP 不足自动降档）"
+    "新增多开同服 RAID 联动抢车（优先/专蹲本机大号车 + 一键联动开车）",
+    "新增百科双服对照与日服未来视攒石规划器",
+    "新增跨模块每日全局消耗红线（日服23:00/台服08:00重置 + WAL 预写防超限）",
+    "新增本地抽卡记录自动统计/CSV导出、资源收支账本与活动商店毕业估算/安全兑换",
+    "修复 4/6 倍活动关重复连战中途黑屏问题，全面加固密钥绑定、IPC 来源授权与跨号隔离"
   ],
   "files": {
     "package.json": {
-      "sha256": "96f4ae81aba987fd13c125ccda5998505d01bf1f6d279db95dd3aa6c065df383",
-      "size": 283
+      "sha256": "c3db3153dd62381444b405340f3f5cbdaba927f47a338d317521c7266fd80b96",
+      "size": 282
     },
     "src/asset-cache.js": {
-      "sha256": "95d13f3f5cbbbfc2a2f417607e124c70552233187b13335bda45d103ea5d1152",
-      "size": 28861
+      "sha256": "3899eb7e4554ed44468efe4a060466517a594c3ff325ad8416c0b2cf322b17fb",
+      "size": 28931
     },
     "src/bootstrap.js": {
       "sha256": "42fe3002686ff58ed9c9a54eceac1f70132354e8466fb16058e211f123cb8910",
       "size": 16313
     },
+    "src/dual-compare.js": {
+      "sha256": "58fab1e9f477242c426fd05b1b07f740450c785310efc165f82b1923c40de2c0",
+      "size": 23575
+    },
     "src/engine-bridge.js": {
-      "sha256": "0a33d12c6a3777301983ffd0e070e41985c2e029277c75ca73ed1b032ec9962e",
-      "size": 747060
+      "sha256": "091a1357e3b8b24c0bcf2f63b387a2891d660ad081ba913e3e91c91964f5b959",
+      "size": 778819
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
       "size": 22020
     },
+    "src/ledger-activity.js": {
+      "sha256": "e8c43fb4742bc9c4873467d0c5d7fa135c6910b448415ebe19b7420e7c88afa4",
+      "size": 22019
+    },
     "src/main.js": {
-      "sha256": "5df3548d7a44f8acdc9859634707d1bcf7bc96ef2e08be3dc4cc032fdc1da533",
-      "size": 316608
+      "sha256": "111225b0faf9fd0218b169c1d2dca19a097ead88a7eb53c5f7fe5865d4dc7b8c",
+      "size": 367413
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "b4d702e7fc757e53ae7a3f19deca7bd4f2d07447ce5a024e40dc2e762f30fa7a",
-      "size": 8702
+      "sha256": "9d1d531cdc57143dce92a2264f3bf7a891af21efa50e398d6e5d4944996f1862",
+      "size": 8872
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -49,12 +61,12 @@
       "size": 6438
     },
     "src/renderer/app.js": {
-      "sha256": "2783484b8098fd4b4e90f1aacf0f7bad83a46f0ff266a306af71c6945e0baba1",
-      "size": 211568
+      "sha256": "de1819970da445e1cad65cc1d374e092cd243105b403be7fd935236bb08eedc0",
+      "size": 218829
     },
     "src/renderer/index.html": {
-      "sha256": "8fb147670591a48a13a7007cc2ff22238d2f818b994a65ef6e401c1a08bf0c0b",
-      "size": 125542
+      "sha256": "3fc5172015ba7540744a76653007223f68d1c472158d9bd09a87ff609d5b01cd",
+      "size": 128094
     },
     "src/renderer/logs.html": {
       "sha256": "97c7fcf67d5058ff2c90e950ebf66ca3293940238c50a2a719860117733171d8",
@@ -73,20 +85,20 @@
       "size": 8409
     },
     "src/renderer/styles.css": {
-      "sha256": "fe5bbcd438e95fc01da7e6522894a47f8b622131dbdb9ef070dbbbefd9f31d0c",
-      "size": 66227
+      "sha256": "5c1f3538f612b033b33192e455a5a645647e74ee79fee125bfef5c54b2e9c8ec",
+      "size": 67754
     },
     "src/renderer/wiki.css": {
-      "sha256": "3e8a370141d5b0feb0eec7507b93b0f252374cae9cee9b4f4f562c84ff75c50b",
-      "size": 27643
+      "sha256": "e31701789e6dce6456de3efacb358f4fe651fda61e94187d131d5c0196e55fdb",
+      "size": 34762
     },
     "src/renderer/wiki.html": {
-      "sha256": "7304b078a9aa52eb889aaeb62beae071abe30a70850c4139fad21010cf81d4f2",
-      "size": 8644
+      "sha256": "d2a6ba604e29b04b5b6eb339fc23e55157f3c90a774f9c8564ab6dd9cd84480f",
+      "size": 8994
     },
     "src/renderer/wiki.js": {
-      "sha256": "6b5114f8ca4cbf680cf09d6722ea55af70af8ee103d6ddfa73c0f54bdad9916a",
-      "size": 133073
+      "sha256": "2fb5d0270607bdf2c4bf9da9bf924a11c3b647d526c3da9edada1d9e4b64c7df",
+      "size": 194953
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
@@ -101,8 +113,8 @@
       "size": 23494
     },
     "src/wiki-preload.js": {
-      "sha256": "2895045e80f226e50dbe91d5696846f9c38f009189101f0a89e0ca446ce23109",
-      "size": 2034
+      "sha256": "4cc27aea7789a74ed7ccbb667b72e957c302850884aa1d3456c74348d117c515",
+      "size": 2983
     },
     "src/zh-convert.js": {
       "sha256": "585c3d511114a3f279e80be687d23d0aaf1a47b2d92b84a3ca4030a70e3df40a",

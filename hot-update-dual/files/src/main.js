@@ -26,6 +26,26 @@ const { createAssetCacheManager } = require('./asset-cache');
 const reconnect = require('./reconnect');
 const { classifyFault, createRunBudget, buildActionPreview } = require('./safety-guard');
 const { evaluateRingBatch, computeBatchOvershoot, compareRingAbilities } = require('./ring-matcher');
+const {
+  buildRegionalSnapshot,
+  computeDualServerComparison,
+  estimateDailyGemIncome,
+  calculateGemPlan,
+} = require('./dual-compare');
+const {
+  makeAccountLedgerKey,
+  getOrCreateDailyUsage,
+  beginPendingConsumption,
+  clearPendingConsumption,
+  getPendingConsumptions,
+  recordDailyConsumption,
+  mergeRunWithDailyCaps,
+  recordResourceBalanceSnapshot,
+  summarizeAccountLedger,
+  appendGachaRecord,
+  summarizeGachaHistory,
+  exportGachaCsv,
+} = require('./ledger-activity');
 const { toSimplifiedZh } = require('./zh-convert');
 const {
   EXACT_DICT,
@@ -59,6 +79,99 @@ const {
   getEntryUrlForEdition,
   getPartitionForSlot,
 } = require('./region-config');
+
+const ALLOWED_LOCAL_RENDERER_DIR = path.resolve(__dirname, 'renderer');
+const ALLOWED_GAME_CLIENT_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|cravesaga\.jp|cravesaga\.com|ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp)$/i;
+const ALLOWED_NAVIGATION_EXTRA_HOST_RE = /(^|\.)(cloudflare\.com|challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|google\.com|gstatic\.com|apple\.com|twitter\.com|x\.com|line\.me)$/i;
+const ALLOWED_EXTERNAL_LINK_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|cravesaga\.jp|cravesaga\.com|ero-labs\.com|ero-labs\.cloud|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|github\.com|x\.com|twitter\.com)$/i;
+
+const IPC_PAGE_ALLOWLIST = {
+  'logs.html': new Set(['helper:get-state', 'helper:clear-logs']),
+  'party-status.html': new Set(['helper:get-state', 'helper:get-party-status', 'helper:set-party-status-ontop']),
+};
+
+function isTrustedLocalIpcEvent(event, channel = '') {
+  // Direct in-memory unit-test invocations pass event === null or undefined
+  if (event === null || event === undefined) return true;
+  if (typeof event !== 'object') return false;
+  // Production IPC events MUST carry a valid top-level local renderer senderFrame (never allow missing senderFrame!)
+  const frame = event.senderFrame;
+  if (!frame || typeof frame !== 'object') return false;
+  if (frame.top && frame.top !== frame) return false;
+  const rawUrl = String(frame.url || '');
+  if (!rawUrl.startsWith('file://')) return false;
+  let pageName = '';
+  try {
+    const filePath = decodeURIComponent(new URL(rawUrl).pathname);
+    const normalized = process.platform === 'win32' && /^\/[A-Za-z]:/.test(filePath)
+      ? path.resolve(filePath.slice(1))
+      : path.resolve(filePath);
+    const rel = path.relative(ALLOWED_LOCAL_RENDERER_DIR, normalized);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    pageName = path.basename(normalized).toLowerCase();
+  } catch {
+    return false;
+  }
+
+  const ch = String(channel || '');
+  if (pageName === 'index.html') {
+    return ch.startsWith('helper:') || ch === 'wiki:get-icon' || ch === '';
+  }
+  if (pageName === 'wiki.html') {
+    return ch.startsWith('wiki:') || ch === '';
+  }
+  if (IPC_PAGE_ALLOWLIST[pageName]) {
+    return IPC_PAGE_ALLOWLIST[pageName].has(ch);
+  }
+  return false;
+}
+
+if (ipcMain && typeof ipcMain.handle === 'function') {
+  const rawIpcHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, listener) =>
+    rawIpcHandle(channel, (event, ...args) => {
+      if (!isTrustedLocalIpcEvent(event, channel)) {
+        throw new Error(`拒绝非受信任来源调用 IPC (${channel})`);
+      }
+      return listener(event, ...args);
+    });
+}
+
+function isAllowedGameNavigationUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (
+      ALLOWED_POPUP_HOST_RE.test(host) ||
+      DMM_HOST_RE.test(host) ||
+      EROLABS_HOST_RE.test(host) ||
+      ALLOWED_GAME_CLIENT_HOST_RE.test(host) ||
+      ALLOWED_NAVIGATION_EXTRA_HOST_RE.test(host)
+    ) {
+      return true;
+    }
+    if (config && config.twEntryUrl) {
+      try {
+        const customHost = new URL(config.twEntryUrl).hostname.toLowerCase();
+        if (customHost && host === customHost) return true;
+      } catch {}
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedExternalLinkUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    if (u.protocol !== 'https:') return false;
+    return ALLOWED_EXTERNAL_LINK_HOST_RE.test(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function getSlotEdition(slotId) {
   const sid = normalizeSlotId(slotId);
@@ -194,6 +307,7 @@ const DEFAULT_OPTIONS = {
   raidMaxApPotions: 3,
   raidMaxDurationMin: 0, // 0 = unlimited; stop RAID loop after N minutes
   raidMaxConsecutiveLosses: 0, // 0 = unlimited; stop RAID loop after N consecutive losses/wipes
+  raidRelayMode: 'off', // 'off' | 'prefer' | 'only' (multi-slot same-region host->follower relay)
   raidBossDecks: {}, // raid:event:<id> / raid:regular:<id> or legacy name, stage ID, attr:<n>
 
   // Unified per-run consumption caps (0 = follow individual module limit)
@@ -201,6 +315,12 @@ const DEFAULT_OPTIONS = {
   runMaxBpPotions: 0,
   runMaxSkipTickets: 0,
   runMaxGold: 0,
+
+  // Unified daily global consumption caps shared across all modules per account (0 = unlimited)
+  dailyMaxApPotions: 0,
+  dailyMaxBpPotions: 0,
+  dailyMaxSkipTickets: 0,
+  dailyMaxGold: 0,
 
   // New Ring Forging (draw & install) options
   ringUnitType: 'character', // 'character' | 'summon'
@@ -246,6 +366,8 @@ const DEFAULT_CONFIG = {
   cnProvider: 'free', // 'offline' | 'free' | 'openai'
   cnApiBaseUrl: 'https://api.openai.com/v1',
   cnApiKey: '',
+  cnApiKeyOrigin: '', // Canonical origin (protocol//host) bound to cnApiKey
+  cnApiAllowLocalHttp: false, // Explicit opt-in for localhost/127.0.0.1 HTTP dev endpoints
   cnApiModel: 'gpt-4o-mini',
   humanizedDelay: true, // Anti-ban randomized pacing between automated requests
   desktopNotifyEnabled: true, // System native desktop notifications when background/minimized
@@ -495,16 +617,76 @@ async function getAnonymousProxySession(regionGroup = 'tw') {
   return anonSession;
 }
 
+function normalizeApiOrigin(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    return u.origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isLocalLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+}
+
+function validateCnApiEndpoint(rawUrl, allowLocalHttp = false) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return { ok: false, error: '自定义大模型 API 地址未填写' };
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return { ok: false, error: '自定义大模型 API 地址格式无效' };
+  }
+  if (u.username || u.password) {
+    return { ok: false, error: 'API 地址不应包含内嵌账号密码' };
+  }
+  if (u.protocol === 'https:') {
+    return { ok: true, origin: u.origin.toLowerCase(), url: u.toString() };
+  }
+  if (u.protocol === 'http:') {
+    if (allowLocalHttp === true && isLocalLoopbackHost(u.hostname)) {
+      return { ok: true, origin: u.origin.toLowerCase(), url: u.toString(), isLocalHttp: true };
+    }
+    return {
+      ok: false,
+      error: isLocalLoopbackHost(u.hostname)
+        ? '本机 HTTP 翻译接口需要明确开启「允许本机 HTTP」授权后才能发送密钥'
+        : '出于安全考虑，禁止通过非加密外部 HTTP 地址发送翻译 API 密钥，请改用 HTTPS',
+    };
+  }
+  return { ok: false, error: '仅支持 HTTPS 翻译接口地址' };
+}
+
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const { rejectCrossOriginRedirect, ...fetchOpts } = options || {};
   try {
     // Privacy guard: use an anonymous cookie-free proxy session (never the game account's persistent partition)
     const activeEd = getSlotEdition(config ? config.activeSlot : 1);
     const rg = String(activeEd || '').startsWith('jp') ? 'jp' : 'tw';
     const netSession = await getAnonymousProxySession(rg);
     const fetchFn = netSession && typeof netSession.fetch === 'function' ? netSession.fetch.bind(netSession) : electronNet.fetch;
-    const res = await fetchFn(url, { ...options, credentials: 'omit', signal: controller.signal });
+    const reqInit = {
+      ...fetchOpts,
+      credentials: 'omit',
+      signal: controller.signal,
+      ...(rejectCrossOriginRedirect ? { redirect: 'manual' } : {}),
+    };
+    const res = await fetchFn(url, reqInit);
+    if (rejectCrossOriginRedirect && res && res.status >= 300 && res.status < 400) {
+      const loc = res.headers && typeof res.headers.get === 'function' ? res.headers.get('location') : '';
+      const reqOrigin = normalizeApiOrigin(url);
+      const locOrigin = loc ? normalizeApiOrigin(new URL(loc, url).toString()) : '';
+      if (!locOrigin || locOrigin !== reqOrigin) {
+        throw new Error('翻译接口发生跨来源重定向，已阻止转发 API 密钥');
+      }
+      throw new Error(`翻译接口返回重定向 (HTTP ${res.status})，请直接填写最终地址`);
+    }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -795,7 +977,19 @@ async function translateBatchOpenAI(texts) {
   if (!baseUrl || !apiKey) {
     throw new Error('自定义大模型 API 地址或 Key 未填写');
   }
+  const epCheck = validateCnApiEndpoint(baseUrl, config.cnApiAllowLocalHttp === true);
+  if (!epCheck.ok) {
+    throw new Error(epCheck.error);
+  }
+  const boundOrigin = normalizeApiOrigin(config.cnApiKeyOrigin || '');
+  if (!boundOrigin || boundOrigin !== epCheck.origin) {
+    throw new Error('翻译接口来源与已保存 API 密钥的绑定来源不一致，请重新填写并授权 API 密钥');
+  }
   const endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`;
+  const endpointCheck = validateCnApiEndpoint(endpoint, config.cnApiAllowLocalHttp === true);
+  if (!endpointCheck.ok || endpointCheck.origin !== boundOrigin) {
+    throw new Error('翻译请求地址校验失败，已阻止发送 API 密钥');
+  }
 
   // Pack by character budget so long Boss guides / skill descriptions never time out or truncate JSON
   const batches = [];
@@ -825,6 +1019,7 @@ async function translateBatchOpenAI(texts) {
       endpoint,
       {
         method: 'POST',
+        rejectCrossOriginRedirect: true,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
@@ -1063,19 +1258,26 @@ function getLocalSecretKey() {
   return crypto.createHash('sha256').update(`cs-dual-helper:${app.getPath('userData')}`).digest();
 }
 
+function isSystemSafeStorageAvailable() {
+  try {
+    return Boolean(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable());
+  } catch {
+    return false;
+  }
+}
+
+let cnApiKeySessionOnly = false;
+
 function encryptSecretString(plain) {
   const s = String(plain || '');
   if (!s) return '';
-  try {
-    if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
+  if (isSystemSafeStorageAvailable()) {
+    try {
       return `safe:${safeStorage.encryptString(s).toString('base64')}`;
-    }
-  } catch {}
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getLocalSecretKey(), iv);
-  const enc = Buffer.concat([cipher.update(s, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `aes:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+    } catch {}
+  }
+  // Do not persist keys with weak path-derived encryption when OS safeStorage is unavailable
+  return '';
 }
 
 function decryptSecretString(encoded) {
@@ -1179,6 +1381,10 @@ function sanitizeSlotOptions(rawOpts) {
     runMaxBpPotions: [0, 999],
     runMaxSkipTickets: [0, 9999],
     runMaxGold: [0, 999999999],
+    dailyMaxApPotions: [0, 999],
+    dailyMaxBpPotions: [0, 999],
+    dailyMaxSkipTickets: [0, 9999],
+    dailyMaxGold: [0, 999999999],
     pushMaxApPotions: [0, 999],
     maxApPotions: [0, 999],
     raidMaxEntryCount: [0, 50],
@@ -1208,6 +1414,9 @@ function sanitizeSlotOptions(rawOpts) {
       }
     }
   }
+  if ('raidRelayMode' in clean && !['off', 'prefer', 'only'].includes(clean.raidRelayMode)) {
+    delete clean.raidRelayMode;
+  }
   return clean;
 }
 
@@ -1229,13 +1438,26 @@ function loadConfig() {
     const decryptedKey = raw.cnApiKeyEnc
       ? decryptSecretString(raw.cnApiKeyEnc)
       : (typeof raw.cnApiKey === 'string' ? raw.cnApiKey : '');
+    const loadedBaseUrl = typeof raw.cnApiBaseUrl === 'string' && raw.cnApiBaseUrl.trim()
+      ? raw.cnApiBaseUrl.trim()
+      : DEFAULT_CONFIG.cnApiBaseUrl;
+    const loadedAllowLocalHttp = raw.cnApiAllowLocalHttp === true;
+    const loadedEpCheck = validateCnApiEndpoint(loadedBaseUrl, loadedAllowLocalHttp);
+    const savedOrigin = normalizeApiOrigin(raw.cnApiKeyOrigin || '');
+    // Backward compatibility: legacy config with saved key but no cnApiKeyOrigin binds to its saved valid URL origin
+    const effectiveBoundOrigin = decryptedKey
+      ? (savedOrigin || (loadedEpCheck.ok ? loadedEpCheck.origin : ''))
+      : '';
+    const keyValidForLoadedUrl = Boolean(decryptedKey && loadedEpCheck.ok && effectiveBoundOrigin && effectiveBoundOrigin === loadedEpCheck.origin);
     const merged = {
       ...DEFAULT_CONFIG,
       ...raw,
       proxyMode: normalizeProxyMode(raw.proxyMode),
       raidReconnect: raw.raidReconnect === true,
       miniMode: false,
-      cnApiKey: decryptedKey,
+      cnApiAllowLocalHttp: loadedAllowLocalHttp,
+      cnApiKey: keyValidForLoadedUrl ? decryptedKey : '',
+      cnApiKeyOrigin: keyValidForLoadedUrl ? effectiveBoundOrigin : '',
       uiVersion: 24,
       edition: normalizeEditionId(raw.edition || DEFAULT_EDITION),
       proxyJp: {
@@ -1338,9 +1560,19 @@ function saveConfig() {
     const plainKey = typeof snapshot.cnApiKey === 'string' ? snapshot.cnApiKey : '';
     delete snapshot.cnApiKey;
     if (plainKey) {
-      snapshot.cnApiKeyEnc = encryptSecretString(plainKey);
+      const enc = encryptSecretString(plainKey);
+      if (enc) {
+        snapshot.cnApiKeyEnc = enc;
+        cnApiKeySessionOnly = false;
+      } else {
+        delete snapshot.cnApiKeyEnc;
+        delete snapshot.cnApiKeyOrigin;
+        cnApiKeySessionOnly = true;
+      }
     } else {
       delete snapshot.cnApiKeyEnc;
+      delete snapshot.cnApiKeyOrigin;
+      cnApiKeySessionOnly = false;
     }
     // Keep local safety state out of exported settings and ordinary config patches.
     snapshot.guardPauses = ALL_SLOTS.map((sid) => {
@@ -1497,6 +1729,515 @@ function getAssetHistoryPath() {
   return path.join(app.getPath('userData'), 'asset-history.json');
 }
 
+// ==================== RAID MULTI-SLOT RELAY & DUAL-SERVER SNAPSHOTS ====================
+// Memory-only room relay table (strictly hashed roomKey only, never plaintext raidCd, never persisted)
+const RAID_RELAY_TTL_MS = 10 * 60 * 1000;
+const raidRelayRooms = new Map(); // roomHash -> { roomHash, region, hostSlotId, stageId, stageName, isEventRaid, createdAt }
+
+function pruneExpiredRaidRelayRooms(now = Date.now()) {
+  for (const [k, v] of raidRelayRooms.entries()) {
+    if (!v || now - (v.createdAt || 0) > RAID_RELAY_TTL_MS) {
+      raidRelayRooms.delete(k);
+    }
+  }
+}
+
+function registerRaidRelayRoom(hostSlotId, step) {
+  if (!step || !step.room || typeof step.room !== 'string') return;
+  pruneExpiredRaidRelayRooms();
+  const region = getSlotRegion(hostSlotId);
+  raidRelayRooms.set(step.room, {
+    roomHash: step.room,
+    region,
+    hostSlotId: Number(hostSlotId) || 1,
+    stageId: Number(step.stageId) || 0,
+    stageName: String(step.stageName || '自发 RAID'),
+    isEventRaid: Boolean(step.isEventRaid),
+    createdAt: Date.now(),
+  });
+}
+
+function clearSlotRaidRelayRooms(slotId, roomHash = '') {
+  const sid = Number(slotId) || 0;
+  if (roomHash && raidRelayRooms.has(roomHash)) {
+    const entry = raidRelayRooms.get(roomHash);
+    if (!sid || entry.hostSlotId === sid) raidRelayRooms.delete(roomHash);
+    return;
+  }
+  for (const [k, v] of raidRelayRooms.entries()) {
+    if (v && v.hostSlotId === sid) raidRelayRooms.delete(k);
+  }
+}
+
+function getRaidRelayTargetsForSlot(slotId) {
+  pruneExpiredRaidRelayRooms();
+  const sid = Number(slotId) || 1;
+  const region = getSlotRegion(sid);
+  const targets = [];
+  for (const entry of raidRelayRooms.values()) {
+    if (!entry || entry.region !== region || entry.hostSlotId === sid) continue;
+    targets.push({
+      roomHash: entry.roomHash,
+      hostSlotId: entry.hostSlotId,
+      stageId: entry.stageId,
+      isEventRaid: entry.isEventRaid,
+    });
+  }
+  return targets;
+}
+
+function getPublicRaidRelaySummary(activeSlotId) {
+  pruneExpiredRaidRelayRooms();
+  const sid = normalizeSlotId(activeSlotId);
+  const activeRegion = getSlotRegion(sid);
+  const visible = getVisibleSlots();
+  const sameRegionSlots = visible.filter((id) => getSlotRegion(id) === activeRegion);
+  const peerSlots = sameRegionSlots.filter((id) => id !== sid);
+  const activeRooms = [];
+  for (const entry of raidRelayRooms.values()) {
+    if (!entry || entry.region !== activeRegion) continue;
+    activeRooms.push({
+      hostSlotId: entry.hostSlotId,
+      stageName: entry.stageName,
+      isEventRaid: entry.isEventRaid,
+      createdAt: entry.createdAt,
+    });
+  }
+  return {
+    region: activeRegion,
+    sameRegionSlots,
+    peerSlots,
+    canRelay: peerSlots.length > 0,
+    activeRooms,
+  };
+}
+
+let dualSnapshotsCache = null;
+
+function getDualSnapshotPath() {
+  return path.join(app.getPath('userData'), 'dual-server-snapshot.json');
+}
+
+function loadDualSnapshots() {
+  if (dualSnapshotsCache) return dualSnapshotsCache;
+  try {
+    const raw = JSON.parse(fs.readFileSync(getDualSnapshotPath(), 'utf8'));
+    if (raw && typeof raw === 'object') {
+      dualSnapshotsCache = {
+        jp: raw.jp && typeof raw.jp === 'object' ? raw.jp : null,
+        tw: raw.tw && typeof raw.tw === 'object' ? raw.tw : null,
+      };
+      return dualSnapshotsCache;
+    }
+  } catch {}
+  dualSnapshotsCache = { jp: null, tw: null };
+  return dualSnapshotsCache;
+}
+
+function saveDualSnapshots(snaps) {
+  dualSnapshotsCache = {
+    jp: snaps && snaps.jp ? snaps.jp : null,
+    tw: snaps && snaps.tw ? snaps.tw : null,
+  };
+  try {
+    writeJsonAtomicSafe(getDualSnapshotPath(), dualSnapshotsCache);
+  } catch {}
+}
+
+function updateRegionalDualSnapshot(slotId, payload) {
+  const target = normalizeSlotId(slotId);
+  const region = getSlotRegion(target);
+  const snaps = loadDualSnapshots();
+  const nextRegionSnap = buildRegionalSnapshot(snaps[region], {
+    slotId: target,
+    region,
+    wikiData: payload.wikiData || null,
+    scheduleData: payload.scheduleData || null,
+    now: Date.now(),
+  });
+  snaps[region] = nextRegionSnap;
+  saveDualSnapshots(snaps);
+  return nextRegionSnap;
+}
+
+function translateDualJpName(rawName) {
+  const s = String(rawName || '').trim();
+  if (!s) return '';
+  if (customGlossary && customGlossary[s]) return customGlossary[s];
+  if (officialJpZhDict && officialJpZhDict[s]) return officialJpZhDict[s];
+  if (EXACT_DICT && EXACT_DICT[s]) return EXACT_DICT[s];
+  if (translationCache && translationCache[s]) return translationCache[s];
+  return s;
+}
+
+// ==================== DAILY GLOBAL QUOTA LEDGER & LOCAL GACHA HISTORY ====================
+let dailyLedgerCache = null;
+let dailyLedgerState = { ok: true, status: 'unloaded', error: '' };
+let gachaHistoryCache = null;
+
+function getDailyLedgerPath() {
+  return path.join(app.getPath('userData'), 'daily-ledger.json');
+}
+
+function getGachaHistoryPath() {
+  return path.join(app.getPath('userData'), 'gacha-history.json');
+}
+
+function loadDailyLedger() {
+  if (dailyLedgerCache) return dailyLedgerCache;
+  const ledgerPath = getDailyLedgerPath();
+  if (!fs.existsSync(ledgerPath)) {
+    dailyLedgerCache = { accounts: {} };
+    dailyLedgerState = { ok: true, status: 'fresh', error: '' };
+    return dailyLedgerCache;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+    if (raw && typeof raw === 'object' && raw.accounts && typeof raw.accounts === 'object' && !Array.isArray(raw.accounts)) {
+      dailyLedgerCache = raw;
+      dailyLedgerState = { ok: true, status: 'loaded', error: '' };
+      return dailyLedgerCache;
+    }
+    throw new Error('账本结构损坏（缺少 accounts 字段）');
+  } catch (err) {
+    const msg = `读取每日消耗账本失败：${(err && err.message) || err}`;
+    try {
+      const backupPath = `${ledgerPath}.corrupt-${Date.now()}`;
+      if (fs.existsSync(ledgerPath)) fs.copyFileSync(ledgerPath, backupPath);
+    } catch {}
+    dailyLedgerCache = { accounts: {} };
+    dailyLedgerState = { ok: false, status: 'corrupt', error: msg };
+    try {
+      addLog('error', `⚠️ ${msg}；原文件已保留备份，受每日上限保护的自动消耗已暂停以防超限`, 0);
+    } catch {}
+    return dailyLedgerCache;
+  }
+}
+
+function saveDailyLedger() {
+  if (!dailyLedgerCache) return false;
+  if (dailyLedgerState.status === 'corrupt') {
+    return false;
+  }
+  try {
+    const ok = writeJsonAtomicSafe(getDailyLedgerPath(), dailyLedgerCache);
+    if (!ok) {
+      const msg = '保存每日消耗账本失败（磁盘满或无写权限），受每日上限保护的自动消耗已暂停以防重启超限';
+      dailyLedgerState = { ok: false, status: 'write_failed', error: msg };
+      try {
+        addLog('error', `⚠️ ${msg}`, 0);
+      } catch {}
+      return false;
+    }
+    dailyLedgerState = { ok: true, status: 'saved', error: '' };
+    return true;
+  } catch (err) {
+    const msg = `保存每日消耗账本异常：${(err && err.message) || err}`;
+    dailyLedgerState = { ok: false, status: 'write_failed', error: msg };
+    try {
+      addLog('error', `⚠️ ${msg}`, 0);
+    } catch {}
+    return false;
+  }
+}
+
+function loadGachaHistory() {
+  if (gachaHistoryCache) return gachaHistoryCache;
+  try {
+    const raw = JSON.parse(fs.readFileSync(getGachaHistoryPath(), 'utf8'));
+    if (raw && typeof raw === 'object' && raw.accounts) {
+      gachaHistoryCache = raw;
+      return gachaHistoryCache;
+    }
+  } catch {}
+  gachaHistoryCache = { accounts: {} };
+  return gachaHistoryCache;
+}
+
+function saveGachaHistory() {
+  if (!gachaHistoryCache) return;
+  try {
+    writeJsonAtomicSafe(getGachaHistoryPath(), gachaHistoryCache);
+  } catch {}
+}
+
+function getSlotAccountLedgerKey(slotId) {
+  const sid = normalizeSlotId(slotId);
+  const region = getSlotRegion(sid);
+  const fp = slots[sid]?.engine?.player?.accountFingerprint || slots[sid]?.runningState?.accountFingerprint || '';
+  return { accountKey: makeAccountLedgerKey(region, fp, sid), region, hasFingerprint: Boolean(fp) };
+}
+
+function getDailyCapsFromOptions(opts = {}) {
+  return {
+    apPotions: Math.max(0, Math.floor(Number(opts.dailyMaxApPotions) || 0)),
+    bpPotions: Math.max(0, Math.floor(Number(opts.dailyMaxBpPotions) || 0)),
+    skipTickets: Math.max(0, Math.floor(Number(opts.dailyMaxSkipTickets) || 0)),
+    gold: Math.max(0, Math.floor(Number(opts.dailyMaxGold) || 0)),
+  };
+}
+
+function recordSlotDailyConsumption(slotId, resource, amount, source = 'auto', note = '', explicitIdentity = null) {
+  const amt = Math.floor(Number(amount) || 0);
+  if (amt <= 0) return { ok: true, recorded: false };
+  const ident = explicitIdentity && explicitIdentity.accountKey
+    ? explicitIdentity
+    : getSlotAccountLedgerKey(slotId);
+  const store = loadDailyLedger();
+  if (recordDailyConsumption(store, { accountKey: ident.accountKey, region: ident.region, resource, amount: amt, source, note })) {
+    const saved = saveDailyLedger();
+    return { ok: saved, recorded: true };
+  }
+  return { ok: true, recorded: false };
+}
+
+function createDailyAwareRunBudget(slotId, opts = {}, source = 'auto') {
+  const startIdentity = getSlotAccountLedgerKey(slotId);
+  const { accountKey, region } = startIdentity;
+  const store = loadDailyLedger();
+  const todayRow = getOrCreateDailyUsage(store, accountKey, region);
+  const runCaps = {
+    apPotions: Math.max(0, Math.floor(Number(opts.runMaxApPotions) || 0)),
+    bpPotions: Math.max(0, Math.floor(Number(opts.runMaxBpPotions) || 0)),
+    skipTickets: Math.max(0, Math.floor(Number(opts.runMaxSkipTickets) || 0)),
+    gold: Math.max(0, Math.floor(Number(opts.runMaxGold) || 0)),
+  };
+  const dailyCaps = getDailyCapsFromOptions(opts);
+  const hasAnyDailyCap = Object.values(dailyCaps).some((v) => v > 0);
+  const merged = mergeRunWithDailyCaps(runCaps, dailyCaps, todayRow);
+  const pendingOps = getPendingConsumptions(store, accountKey, region);
+  let writeFailed = false;
+  let activePendingOpId = '';
+
+  function lockDailyProtectedResources(reasonText) {
+    for (const r of ['apPotions', 'bpPotions', 'skipTickets', 'gold']) {
+      if (dailyCaps[r] > 0) {
+        merged.exhausted[r] = true;
+        merged.effectiveCaps[r] = 0;
+        merged.dailyRemaining[r] = 0;
+        if (base && base.caps) base.caps[r] = 0;
+      }
+    }
+    if (reasonText) budgetObj.ledgerError = reasonText;
+    budgetObj.ledgerOk = false;
+  }
+
+  // Fail-closed: if ledger persistence is corrupt/failed OR unresolved pending ops exist from a previous crashed/failed write
+  const initialPendingBlocked = hasAnyDailyCap && pendingOps.length > 0;
+  if (!dailyLedgerState.ok || initialPendingBlocked) {
+    for (const r of ['apPotions', 'bpPotions', 'skipTickets', 'gold']) {
+      if (dailyCaps[r] > 0) {
+        merged.exhausted[r] = true;
+        merged.effectiveCaps[r] = 0;
+        merged.dailyRemaining[r] = 0;
+      }
+    }
+  }
+  const base = createRunBudget(merged.effectiveCaps);
+
+  const budgetObj = {
+    caps: base.caps,
+    used: base.used,
+    startIdentity,
+    hasAnyDailyCap,
+    dailyCaps,
+    dailyExhausted: merged.exhausted,
+    dailyRemaining: merged.dailyRemaining,
+    ledgerOk: dailyLedgerState.ok && !initialPendingBlocked,
+    ledgerError: !dailyLedgerState.ok
+      ? dailyLedgerState.error
+      : initialPendingBlocked
+        ? `检测到上次未完成结账的消耗记录（共 ${pendingOps.length} 笔），核对并清零前已暂停受每日上限保护的自动消耗`
+        : '',
+    get writeFailed() {
+      return writeFailed || !dailyLedgerState.ok || initialPendingBlocked;
+    },
+    beginProtectedStep(stepNote = '') {
+      if (!hasAnyDailyCap) return { ok: true };
+      if (!dailyLedgerState.ok || writeFailed) {
+        lockDailyProtectedResources(dailyLedgerState.error || '每日账本保存失败，已中止后续消耗');
+        return { ok: false, error: budgetObj.ledgerError };
+      }
+      const livePending = getPendingConsumptions(loadDailyLedger(), accountKey, region);
+      if (livePending.length > 0 && !(livePending.length === 1 && livePending[0].opId === activePendingOpId)) {
+        lockDailyProtectedResources('检测到未核对的历史待结算记录，已中止后续消耗');
+        return { ok: false, error: budgetObj.ledgerError };
+      }
+      const opId = `op_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      beginPendingConsumption(loadDailyLedger(), { accountKey, region, opId, source, note: stepNote });
+      if (!saveDailyLedger()) {
+        clearPendingConsumption(loadDailyLedger(), accountKey, opId);
+        writeFailed = true;
+        lockDailyProtectedResources(dailyLedgerState.error || '预写每日账本失败，已阻止本次消耗提交');
+        return { ok: false, error: budgetObj.ledgerError };
+      }
+      activePendingOpId = opId;
+      return { ok: true, opId };
+    },
+    finishProtectedStep(opId = '') {
+      const targetOp = opId || activePendingOpId;
+      if (!targetOp) return true;
+      const cleared = clearPendingConsumption(loadDailyLedger(), accountKey, targetOp);
+      if (targetOp === activePendingOpId) activePendingOpId = '';
+      if (!cleared) return true;
+      if (!saveDailyLedger()) {
+        writeFailed = true;
+        lockDailyProtectedResources(dailyLedgerState.error || '更新每日账本结账状态失败，已中止后续消耗');
+        return false;
+      }
+      return true;
+    },
+    getRemaining(resource) {
+      if (merged.exhausted[resource] || (writeFailed && dailyCaps[resource] > 0)) return 0;
+      return base.getRemaining(resource);
+    },
+    effectiveCap(resource, moduleLimit) {
+      if (merged.exhausted[resource] || (writeFailed && dailyCaps[resource] > 0)) return 0;
+      return base.effectiveCap(resource, moduleLimit);
+    },
+    canConsume(resource, amount = 1) {
+      if (merged.exhausted[resource] || (writeFailed && dailyCaps[resource] > 0)) return false;
+      return base.canConsume(resource, amount);
+    },
+    consume(resource, amount = 1, note = '') {
+      return budgetObj.commitStep({ [resource]: amount }, { note });
+    },
+    /**
+     * Atomically record ALL resources consumed in a single step and clear (or keep)
+     * the pending WAL op in ONE disk write. Prevents partial-write desync where
+     * resource #1 clears the pending op and resource #2 fails to persist.
+     */
+    commitStep(consumptions = {}, { note = '', keepPending = false, pendingReason = '' } = {}) {
+      const storeNow = loadDailyLedger();
+      const entries = [];
+      for (const r of ['apPotions', 'bpPotions', 'skipTickets', 'gold']) {
+        const amt = Math.floor(Number(consumptions && consumptions[r]) || 0);
+        if (amt > 0) entries.push([r, amt]);
+      }
+
+      // Snapshot previous state for clean memory rollback if disk write fails
+      const prevOpId = activePendingOpId;
+      for (const [r, amt] of entries) {
+        base.consume(r, amt);
+        recordDailyConsumption(storeNow, { accountKey, region, resource: r, amount: amt, source, note });
+      }
+
+      if (keepPending) {
+        const keepId = prevOpId || `unconf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        beginPendingConsumption(storeNow, {
+          accountKey,
+          region,
+          opId: keepId,
+          source,
+          note: pendingReason || note || '回执未确认待核对',
+        });
+        activePendingOpId = keepId;
+      } else if (prevOpId) {
+        clearPendingConsumption(storeNow, accountKey, prevOpId);
+      }
+
+      const needWrite = entries.length > 0 || Boolean(prevOpId) || Boolean(keepPending);
+      const saved = needWrite ? saveDailyLedger() : true;
+      if (!saved) {
+        writeFailed = true;
+        // Disk still holds the pre-flight pendingOp; keep it marked in memory too so current process stays locked
+        const keepId = prevOpId || `wf_${Date.now()}`;
+        beginPendingConsumption(storeNow, { accountKey, region, opId: keepId, source, note: note || '账本写入失败待核对' });
+        activePendingOpId = keepId;
+        lockDailyProtectedResources(dailyLedgerState.error || '每日消耗落盘失败，已立即阻断本轮后续消耗');
+        return { ok: false, persisted: false };
+      }
+
+      if (keepPending) {
+        lockDailyProtectedResources(pendingReason || '操作回执未确认，已保留待核对锁定以防超限');
+        return { ok: true, persisted: true, pendingLocked: true };
+      }
+      activePendingOpId = '';
+      return { ok: true, persisted: true };
+    },
+    isExhausted(resource) {
+      return Boolean(merged.exhausted[resource] || (writeFailed && dailyCaps[resource] > 0) || base.isExhausted(resource));
+    },
+    getSnapshot: base.getSnapshot,
+  };
+  return budgetObj;
+}
+
+function getSlotDailyQuotaSummary(slotId) {
+  const sid = normalizeSlotId(slotId);
+  const { accountKey, region } = getSlotAccountLedgerKey(sid);
+  const opts = getSlotProfile(sid).options || {};
+  const store = loadDailyLedger();
+  const pendingOps = getPendingConsumptions(store, accountKey, region);
+  const dailyCaps = getDailyCapsFromOptions(opts);
+  const hasAnyDailyCap = Object.values(dailyCaps).some((v) => v > 0);
+  const pendingBlocked = hasAnyDailyCap && pendingOps.length > 0;
+  const summary = summarizeAccountLedger(store, accountKey, region, dailyCaps);
+  if (!dailyLedgerState.ok || pendingBlocked) {
+    for (const r of ['apPotions', 'bpPotions', 'skipTickets', 'gold']) {
+      if (dailyCaps[r] > 0) {
+        summary.exhausted[r] = true;
+        summary.remaining[r] = 0;
+      }
+    }
+  }
+  return {
+    ...summary,
+    pendingOpsCount: pendingOps.length,
+    ledgerOk: dailyLedgerState.ok && !pendingBlocked,
+    ledgerStatus: !dailyLedgerState.ok ? dailyLedgerState.status : pendingBlocked ? 'pending_reconcile' : dailyLedgerState.status,
+    ledgerError: !dailyLedgerState.ok
+      ? dailyLedgerState.error
+      : pendingBlocked
+        ? `存在 ${pendingOps.length} 笔未结账消耗记录，请核对后点击「清零今日记录」恢复`
+        : '',
+  };
+}
+
+async function pumpSlotGachaRecords(slotId, frame) {
+  try {
+    if (!frame || (typeof frame.isDestroyed === 'function' && frame.isDestroyed())) return;
+    const target = normalizeSlotId(slotId);
+    const ctx = slots[target];
+    if (!ctx) return;
+    // Capture account & frame identity BEFORE awaiting executeJavaScript to prevent cross-account attribution on mid-flight switch
+    const startView = ctx.view;
+    const startGen = ctx.loadGeneration || 0;
+    const startRegion = getSlotRegion(target);
+    const startFp = String(ctx.engine?.player?.accountFingerprint || ctx.runningState?.accountFingerprint || '').trim();
+    if (!startFp) return;
+
+    const records = await frame
+      .executeJavaScript(
+        `window.__CS_HELPER__ && window.__CS_HELPER__.drainGachaRecords ? window.__CS_HELPER__.drainGachaRecords(${JSON.stringify(startFp)}) : []`,
+        true
+      )
+      .catch(() => null);
+    if (!Array.isArray(records) || records.length === 0) return;
+
+    const sameContext =
+      ctx.view === startView &&
+      (ctx.loadGeneration || 0) === startGen &&
+      getSlotRegion(target) === startRegion;
+    const store = loadGachaHistory();
+    let added = 0;
+    for (const r of records) {
+      if (!r || typeof r !== 'object') continue;
+      const recFp = String(r.accountFingerprint || '').trim();
+      if (recFp) {
+        if (recFp !== startFp) continue;
+      } else if (!sameContext || String(ctx.engine?.player?.accountFingerprint || '').trim() !== startFp) {
+        continue;
+      }
+      const ownerKey = makeAccountLedgerKey(startRegion, recFp || startFp, target);
+      if (appendGachaRecord(store, ownerKey, r)) added++;
+    }
+    if (added > 0) {
+      saveGachaHistory();
+    }
+  } catch {}
+}
+
 let assetHistoryCache = null;
 
 function loadAssetHistory() {
@@ -1615,11 +2356,11 @@ function buildLaunchPlan(kind, slotId) {
   const raid = kind === 'raid';
   const mode = raid ? o.raidMode || 'rescue' : o.pushTarget;
   const potions = [];
-  const caps = raid ? createRunBudget(o).caps : null;
+  const budget = createDailyAwareRunBudget(slotId, o, raid ? 'raid' : 'push');
   function add(resource, enabled, limited, cap) {
-    const runCap = resource === 'RP' ? caps?.bpPotions : caps?.apPotions;
-    const limit = Math.min(runCap || Infinity, Math.max(0, Math.floor(Number(cap) || 0)));
-    if (enabled !== false && limit) potions.push({ resource, limited: Boolean(limited), limit });
+    const resKey = resource === 'RP' ? 'bpPotions' : 'apPotions';
+    const limit = budget.effectiveCap(resKey, Math.max(0, Math.floor(Number(cap) || 0)));
+    if (enabled !== false && limit > 0) potions.push({ resource, limited: Boolean(limited), limit });
   }
   if (!raid) add('AP', o.pushUseApPotion, o.pushApLimitedOnly, o.pushMaxApPotions ?? 5);
   else {
@@ -1680,6 +2421,7 @@ function buildPublicState() {
       cnApiKeyEnc: undefined,
       hasCnApiKey: Boolean(config.cnApiKey),
       cnApiKeyMasked: maskSecretPreview(config.cnApiKey),
+      cnApiKeySessionOnly,
       panelWidth: getPanelWidth(),
       miniMode: Boolean(config.miniMode),
       slotCount,
@@ -1708,7 +2450,9 @@ function buildPublicState() {
     },
     autoGuardNextAt,
     dailyReport: ensureDailyReport(),
+    dailyQuota: getSlotDailyQuotaSummary(activeSlot),
     raidSessionReport: activeCtx.raidSessionReport || null,
+    raidRelay: getPublicRaidRelaySummary(activeSlot),
     reconnectHistory: Array.isArray(activeCtx.reconnectHistory) ? activeCtx.reconnectHistory : [],
     updater: updater ? updater.getPublicState() : null,
     assetCache: assetCache ? assetCache.getPublicState() : null,
@@ -2338,7 +3082,7 @@ async function applyPowerSaverToSlot(slotId) {
   } catch {}
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getPartyStatus|getRepeatableQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|getPartyStatus|getRepeatableQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -2574,6 +3318,23 @@ async function pollSingleSlotState(slotId) {
           totalGem: snap.player.totalGem ?? snap.player.gem,
           level: snap.player.level,
         });
+        const { accountKey, region } = getSlotAccountLedgerKey(slotId);
+        const ledger = loadDailyLedger();
+        if (
+          recordResourceBalanceSnapshot(ledger, {
+            accountKey,
+            region,
+            freeGem: snap.player.freeGem ?? snap.player.gem,
+            paidGem: snap.player.paidGem,
+            gold: snap.player.gold,
+            apPotions: snap.player.apPotions,
+            bpPotions: snap.player.bpPotions,
+            skipTickets: snap.player.skipTickets,
+          })
+        ) {
+          saveDailyLedger();
+        }
+        void pumpSlotGachaRecords(slotId, frame);
       }
       if (config && config.powerSaverMode) {
         void applyPowerSaverToSlot(slotId);
@@ -2638,6 +3399,14 @@ async function ensureSlotViewCreated(slotId) {
     configuredPartitions.add(targetPartition);
     ctx.sessionConfigured = true;
     slotSession.setUserAgent(cleanUserAgent(slotSession.getUserAgent()));
+    if (typeof slotSession.setPermissionRequestHandler === 'function') {
+      slotSession.setPermissionRequestHandler((_wc, _permission, callback) => {
+        try { callback(false); } catch {}
+      });
+    }
+    if (typeof slotSession.setPermissionCheckHandler === 'function') {
+      slotSession.setPermissionCheckHandler(() => false);
+    }
 
     slotSession.webRequest.onBeforeRequest((details, callback) => {
       if (BLOCKED_AD_TRACKERS.test(details.url)) {
@@ -2693,6 +3462,14 @@ async function ensureSlotViewCreated(slotId) {
     }
   });
 
+  // Restrict top-level navigations in game views to allowlisted HTTPS game/login/captcha origins
+  view.webContents.on('will-navigate', (event, navUrl) => {
+    if (!isAllowedGameNavigationUrl(navUrl)) {
+      event.preventDefault();
+      addLog('warn', `已拦截游戏窗口跳往非白名单地址：${sanitizeUrlForShare(navUrl)}`, slotId);
+    }
+  });
+
   view.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
@@ -2726,7 +3503,11 @@ async function ensureSlotViewCreated(slotId) {
           },
         };
       }
-      shell.openExternal(url).catch(() => {});
+      if (isAllowedExternalLinkUrl(url)) {
+        shell.openExternal(url).catch(() => {});
+      } else {
+        addLog('warn', `已拦截非白名单外链弹窗：${sanitizeUrlForShare(url)}`, slotId);
+      }
     } catch {}
     return { action: 'deny' };
   });
@@ -3233,7 +4014,7 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
 
     let gemSnap = getSlotGemSnapshot(slotId);
     let consecutiveErrors = 0;
-    const taskRunBudget = createRunBudget(slotOptions);
+    const taskRunBudget = createDailyAwareRunBudget(slotId, slotOptions, 'daily');
 
     for (const key of taskKeys) {
       if (rs.stopping) {
@@ -3276,24 +4057,52 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
           runMaxGold: taskRunBudget.caps.gold,
           humanizedDelay: config.humanizedDelay !== false,
         };
-        if (taskRunBudget.caps.skipTickets > 0) {
+        if (taskRunBudget.caps.skipTickets > 0 || taskRunBudget.dailyExhausted?.skipTickets) {
           payloadObj.runMaxSkipTickets = Math.max(0, taskRunBudget.getRemaining('skipTickets'));
           payloadObj.skipTicketBudgetExhausted = taskRunBudget.isExhausted('skipTickets');
         }
-        if (taskRunBudget.caps.gold > 0) {
+        if (taskRunBudget.caps.gold > 0 || taskRunBudget.dailyExhausted?.gold) {
           payloadObj.goldBudgetExhausted = taskRunBudget.isExhausted('gold');
           payloadObj.runMaxGold = Math.max(0, taskRunBudget.getRemaining('gold'));
         }
+        const stepConsumesQuota = ['dailyTraining', 'eventDailyQuests', 'goldShop', 'growthQuest'].includes(key);
+        let stepPendingOp = '';
+        if (stepConsumesQuota && taskRunBudget.hasAnyDailyCap) {
+          const pre = taskRunBudget.beginProtectedStep(title);
+          if (!pre.ok) {
+            rs.taskStatuses[key] = 'skipped';
+            addLog('error', `🛑 ${title} 已中止：${pre.error}`, slotId);
+            rs.stopping = true;
+            pushState();
+            break;
+          }
+          stepPendingOp = pre.opId || '';
+        }
         const payload = JSON.stringify(payloadObj);
         const result = await execInEngine(slotId, `window.__CS_HELPER__.runTask(${JSON.stringify(key)}, ${payload})`);
-        if (Number(result?.ticketsSpent) > 0) {
-          taskRunBudget.consume('skipTickets', Number(result.ticketsSpent));
-        }
-        if (Number(result?.apPotionsUsed) > 0) {
-          taskRunBudget.consume('apPotions', Number(result.apPotionsUsed));
-        }
-        if (Number(result?.goldSpent) > 0) {
-          taskRunBudget.consume('gold', Number(result.goldSpent));
+        const keepUnconfirmedPending = Boolean(
+          stepConsumesQuota &&
+          taskRunBudget.hasAnyDailyCap &&
+          result?.status === 'unconfirmed' &&
+          result?.submittedUnknown !== false
+        );
+        const commitRes = taskRunBudget.commitStep(
+          {
+            skipTickets: Number(result?.ticketsSpent) || 0,
+            apPotions: Number(result?.apPotionsUsed) || 0,
+            gold: Number(result?.goldSpent) || 0,
+          },
+          {
+            note: title,
+            keepPending: keepUnconfirmedPending,
+            pendingReason: keepUnconfirmedPending ? `${title}回执未确认，已锁定受每日上限保护的额度待核对` : '',
+          }
+        );
+        if (!commitRes.persisted || (stepConsumesQuota && taskRunBudget.hasAnyDailyCap && taskRunBudget.writeFailed)) {
+          addLog('error', `🛑 ${title} 后每日账本落盘失败，已立即中止后续日常消耗以防超限`, slotId);
+          rs.stopping = true;
+          pushState();
+          break;
         }
         if (['partial', 'needs_selection', 'unconfirmed', 'stopped'].includes(result?.status)) {
           rs.taskStatuses[key] = result.status;
@@ -3790,6 +4599,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
 
   beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
 
+  const pushBudget = createDailyAwareRunBudget(slotId, opts, 'push');
   const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
   let stagesCleared = 0;
   let storiesRead = 0;
@@ -3814,17 +4624,33 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       pushState();
 
       const liveOpts = getSlotProfile(slotId).options || {};
+      const rawPushApCap = weapon ? weapon.maxApPotions : Math.min(
+        Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
+        Math.max(0, Math.floor(Number(liveOpts.pushMaxApPotions ?? 5) || 0))
+      );
+      const effectivePushApCap = pushBudget.dailyExhausted?.apPotions
+        ? 0
+        : pushBudget.caps.apPotions > 0
+          ? Math.min(rawPushApCap, pushBudget.caps.apPotions)
+          : rawPushApCap;
       const stepOpts = {
         ...opts,
         ...liveOpts,
         ...eventOverrides,
         pushApLimitedOnly: Boolean(opts.pushApLimitedOnly || liveOpts.pushApLimitedOnly),
         pushUseApPotion: weapon ? weapon.useApPotion : Boolean(opts.pushUseApPotion !== false && liveOpts.pushUseApPotion !== false),
-        pushMaxApPotions: weapon ? weapon.maxApPotions : Math.min(
-          Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
-          Math.max(0, Math.floor(Number(liveOpts.pushMaxApPotions ?? 5) || 0))
-        ),
+        pushMaxApPotions: effectivePushApCap,
       };
+
+      let pushPendingOp = '';
+      if (stepOpts.pushUseApPotion && pushBudget.dailyCaps?.apPotions > 0) {
+        const pre = pushBudget.beginProtectedStep(modeLabel);
+        if (!pre.ok) {
+          addLog('error', `🛑 自动推图已中止：${pre.error}`, slotId);
+          break;
+        }
+        pushPendingOp = pre.opId || '';
+      }
 
       const step = await execInEngine(
         slotId,
@@ -3833,11 +4659,21 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
 
       if (step && (step.apPotionsUsed || 0) > 0) {
         budgetState.apPotionsUsed += step.apPotionsUsed || 0;
+        const c = pushBudget.consume('apPotions', step.apPotionsUsed, modeLabel);
         const itemsText =
           step.potionItems && step.potionItems.length > 0
             ? step.potionItems.join('、')
             : `AP×${step.apPotionsUsed}`;
         addLog('info', `🧪 自动补充体力：${itemsText}`, slotId);
+        if (c && c.persisted === false) {
+          addLog('error', '🛑 每日账本落盘失败，已中止后续推图补药', slotId);
+          break;
+        }
+      } else if (pushPendingOp) {
+        if (!pushBudget.finishProtectedStep(pushPendingOp)) {
+          addLog('error', '🛑 每日账本状态更新失败，已中止后续推图', slotId);
+          break;
+        }
       }
 
       if (!step || step.action === 'complete') {
@@ -3881,7 +4717,9 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           slotId
         );
 
-        const battleOutcome = await waitForActiveBattle(slotId, step.stageName, 'QUEST_TOP');
+        // Event battles exit safely to HOME (avoiding QUEST_TOP black screen when event quest data is active)
+        const questExitRoot = step.isEvent ? 'HOME' : 'QUEST_TOP';
+        const battleOutcome = await waitForActiveBattle(slotId, step.stageName, questExitRoot);
         await pollSingleSlotState(slotId);
         if (checkGemCircuitBreaker(slotId, gemSnap, `推图「${step.stageName}」`)) break;
         gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
@@ -3944,6 +4782,10 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     extra && extra.autoGuardOverrides && typeof extra.autoGuardOverrides === 'object'
       ? extra.autoGuardOverrides
       : {};
+  const relayOverrides =
+    extra && extra.raidRelayOverrides && typeof extra.raidRelayOverrides === 'object'
+      ? extra.raidRelayOverrides
+      : {};
   const eventOverrides = fromEventHub
     ? {
         raidCategory: 'event',
@@ -3960,7 +4802,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ...(scopedMaxBattles ? { raidMaxBattles: scopedMaxBattles } : {}),
       }
     : {};
-  const opts = { ...getSlotProfile(slotId).options, ...guardOverrides, ...eventOverrides };
+  const opts = { ...getSlotProfile(slotId).options, ...guardOverrides, ...relayOverrides, ...eventOverrides };
   const maxBattles = Math.max(1, Math.min(200, Number(opts.raidMaxBattles) || 20));
   const catLabel =
     opts.raidCategory === 'regular'
@@ -4001,6 +4843,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         rankedCount: 0,
         rpPotions: 0,
         apPotions: 0,
+        relayHits: 0,
         reconnectCount: 0,
         stopReason: '',
       };
@@ -4015,7 +4858,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
   const raidAction = expr => reconnect.bounded(() => execInEngine(slotId, expr),
     120000, slots[slotId].rendererAbort.signal, 'RAID 操作回执');
   const budgetState = { bpPotionsUsed: 0, apPotionsUsed: 0 };
-  const runBudget = createRunBudget(opts);
+  const runBudget = createDailyAwareRunBudget(slotId, opts, 'raid');
   const maxDurationMin = Math.max(0, Math.floor(Number(opts.raidMaxDurationMin) || 0));
   const maxConsecutiveLosses = Math.max(0, Math.floor(Number(opts.raidMaxConsecutiveLosses) || 0));
   const raidStartedAt = Date.now();
@@ -4062,20 +4905,45 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         Math.max(0, Math.floor(Number(opts.raidMaxBpPotions ?? 5) || 0)),
         Math.max(0, Math.floor(Number(liveOpts.raidMaxBpPotions ?? 5) || 0))
       );
+      const relayTargets = getRaidRelayTargetsForSlot(slotId);
+      const effectiveRelayMode =
+        relayOverrides.raidRelayMode ||
+        (opts.raidRelayMode === 'prefer' || opts.raidRelayMode === 'only'
+          ? opts.raidRelayMode
+          : liveOpts.raidRelayMode === 'prefer' || liveOpts.raidRelayMode === 'only'
+            ? liveOpts.raidRelayMode
+            : 'off');
       const stepOpts = {
         ...opts,
         ...liveOpts,
         ...guardOverrides,
+        ...relayOverrides,
         ...eventOverrides,
         recoverRead: config.raidReconnect === true,
         raidMode: opts.raidMode,
+        raidRelayMode: fromEventHub ? 'off' : effectiveRelayMode,
+        raidRelayTargets: fromEventHub ? [] : relayTargets,
         raidApLimitedOnly: Boolean(opts.raidApLimitedOnly || liveOpts.raidApLimitedOnly),
         raidBpLimitedOnly: Boolean(opts.raidBpLimitedOnly || liveOpts.raidBpLimitedOnly),
         raidUseApPotion: Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
         raidUseBpPotion: Boolean(opts.raidUseBpPotion !== false && liveOpts.raidUseBpPotion !== false),
-        raidMaxApPotions: runBudget.caps.apPotions > 0 ? Math.min(rawApCap, runBudget.caps.apPotions) : rawApCap,
-        raidMaxBpPotions: runBudget.caps.bpPotions > 0 ? Math.min(rawBpCap, runBudget.caps.bpPotions) : rawBpCap,
+        raidMaxApPotions: runBudget.dailyExhausted?.apPotions ? 0 : (runBudget.caps.apPotions > 0 ? Math.min(rawApCap, runBudget.caps.apPotions) : rawApCap),
+        raidMaxBpPotions: runBudget.dailyExhausted?.bpPotions ? 0 : (runBudget.caps.bpPotions > 0 ? Math.min(rawBpCap, runBudget.caps.bpPotions) : rawBpCap),
       };
+
+      let raidPendingOp = '';
+      if (
+        (stepOpts.raidUseApPotion && runBudget.dailyCaps?.apPotions > 0) ||
+        (stepOpts.raidUseBpPotion && runBudget.dailyCaps?.bpPotions > 0)
+      ) {
+        const pre = runBudget.beginProtectedStep(catLabel);
+        if (!pre.ok) {
+          sessionRep.stopReason = pre.error || '每日账本写入异常';
+          addLog('error', `🛑 RAID 挂机已中止：${pre.error}`, slotId);
+          break;
+        }
+        raidPendingOp = pre.opId || '';
+      }
 
       phase = modeLabel + ' · 扫描、结算或入场';
       const step = await raidAction(
@@ -4084,20 +4952,32 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
       if (!step) throw new Error('RAID 操作没有返回结果');
       if (step.action === 'disconnected' && !rs.stopping) {
+        if (raidPendingOp) runBudget.finishProtectedStep(raidPendingOp);
         await reconnectRaid(slotId, step.summary, null, maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : Infinity);
         continue;
       }
 
+      let raidLedgerOk = true;
       if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0) {
         budgetState.bpPotionsUsed += step.bpPotionsUsed || 0;
         budgetState.apPotionsUsed += step.apPotionsUsed || 0;
         sessionRep.rpPotions = baseRpPotions + budgetState.bpPotionsUsed;
         sessionRep.apPotions = baseApPotions + budgetState.apPotionsUsed;
-        if (step.apPotionsUsed > 0) runBudget.consume('apPotions', step.apPotionsUsed);
-        if (step.bpPotionsUsed > 0) runBudget.consume('bpPotions', step.bpPotionsUsed);
+        const c = runBudget.commitStep(
+          { apPotions: step.apPotionsUsed || 0, bpPotions: step.bpPotionsUsed || 0 },
+          { note: catLabel }
+        );
+        if (!c.persisted) raidLedgerOk = false;
         if (step.potionItems && step.potionItems.length > 0) {
           addLog('info', `🧪 自动补充药水：${step.potionItems.join('、')}`, slotId);
         }
+      } else if (raidPendingOp) {
+        if (!runBudget.finishProtectedStep(raidPendingOp)) raidLedgerOk = false;
+      }
+      if (!raidLedgerOk) {
+        sessionRep.stopReason = '每日账本保存失败';
+        addLog('error', '🛑 每日账本落盘失败，已中止后续 RAID 补药循环', slotId);
+        break;
       }
 
       if (step.action === 'stopped' || rs.stopping) {
@@ -4155,9 +5035,11 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         if (emptyWaitStreak === 1 || emptyWaitStreak % 4 === 0) {
           addLog('info', step.summary, slotId);
         }
-        rs.progressText = `等待新救援房间出现（第 ${emptyWaitStreak} 次刷新）…`;
+        rs.progressText = step.relayWaitingActiveHost
+          ? `联动蹲守本机发车中（第 ${emptyWaitStreak} 次刷新）…`
+          : `等待新救援房间出现（第 ${emptyWaitStreak} 次刷新）…`;
         pushState();
-        await interruptibleSleep(slotId, 3500);
+        await interruptibleSleep(slotId, step.relayWaitingActiveHost ? 1800 : 3500);
         continue;
       }
 
@@ -4167,22 +5049,38 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       phase = '战斗监控 · ' + step.stageName;
       emptyWaitStreak = 0;
 
+      if (step.isHost && step.room) {
+        registerRaidRelayRoom(slotId, step);
+        pushState();
+      }
+      if (step.relayHit) {
+        sessionRep.relayHits = (sessionRep.relayHits || 0) + 1;
+      }
+
       addLog(
-        'info',
-        `🔥 [${battlesDone + 1}/${maxBattles}] 进入「${step.stageName}」${step.deckNote ? `（${step.deckNote}）` : ''}`,
+        step.relayHit ? 'success' : 'info',
+        `${step.relayHit ? '🤝 ' : '🔥 '}[${battlesDone + 1}/${maxBattles}] 进入「${step.stageName}」${step.deckNote ? `（${step.deckNote}）` : ''}`,
         slotId
       );
 
-      const battleOutcome = await waitForActiveBattle(slotId, step.stageName, 'RAID', {
-        raidPollId: ++raidPollSequence,
-        room: step.room,
-        runDeadline: maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : null,
-        expectedStageId: step.stageId,
-        isEventRaid: Boolean(step.isEventRaid),
-        raidAutoRescue: opts.raidAutoRescue !== false,
-        raidRescueScope: opts.raidRescueScope || 'all',
-        raidSwitchTurn: Number(opts.raidSwitchTurn) || 0,
-      });
+      let battleOutcome;
+      try {
+        battleOutcome = await waitForActiveBattle(slotId, step.stageName, 'RAID', {
+          raidPollId: ++raidPollSequence,
+          room: step.room,
+          runDeadline: maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : null,
+          expectedStageId: step.stageId,
+          isEventRaid: Boolean(step.isEventRaid),
+          raidAutoRescue: opts.raidAutoRescue !== false,
+          raidRescueScope: opts.raidRescueScope || 'all',
+          raidSwitchTurn: Number(opts.raidSwitchTurn) || 0,
+        });
+      } finally {
+        if (step.isHost && step.room) {
+          clearSlotRaidRelayRooms(slotId, step.room);
+          pushState();
+        }
+      }
 
       if (battleOutcome.outcome === 'desync_title') {
         throw new Error(battleOutcome.reason || '发生数据不一致，已返回标题');
@@ -4294,6 +5192,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       sessionRep.elapsedMs = (sessionRep.elapsedMs || 0) + Math.max(0, sessionRep.endedAt - sessionRep.startedAt);
       if (!sessionRep.stopReason) sessionRep.stopReason = rs.stopping ? '手动停止' : '挂机结束';
     }
+    clearSlotRaidRelayRooms(slotId);
     await finishSlotRun(slotId, runToken);
   }
 }
@@ -5022,10 +5921,39 @@ ipcMain.handle('helper:update-config', (_event, patch) => {
     const v = slots[targetSlot].view;
     if (v && !v.webContents.isDestroyed()) v.webContents.setAudioMuted(profile.muted);
   }
+  if ('cnApiAllowLocalHttp' in patch) {
+    config.cnApiAllowLocalHttp = Boolean(patch.cnApiAllowLocalHttp);
+  }
+  const prevApiOrigin = normalizeApiOrigin(config.cnApiKeyOrigin || config.cnApiBaseUrl);
+  const nextBaseUrl = 'cnApiBaseUrl' in patch ? String(patch.cnApiBaseUrl || '').trim() : String(config.cnApiBaseUrl || '').trim();
+  const nextEpCheck = validateCnApiEndpoint(nextBaseUrl, config.cnApiAllowLocalHttp === true);
+  const incomingKey = typeof patch.cnApiKey === 'string' ? patch.cnApiKey.trim() : '';
+  const originChanged = Boolean('cnApiBaseUrl' in patch && nextEpCheck.origin !== prevApiOrigin);
+
   if (patch.clearCnApiKey === true) {
     config.cnApiKey = '';
-  } else if (typeof patch.cnApiKey === 'string' && patch.cnApiKey.trim()) {
-    config.cnApiKey = patch.cnApiKey.trim();
+    config.cnApiKeyOrigin = '';
+  } else if (incomingKey) {
+    if (!nextEpCheck.ok) {
+      addLog('warn', `拒绝保存翻译 API 密钥：${nextEpCheck.error}`, targetSlot);
+      config.cnApiKey = '';
+      config.cnApiKeyOrigin = '';
+    } else {
+      config.cnApiKey = incomingKey;
+      config.cnApiKeyOrigin = nextEpCheck.origin;
+      if (!isSystemSafeStorageAvailable()) {
+        addLog('warn', '系统安全存储不可用：翻译 API 密钥仅在本次运行会话内存中生效，重启后需重新输入', targetSlot);
+      }
+    }
+  } else if (originChanged || ('cnApiBaseUrl' in patch && !nextEpCheck.ok)) {
+    if (config.cnApiKey) {
+      addLog('warn', '翻译 API 服务来源已变更，已自动清除旧 API 密钥（防止误发往新地址），请为新地址重新输入密钥', targetSlot);
+    }
+    config.cnApiKey = '';
+    config.cnApiKeyOrigin = '';
+  } else if (config.cnApiKey && (!nextEpCheck.ok || normalizeApiOrigin(config.cnApiKeyOrigin || '') !== nextEpCheck.origin)) {
+    config.cnApiKey = '';
+    config.cnApiKeyOrigin = '';
   }
   if ('proxyMode' in patch) config.proxyMode = normalizeProxyMode(patch.proxyMode);
   for (const k of ['proxyRules', 'assetCacheEnabled', 'pureCanvas', 'twAutoEnterGame', 'activeTab', 'theme', 'cnPatchEnabled', 'cnProvider', 'cnApiBaseUrl', 'cnApiModel', 'humanizedDelay', 'desktopNotifyEnabled', 'autoGuardEnabled', 'autoGuardIntervalMin', 'autoGuardExpedition', 'autoGuardDailyAp', 'autoGuardRaidRp']) {
@@ -5896,6 +6824,66 @@ ipcMain.handle('helper:run-dual-daily-all', async () => {
   return { ok: started > 0, started };
 });
 
+ipcMain.handle('helper:run-raid-relay', async (_event, payload = {}) => {
+  const hostSlotId = normalizeSlotId(payload.hostSlotId || config.activeSlot);
+  const followerRelayMode = payload.followerRelayMode === 'only' ? 'only' : 'prefer';
+  const hostRegion = getSlotRegion(hostSlotId);
+
+  if (!slots[hostSlotId].view || !slots[hostSlotId].engine?.connected) {
+    return { ok: false, error: `发车主号（账号 ${hostSlotId}）尚未连接游戏引擎` };
+  }
+  if (slots[hostSlotId].runningState.running) {
+    return { ok: false, error: `发车主号（账号 ${hostSlotId}）正在运行其他任务，请先停止` };
+  }
+
+  const peerSlots = getVisibleSlots().filter(
+    (sid) =>
+      sid !== hostSlotId &&
+      getSlotRegion(sid) === hostRegion &&
+      slots[sid].view &&
+      slots[sid].engine?.connected &&
+      !slots[sid].runningState.running
+  );
+  if (peerSlots.length === 0) {
+    return {
+      ok: false,
+      error: `当前没有空闲且已连接的同服（${hostRegion === 'jp' ? '日服' : '台服'}）副号可联动抢车，请先开启多开并切到同一区服。`,
+    };
+  }
+
+  addLog(
+    'success',
+    `🤝 启动多开 RAID 联动：号${hostSlotId} 自发开房 + 号${peerSlots.join('/')} ${followerRelayMode === 'only' ? '专蹲本机车' : '优先抢本机车'}`,
+    hostSlotId
+  );
+
+  // Start host slot in 'host' mode with autoRescue enabled so followers see the room immediately
+  void executeRaidFarmFlow(hostSlotId, false, {
+    raidRelayOverrides: {
+      raidMode: 'host',
+      raidAutoRescue: true,
+      raidRelayMode: 'off',
+    },
+  });
+
+  // Start同区服 followers slightly staggered to avoid simultaneous API burst
+  peerSlots.forEach((fid, idx) => {
+    const delayMs = 1200 + idx * 800;
+    setTimeout(() => {
+      if (slots[fid].runningState.running || !slots[fid].engine?.connected) return;
+      if (getSlotRegion(fid) !== hostRegion) return;
+      void executeRaidFarmFlow(fid, false, {
+        raidRelayOverrides: {
+          raidMode: 'rescue',
+          raidRelayMode: followerRelayMode,
+        },
+      });
+    }, delayMs);
+  });
+
+  return { ok: true, hostSlotId, followerSlots: peerSlots, followerRelayMode };
+});
+
 ipcMain.handle('helper:run-single-task', async (_event, taskKey, slotId, taskOptions, expectedAccountKey) => {
   const target = normalizeSlotId(slotId);
   if (!TASK_META[taskKey] && taskKey !== 'enter') {
@@ -5964,6 +6952,9 @@ function launchFromPanel(kind) {
     if (!idCheck.ok) return idCheck;
     const events = origin === 'events';
     const plan = buildLaunchPlan(kind, target);
+    if (!events && kind === 'push' && plan.mode === 'weapon_repeat') {
+      return { ok: false, error: '武器碎片连战请前往「专武 / 武器碎片」页勾选具体角色后启动（通用推图入口不自动选角）' };
+    }
     if (target !== normalizeSlotId(config.activeSlot) || extra?.plan !== JSON.stringify(plan) ||
         (!events && plan.potions.some(p => !p.limited) && extra.confirmed !== true)) {
       return { ok: false, error: '账号或用药设置已变化，请重新确认' };
@@ -7015,9 +8006,9 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
   }
   const profOpts = getSlotProfile(target).options || {};
   const reqMaxAp = Math.max(0, Math.floor(Number(payload.maxApPotions ?? profOpts.maxApPotions ?? 0) || 0));
-  const budget = createRunBudget(profOpts);
+  const budget = createDailyAwareRunBudget(target, profOpts, 'weapon_quest');
   const effMaxAp = budget.effectiveCap('apPotions', reqMaxAp);
-  const runCapTickets = budget.caps.skipTickets;
+  const runCapTickets = budget.dailyExhausted?.skipTickets ? 0 : budget.caps.skipTickets;
   const runOpts = {
       targets, includeExchanged:payload.includeExchanged === true,
       stageId: Math.max(0, Math.floor(Number(payload.stageId) || 0)),
@@ -7025,9 +8016,11 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
       maxRuns: Math.max(1, Math.min(200, Math.floor(Number(payload.maxRuns) || 10))),
       apReserve: Math.max(0, Math.floor(Number(payload.apReserve ?? profOpts.apReserve ?? 0) || 0)),
       allowSkipTickets: Boolean(payload.allowSkipTickets),
-      useApPotion: Boolean(payload.useApPotion),
+      useApPotion: Boolean(payload.useApPotion) && !budget.dailyExhausted?.apPotions,
       maxApPotions: effMaxAp,
+      apPotionBudgetExhausted: Boolean(budget.dailyExhausted?.apPotions),
       runMaxSkipTickets: runCapTickets,
+      skipTicketBudgetExhausted: Boolean(budget.dailyExhausted?.skipTickets),
       deckId: Math.max(0, Math.floor(Number(payload.deckId ?? profOpts.deckId ?? 0) || 0)),
     };
   const refresh = async () => {
@@ -7046,13 +8039,49 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
   const result = await withSlotActionLock(target, 'weaponQuest', '正在扫荡武器碎片关卡…', async () => {
     const gemSnap = getSlotGemSnapshot(target);
     try {
+      let wqPendingOp = '';
+      if (
+        (runOpts.allowSkipTickets && budget.dailyCaps?.skipTickets > 0) ||
+        (runOpts.useApPotion && budget.dailyCaps?.apPotions > 0)
+      ) {
+        const pre = budget.beginProtectedStep('武器碎片扫荡');
+        if (!pre.ok) {
+          addLog('error', `🛑 武器碎片扫荡已中止：${pre.error}`, target);
+          return { ok: false, error: pre.error };
+        }
+        wqPendingOp = pre.opId || '';
+      }
       const res = await execInEngine(target, `window.__CS_HELPER__.runWeaponQuestFarm(${JSON.stringify(runOpts)})`);
+      const keepUnconfirmed = Boolean(
+        budget.hasAnyDailyCap &&
+        res?.status === 'unconfirmed' &&
+        res?.submittedUnknown === true
+      );
+      const commitRes = budget.commitStep(
+        {
+          skipTickets: Number(res?.ticketsSpent) || 0,
+          apPotions: Number(res?.apPotionsUsed) || 0,
+        },
+        {
+          note: '武器碎片扫荡',
+          keepPending: keepUnconfirmed,
+          pendingReason: keepUnconfirmed ? '武器碎片扫荡回执未确认（已提交扫荡但结果未知），已锁定每日配额待核对' : '',
+        }
+      );
       await pollSingleSlotState(target);
       checkGemCircuitBreaker(target, gemSnap, '武器碎片扫荡');
+      if (!commitRes.persisted) {
+        const errMsg = budget.ledgerError || '每日消耗账本保存失败，已锁定受限额度待核对';
+        addLog('error', `🛑 武器碎片扫荡记账失败：${errMsg}`, target);
+        return { ok: false, error: errMsg, result: res };
+      }
       if (res && res.status === 'done') {
         addLog('success', `🗡️ 武器碎片扫荡：${res.summary}`, target);
         if (res.details) addLog('info', `└ 明细：${res.details}`, target);
       } else {
+        if (res?.status === 'unconfirmed') {
+          pauseSlotGuard(target, '武器碎片扫荡回执未确认，请核对库存与次数后再继续');
+        }
         addLog(res?.status === 'unconfirmed' || res?.status === 'stopped' ? 'warn' : 'skip', `🗡️ 武器碎片扫荡：${(res && res.summary) || '未执行'}`, target);
       }
       return { ok: true, result: res };
@@ -7555,6 +8584,7 @@ ipcMain.handle('wiki:get-data', async (_event, slotId) => {
       });
     }
     const region = getSlotRegion(target);
+    updateRegionalDualSnapshot(target, { wikiData: data });
     const history = (loadAssetHistory()[String(target)] || [])
       .filter((x) => x && (!x.region || x.region === region))
       .slice(-30);
@@ -7728,9 +8758,235 @@ ipcMain.handle('wiki:get-schedule', async (_event, slotId) => {
         if (slots[target]) slots[target].wikiAssetOrigin = origin;
       } catch {}
     }
+    updateRegionalDualSnapshot(target, { scheduleData: data });
     return { ok: true, data };
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle('wiki:get-dual-compare', async (_event, slotId, options = {}) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  const snaps = loadDualSnapshots();
+  const targetRegion = getSlotRegion(target);
+  const history = (loadAssetHistory()[String(target)] || [])
+    .filter((x) => x && (!x.region || x.region === targetRegion))
+    .slice(-60);
+  const incomeEstimate = estimateDailyGemIncome(history);
+  const comparison = computeDualServerComparison(snaps.jp, snaps.tw, {
+    overrideLagDays: options && options.overrideLagDays,
+    translateName: translateDualJpName,
+  });
+
+  const onlineSlots = getVisibleSlots().map((sid) => ({
+    slotId: sid,
+    region: getSlotRegion(sid),
+    edition: getSlotEdition(sid),
+    connected: Boolean(slots[sid].engine && slots[sid].engine.connected),
+    inGame: Boolean(slots[sid].engine && slots[sid].engine.place && slots[sid].engine.place.inGame),
+  }));
+
+  return {
+    ok: true,
+    slotId: target,
+    targetRegion,
+    onlineSlots,
+    jpAccountSummary: snaps.jp ? snaps.jp.accountSummary : null,
+    twAccountSummary: snaps.tw ? snaps.tw.accountSummary : null,
+    incomeEstimate,
+    history: history.slice(-30),
+    comparison,
+  };
+});
+
+ipcMain.handle('wiki:sync-dual-snapshots', async (_event, preferredSlotId) => {
+  const visible = getVisibleSlots();
+  const syncedRegions = [];
+  const errors = [];
+
+  const pickBestSlotForRegion = (region) => {
+    const pref = normalizeSlotId(preferredSlotId || config.activeSlot);
+    if (getSlotRegion(pref) === region && slots[pref].engine && slots[pref].engine.connected) return pref;
+    return visible.find((sid) => getSlotRegion(sid) === region && slots[sid].engine && slots[sid].engine.connected) || 0;
+  };
+
+  for (const region of ['jp', 'tw']) {
+    const sid = pickBestSlotForRegion(region);
+    if (!sid) continue;
+    try {
+      const [wikiData, scheduleData] = await Promise.all([
+        execInEngine(sid, 'window.__CS_HELPER__.getWikiData()'),
+        execInEngine(sid, 'window.__CS_HELPER__.getUpdateAndScheduleArchive()').catch(() => null),
+      ]);
+      if (wikiData && wikiData.assetHostUrl) {
+        try {
+          slots[sid].wikiAssetOrigin = new URL(wikiData.assetHostUrl).origin;
+        } catch {}
+      }
+      if (wikiData && wikiData.account) {
+        recordAssetHistorySnapshot(sid, {
+          freeGem: wikiData.account.freeGem,
+          totalGem: wikiData.account.totalGem,
+          level: wikiData.account.level,
+          charOwned: wikiData.account.charOwned,
+          summonOwned: wikiData.account.summonOwned,
+        });
+      }
+      updateRegionalDualSnapshot(sid, { wikiData, scheduleData });
+      syncedRegions.push({ region, slotId: sid });
+    } catch (err) {
+      errors.push(`${region === 'jp' ? '日服' : '台服'}(号${sid})：${(err && err.message) || err}`);
+    }
+  }
+
+  return {
+    ok: syncedRegions.length > 0,
+    syncedRegions,
+    errors,
+  };
+});
+
+ipcMain.handle('helper:reset-daily-quota', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  if (slots[target].runningState.running) {
+    return { ok: false, error: '当前账号正在运行任务，请先停止后再清零今日配额记录' };
+  }
+  const { accountKey, region } = getSlotAccountLedgerKey(target);
+  const store = loadDailyLedger();
+  if (!dailyLedgerState.ok && dailyLedgerState.status === 'corrupt') {
+    return { ok: false, error: dailyLedgerState.error || '每日账本文件已损坏，请先核对备份文件后再操作' };
+  }
+  const row = getOrCreateDailyUsage(store, accountKey, region);
+  const prevBackup = {
+    apPotions: row.apPotions,
+    bpPotions: row.bpPotions,
+    skipTickets: row.skipTickets,
+    gold: row.gold,
+    events: Array.isArray(row.events) ? row.events.slice() : [],
+  };
+  row.apPotions = 0;
+  row.bpPotions = 0;
+  row.skipTickets = 0;
+  row.gold = 0;
+  row.events = [];
+  const prevPending = store.accounts?.[accountKey]?.pendingOps
+    ? { ...store.accounts[accountKey].pendingOps }
+    : {};
+  clearPendingConsumption(store, accountKey);
+  if (!saveDailyLedger()) {
+    Object.assign(row, prevBackup);
+    if (store.accounts?.[accountKey]) store.accounts[accountKey].pendingOps = prevPending;
+    pushState();
+    return { ok: false, error: dailyLedgerState.error || '保存每日配额账本失败，未清零' };
+  }
+  pushState();
+  return { ok: true };
+});
+
+ipcMain.handle('wiki:get-ledger-and-gacha', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  const frame = findGameClientFrame(target);
+  if (frame) await pumpSlotGachaRecords(target, frame);
+  const { accountKey, region } = getSlotAccountLedgerKey(target);
+  const opts = getSlotProfile(target).options || {};
+  const ledger = summarizeAccountLedger(loadDailyLedger(), accountKey, region, getDailyCapsFromOptions(opts));
+  const gacha = summarizeGachaHistory(loadGachaHistory(), accountKey);
+  return {
+    ok: true,
+    slotId: target,
+    region,
+    accountKey,
+    ledger,
+    gacha,
+  };
+});
+
+ipcMain.handle('wiki:add-manual-gacha', async (_event, slotId, payload = {}) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  const { accountKey } = getSlotAccountLedgerKey(target);
+  const store = loadGachaHistory();
+  const rec = appendGachaRecord(store, accountKey, {
+    ...payload,
+    source: 'manual',
+    ts: payload.date ? Date.parse(payload.date + 'T12:00:00') || Date.now() : Date.now(),
+  });
+  if (!rec) return { ok: false, error: '抽卡记录参数无效' };
+  saveGachaHistory();
+  return { ok: true, record: rec, gacha: summarizeGachaHistory(store, accountKey) };
+});
+
+ipcMain.handle('wiki:delete-gacha-record', async (_event, slotId, recordId) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  const { accountKey } = getSlotAccountLedgerKey(target);
+  const store = loadGachaHistory();
+  const list = store.accounts && Array.isArray(store.accounts[accountKey]) ? store.accounts[accountKey] : [];
+  const next = list.filter((x) => x && x.id !== String(recordId || ''));
+  if (next.length === list.length) return { ok: false, error: '未找到指定记录' };
+  store.accounts[accountKey] = next;
+  saveGachaHistory();
+  return { ok: true, gacha: summarizeGachaHistory(store, accountKey) };
+});
+
+ipcMain.handle('wiki:export-gacha-csv', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  const { accountKey, region } = getSlotAccountLedgerKey(target);
+  const store = loadGachaHistory();
+  const records = (store.accounts && Array.isArray(store.accounts[accountKey]) ? store.accounts[accountKey] : [])
+    .slice()
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const csv = exportGachaCsv(records);
+  const defaultName = `神绊抽卡记录-${region === 'jp' ? '日服' : '台服'}-号${target}-${getTodayDateStr()}.csv`;
+  const saveRes = await dialog.showSaveDialog({
+    title: '导出本地抽卡记录 (CSV)',
+    defaultPath: path.join(app.getPath('downloads'), defaultName),
+    filters: [{ name: 'CSV 表格', extensions: ['csv'] }],
+  });
+  if (saveRes.canceled || !saveRes.filePath) return { ok: false, canceled: true };
+  fs.writeFileSync(saveRes.filePath, csv, 'utf8');
+  return { ok: true, filePath: saveRes.filePath, count: records.length };
+});
+
+ipcMain.handle('wiki:preview-event-exchange', async (_event, slotId, exchangeId, itemsReq, expectedAccountFingerprint, reserveTokens = 0) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  try {
+    const opts = {
+      ...(expectedAccountFingerprint ? { expectedAccountFingerprint: String(expectedAccountFingerprint) } : {}),
+      reserveTokens: Math.max(0, Math.floor(Number(reserveTokens) || 0)),
+    };
+    const res = await execInEngine(
+      target,
+      `window.__CS_HELPER__.previewEventExchange(${JSON.stringify(Number(exchangeId) || 0)}, ${JSON.stringify(itemsReq || [])}, ${JSON.stringify(opts)})`
+    );
+    return { ok: true, preview: res };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+});
+
+ipcMain.handle('wiki:run-event-exchange', async (_event, slotId, payload = {}) => {
+  const target = normalizeSlotId(slotId || config.activeSlot);
+  if (slots[target].runningState.running) {
+    return { ok: false, error: `账号 ${target} 正在执行其他自动化任务，请先停止后再兑换` };
+  }
+  const runToken = beginSlotRun(target, 'exchange', '正在安全核对并兑换活动商店道具…');
+  try {
+    const res = await execInEngine(
+      target,
+      `window.__CS_HELPER__.runEventExchange(${JSON.stringify(payload || {})})`
+    );
+    if (res && res.status === 'done') {
+      addLog('success', `🛒 ${res.summary}`, target);
+    } else if (res && res.summary) {
+      addLog('warn', `🛒 ${res.summary}`, target);
+    }
+    return { ok: Boolean(res && res.status === 'done'), result: res };
+  } catch (err) {
+    const msg = (err && err.message) || String(err);
+    addLog('error', `活动商店兑换异常：${msg}`, target);
+    return { ok: false, error: msg };
+  } finally {
+    endSlotRun(target, runToken);
+    pushState();
   }
 });
 
@@ -7913,7 +9169,7 @@ ipcMain.handle('wiki:translate-texts', async (_event, texts, options) => {
 });
 
 const wikiIconCache = new Map();
-ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId) => {
+ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId, regionHint) => {
   const target = normalizeSlotId(slotId);
   const allowedWikiAssetOrigin = slots[target].wikiAssetOrigin;
   const url = String(rawUrl || '').trim();
@@ -7931,7 +9187,12 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId) => {
   if (parsed.protocol !== 'https:' || !isAllowedOrigin) {
     return null;
   }
-  const rg = String(getSlotEdition(target) || '').startsWith('jp') ? 'jp' : 'tw';
+  const rg =
+    regionHint === 'jp' || regionHint === 'tw'
+      ? regionHint
+      : String(getSlotEdition(target) || '').startsWith('jp')
+        ? 'jp'
+        : 'tw';
   const cacheKey = rg + ':' + url;
   if (wikiIconCache.has(cacheKey)) return wikiIconCache.get(cacheKey);
   try {

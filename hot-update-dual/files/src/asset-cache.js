@@ -96,7 +96,7 @@ function isCacheableStaticAssetUrl(rawUrl) {
   // Master tables and boot code have stable URLs across client updates.
   // Only immutable media or explicit asset revisions may survive a restart.
   if (/\.(?:js|wasm|css)$/i.test(pathname) || /\/(?:bin|master|config|settings|src)\//i.test(pathname)) return false;
-  if (/[?&](?:token|authorization|signature|x-amz-signature)=/i.test(u.search)) return false;
+  if (/[?&](?:token|access_token|auth|authorization|sig|signature|x-amz-signature|x-amz-security-token|key|api_key|apikey|session)=/i.test(u.search)) return false;
   if (/[/_.-][a-f0-9]{16,64}\.[a-z0-9]+$/i.test(pathname)) return true;
   if (/\.(json|bin|plist)$/i.test(pathname)) return false;
   return /\/v?\d+\.\d+\.\d+\//i.test(pathname) ||

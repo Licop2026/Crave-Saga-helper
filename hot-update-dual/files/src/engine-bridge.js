@@ -4489,7 +4489,13 @@
           )
         : [];
 
-      if (results.length > 0 || settlementPopups.length > 0) {
+      if (settlementPopups.length > 0 && results.length === 0) {
+        // Wait for settlement waterfall (e.g. level-up / reward popup) to close cleanly before leaving BATTLE;
+        // forcing scene transition mid-popup causes Cocos transition overlay black screens.
+        return { state: 'settling' };
+      }
+
+      if (results.length > 0) {
         const resEntry = results[0] || null;
         const resComp = resEntry && resEntry.comp;
         const bStatus = resComp && resComp._battleStatus !== undefined ? resComp._battleStatus : 1;
@@ -4506,16 +4512,27 @@
             ButtonUtils.enableAllButtons();
           } catch {}
         }
+        const LoadingUtils = req('LoadingUtils');
+        if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
+          try {
+            LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false);
+          } catch {}
+        }
 
         const { sceneMgr, SceneConst } = core;
         if (sceneMgr && !sceneMgr.isDuringTransition()) {
           const exitRootKey =
             options.exitRoot && SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME[options.exitRoot]
               ? SceneConst.ROOT_NAME[options.exitRoot]
-              : SceneConst.ROOT_NAME.QUEST_TOP;
+              : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
           sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
           await sleep(520);
           await waitNotTransitioning();
+          if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && core.GameConst?.LOADING_TYPE) {
+            try {
+              LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false);
+            } catch {}
+          }
         }
 
         // If still on BATTLE scene (e.g. animation/popup lock or multi-step "次へ" result), nudge official result buttons & retry next tick
@@ -4780,6 +4797,9 @@
       if (targetMode === 'weapon_repeat') {
         const service = Singleton[SingletonConst.SERVICE_QUEST];
         if (!service) return blocked('武器关卡服务未就绪');
+        if (!Array.isArray(options.targets) || options.targets.length === 0) {
+          return blocked('武器碎片连战未指定具体角色，已安全停止（请先在「专武 / 武器碎片」页勾选目标角色后再启动）');
+        }
         const questModel = await requiredSync(callCb(service.getQuestData, service), 15000, '同步武器关卡数据');
         if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
         (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
@@ -4794,9 +4814,7 @@
           if (sid) uqByStage.set(sid, uq);
         }
         for (const row of rows) {
-          if (row.unitId && row.owned !== true) continue;
-          if (row.count >= 100) continue;
-          if (Array.isArray(options.targets) && options.targets.length > 0 && !weaponSelected(row, options)) continue;
+          if (!weaponSelected(row, options)) continue;
           const stages = weaponStages(core, row.areaId); // highest first
           for (const st of stages) {
             const sid = st.getStageId();
@@ -4804,7 +4822,7 @@
             if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
             if (!weaponPlayable(questModel, sid)) continue;
             const rem = weaponRemaining(core, questModel, st);
-            if (rem === 0) continue;
+            if (rem === null || rem === 0) continue;
             return launchQuestStageBattle({
               core,
               service,
@@ -4829,7 +4847,7 @@
             });
           }
         }
-        return { action: 'complete', summary: '没有可继续连战的已通关武器碎片关卡（或今日次数已用完 / 碎片已满）' };
+        return { action: 'complete', summary: '所选角色没有可继续连战的已通关武器碎片关卡（已兑换、碎片已满、兑换/次数状态未知或今日次数已用完）' };
       }
 
       if (targetMode === 'event_repeat') {
@@ -4844,7 +4862,9 @@
 
         const eventQuestModel = await requiredSync(callCb(eqService.getQuestData, eqService), 15000, '同步活动关卡数据');
         if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
-        (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = eventQuestModel;
+        if (SingletonConst.EVENT_QUEST_DATA) {
+          Singleton[SingletonConst.EVENT_QUEST_DATA] = { eventQuestModel };
+        }
         await requiredSync(callCb(eqService.getUserData, eqService), 12000, '同步活动关卡记录');
         if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
 
@@ -4914,7 +4934,13 @@
       if (!service) return blocked(isEv ? '活动关卡服务未就绪' : '关卡服务未就绪');
       const questModel = await requiredSync(callCb(service.getQuestData, service), 15000, '同步指定关卡数据');
       if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
-      (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
+      if (isEv) {
+        if (SingletonConst.EVENT_QUEST_DATA) {
+          Singleton[SingletonConst.EVENT_QUEST_DATA] = { eventQuestModel: questModel };
+        }
+      } else {
+        (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
+      }
       await requiredSync(callCb(service.getUserData, service), 12000, '同步指定关卡记录');
       if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
 
@@ -5615,6 +5641,11 @@
       if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
         try { ButtonUtils.enableAllButtons(); } catch {}
       }
+      const LoadingUtils = req('LoadingUtils');
+      if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && GameConst?.LOADING_TYPE) {
+        try { LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
+      }
+      await waitNotTransitioning();
 
       core.sceneMgr.transition(
         SceneConst.ROOT_NAME.BATTLE,
@@ -5633,6 +5664,7 @@
         action: 'battle_started',
         stageId,
         stageName,
+        isEvent: Boolean(isEvent),
         apCost: totalApNeeded,
         apBoostLaps: laps,
         apBoostMult: laps + 1,
@@ -6093,6 +6125,33 @@
       }
 
       // 6) Join Rescue Raid (`joinBattle`)
+      const relayMode =
+        options.raidRelayMode === 'prefer' || options.raidRelayMode === 'only'
+          ? options.raidRelayMode
+          : 'off';
+      const relayMap = new Map();
+      if (relayMode !== 'off' && Array.isArray(options.raidRelayTargets)) {
+        for (const t of options.raidRelayTargets) {
+          if (!t || typeof t.roomHash !== 'string' || !t.roomHash) continue;
+          if (typeof t.isEventRaid === 'boolean' && t.isEventRaid !== isEventRaid) continue;
+          relayMap.set(t.roomHash, {
+            roomHash: t.roomHash,
+            hostSlotId: Number(t.hostSlotId) || 0,
+            stageId: Number(t.stageId) || 0,
+            isEventRaid: Boolean(t.isEventRaid),
+          });
+        }
+      }
+      const matchRelayRoom = (item) => {
+        if (!relayMap.size || !item || !item.raidCd) return null;
+        const h = roomKey(item.raidCd);
+        if (!h) return null;
+        const hit = relayMap.get(h);
+        if (!hit) return null;
+        if (hit.stageId > 0 && Number(item.stageId) !== hit.stageId) return null;
+        return hit;
+      };
+
       const maxEntryCount = Math.max(0, Math.floor(Number(options.raidMaxEntryCount) || 0));
       const minBossHpPct = Math.max(0, Math.min(100, Number(options.raidMinBossHpPct) || 0));
       const eligibleRoom = item => {
@@ -6103,12 +6162,15 @@
         if (Number(item.getCurrentHp?.() ?? item.currentHp ?? NaN) <= 0) return false;
         const sm = rUtils.getRaidStageMaster(item.stageId);
         if (!sm || (isEventRaid && !activeRaidEvents.some(e => matchesRaidEvent(sm, e)))) return false;
+        if (sm.getConditionReliefUserLevel && sm.getConditionReliefUserLevel() > UserUtils.getUserBasicData().getLevel()) {
+          return false;
+        }
+        const relayHit = matchRelayRoom(item);
+        if (relayHit) return true;
+        if (relayMode === 'only') return false;
         if (difficulties.length > 0 && !difficulties.includes(Number(sm.getDifficulty()))) return false;
         if (Number(options.raidHostAttr) > 0 && !isEventRaid && RaidUtils.getAttributeByStageId) {
           if (RaidUtils.getAttributeByStageId(item.stageId) !== Number(options.raidHostAttr)) return false;
-        }
-        if (sm.getConditionReliefUserLevel && sm.getConditionReliefUserLevel() > UserUtils.getUserBasicData().getLevel()) {
-          return false;
         }
         if (maxEntryCount > 0) {
           const entryCount =
@@ -6136,6 +6198,19 @@
       const rescues = (listModel.rescueRaidDataList || []).filter(eligibleRoom);
 
       if (rescues.length === 0) {
+        if (relayMode === 'only') {
+          const hostSlots = [...new Set([...relayMap.values()].map((x) => x.hostSlotId).filter(Boolean))];
+          return withSpent({
+            action: 'waiting_rescue',
+            isEventRaid,
+            fallbackTip,
+            relayWaitingActiveHost: relayMap.size > 0,
+            summary:
+              relayMap.size > 0
+                ? `联动专蹲：正在等待本机号${hostSlots.join('/')}自发房间出现在救援列表（建议大小号互加好友或同公会并开启自动求援）…`
+                : `联动专蹲：等待同服其他槽位自发${isEventRaid ? '活动' : '常驻'} RAID 中…`,
+          });
+        }
         const filterParts = [];
         if (maxEntryCount > 0) filterParts.push(`人数<${maxEntryCount}`);
         if (minBossHpPct > 0) filterParts.push(`血量≥${minBossHpPct}%`);
@@ -6144,11 +6219,15 @@
           action: 'waiting_rescue',
           isEventRaid,
           fallbackTip,
+          relayWaitingActiveHost: relayMap.size > 0,
           summary: `当前${isEventRaid ? '活动' : '常驻'}救援列表暂无符合筛选${filterHint}的房间，自动蹲守刷新中…`,
         });
       }
 
       rescues.sort((a, b) => {
+        const ra = matchRelayRoom(a) ? 1 : 0;
+        const rb = matchRelayRoom(b) ? 1 : 0;
+        if (rb !== ra) return rb - ra;
         const sa = rUtils.getRaidStageMaster(a.stageId);
         const sb = rUtils.getRaidStageMaster(b.stageId);
         const da = sa ? sa.getDifficulty() : 0;
@@ -6316,6 +6395,7 @@
           true
         );
 
+        const relayHit = matchRelayRoom(room);
         return withSpent({
           action: 'battle_started',
           isHost: false,
@@ -6323,7 +6403,11 @@
           fallbackTip,
           room: roomKey(room.raidCd),
           stageId: room.stageId,
-          stageName: `救援 · ${stageTitle}`,
+          relayHit: Boolean(relayHit),
+          relayHostSlotId: relayHit ? relayHit.hostSlotId : 0,
+          stageName: relayHit
+            ? `联动救援(号${relayHit.hostSlotId || '?'}) · ${stageTitle}`
+            : `救援 · ${stageTitle}`,
           deckNote: deckChoice.note,
         });
       }
@@ -12394,7 +12478,21 @@
             const costId = safeCall(d, 'getCostItemId', 0);
             const costType = safeCall(d, 'getCostItemType', 0);
             const costCount = Number(safeCall(d, 'getCostCount', 0));
+            const skuId = Number(safeCall(d, 'getSkuId', 0) || 0);
             const costMaster = costId && ItemMasterUtils ? ItemMasterUtils.getMainMaster(costId) : null;
+            const costName = safeCall(costMaster, 'getName', '');
+            const IT = (GameConst && GameConst.ITEM_TYPE) || {};
+            const isGemCost = Boolean(
+              (IT.FREE_GEM != null && Number(costType) === Number(IT.FREE_GEM)) ||
+              (IT.PAID_GEM != null && Number(costType) === Number(IT.PAID_GEM)) ||
+              (IT.BALANCE_GEM != null && Number(costType) === Number(IT.BALANCE_GEM)) ||
+              /(神絆石|神绊石|原神石|ジェム)/i.test(costName)
+            );
+            const isPaidCost = Boolean(
+              skuId !== 0 ||
+              (IT.PAID_GEM != null && Number(costType) === Number(IT.PAID_GEM)) ||
+              /(有償|有偿|課金|课金|DMMポイント)/i.test(costName)
+            );
             const itemName = safeCall(d, 'getName', `商品 #${listId}`);
             let highlightTag = '';
             if (/原神石|神絆石|ジェム/.test(itemName)) highlightTag = '必换·神绊石';
@@ -12407,7 +12505,12 @@
               limit,
               used,
               remain,
-              costName: safeCall(costMaster, 'getName', ''),
+              costType: Number(costType || 0),
+              costId: Number(costId || 0),
+              skuId,
+              isGemCost,
+              isPaidCost,
+              costName,
               costCount,
               ownedCost: costType && costId && hasItemUtils ? Number(ItemUtils.getItemCountByTypeAndId(costType, costId) || 0) : null,
               highValue: Boolean(highlightTag),
@@ -14310,12 +14413,15 @@
     const maxRuns = Math.max(1, Math.min(200, Math.floor(Number(options.maxRuns) || 10)));
     const apReserve = Math.max(0, Math.floor(Number(options.apReserve) || 0));
     const allowSkipTickets = Boolean(options.allowSkipTickets);
-    const useApPotion = Boolean(options.useApPotion);
-    const maxApPotions = Math.max(0, Math.floor(Number(options.maxApPotions ?? 0) || 0));
+    const useApPotion = Boolean(options.useApPotion) && options.apPotionBudgetExhausted !== true;
+    const maxApPotions = options.apPotionBudgetExhausted === true
+      ? 0
+      : Math.max(0, Math.floor(Number(options.maxApPotions ?? 0) || 0));
     const runMaxSkipTickets = Math.max(0, Math.floor(Number(options.runMaxSkipTickets ?? 0) || 0));
+    const skipTicketBudgetExhausted = options.skipTicketBudgetExhausted === true;
 
     const { count, readAP, readTickets } = sweepReaders(core);
-    let ticketBudget = runMaxSkipTickets || Infinity;
+    let ticketBudget = skipTicketBudgetExhausted ? 0 : (runMaxSkipTickets > 0 ? runMaxSkipTickets : Infinity);
     let apBudget = Infinity;
 
     const areas = discoverWeaponQuestAreas(core);
@@ -14362,6 +14468,7 @@
     let totalTicketsSpent = 0;
     let apPotionsUsed = 0;
     let unconfirmedStop = false;
+    let submittedUnconfirmed = false;
     const doneDetails = [];
     const reasons = new Set();
     const submittedPieces = new Set();
@@ -14499,6 +14606,7 @@
         if (!isServiceReplyOk(skipRes) || skipRes.errStatus) {
           reasons.add('扫荡未确认，已停止');
           unconfirmedStop = true;
+          submittedUnconfirmed = true;
           break;
         }
 
@@ -14534,7 +14642,10 @@
     const status = reasons.has('扫荡未确认，已停止') ? 'unconfirmed' : stopRequested ? 'stopped' : 'done';
     if (totalRuns <= 0) {
       return { status: status === 'done' ? 'skipped' : status,
-        summary: why || (stopRequested ? '已按请求停止' : '暂无可扫荡的武器碎片关卡'), apPotionsUsed };
+        summary: why || (stopRequested ? '已按请求停止' : '暂无可扫荡的武器碎片关卡'),
+        apPotionsUsed,
+        ticketsSpent: totalTicketsSpent,
+        submittedUnknown: submittedUnconfirmed };
     }
     const ticketNote = totalTicketsSpent > 0 ? `，用券 ${totalTicketsSpent} 张` : '';
     const potionNote = apPotionsUsed > 0 ? `，喝 AP 药 ${apPotionsUsed} 瓶` : '';
@@ -14545,6 +14656,7 @@
       totalRuns,
       apPotionsUsed,
       ticketsSpent: totalTicketsSpent,
+      submittedUnknown: submittedUnconfirmed,
     };
   }
 
@@ -16524,6 +16636,594 @@
     };
   }
 
+  // ==================== 15. NON-INVASIVE GACHA OBSERVER & SAFE EVENT EXCHANGE ====================
+  const gachaRecordQueue = [];
+  let gachaObserverInstalled = false;
+
+  function parseGachaResultItems(core, payload) {
+    const items = [];
+    const visited = new Set();
+    const CharacterMasterUtils = req('CharacterMasterUtils');
+    const SummonMasterUtils = req('SummonMasterUtils');
+    const EquipmentMasterUtils = req('EquipmentMasterUtils');
+    const IT = (core && core.GameConst && core.GameConst.ITEM_TYPE) || {};
+
+    const pushEntry = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      const itemType = Number(safeCall(obj, 'getItemType', 0) || obj.itemType || (obj._data && obj._data.itemType) || 0);
+      const itemId = Number(
+        safeCall(obj, 'getItemId', 0) ||
+        safeCall(obj, 'getCharacterId', 0) ||
+        safeCall(obj, 'getSummonId', 0) ||
+        safeCall(obj, 'getEquipmentId', 0) ||
+        obj.itemId ||
+        obj.characterId ||
+        obj.summonId ||
+        obj.equipmentId ||
+        (obj._data && (obj._data.itemId || obj._data.characterId || obj._data.summonId || obj._data.equipmentId)) ||
+        0
+      );
+      if (!itemId) return;
+      let kind = 'unit';
+      let name = String(safeCall(obj, 'getName', '') || obj.name || '').trim();
+      let rarity = Number(safeCall(obj, 'getRarity', 0) || obj.rarity || (obj._data && obj._data.rarity) || 0);
+      if ((IT.CHARACTER && itemType === IT.CHARACTER) || safeCall(obj, 'getCharacterId', 0)) {
+        kind = 'character';
+        const m = CharacterMasterUtils && CharacterMasterUtils.getMainMaster ? CharacterMasterUtils.getMainMaster(itemId) : null;
+        if (m) {
+          if (!name) name = String(safeCall(m, 'getName', '') || '');
+          if (!rarity) rarity = Number(safeCall(m, 'getRarity', 0) || 0);
+        }
+      } else if ((IT.SUMMON && itemType === IT.SUMMON) || safeCall(obj, 'getSummonId', 0)) {
+        kind = 'summon';
+        const m = SummonMasterUtils && SummonMasterUtils.getMainMaster ? SummonMasterUtils.getMainMaster(itemId) : null;
+        if (m) {
+          if (!name) name = String(safeCall(m, 'getName', '') || '');
+          if (!rarity) rarity = Number(safeCall(m, 'getRarity', 0) || 0);
+        }
+      } else if ((IT.EQUIPMENT && itemType === IT.EQUIPMENT) || safeCall(obj, 'getEquipmentId', 0)) {
+        kind = 'equipment';
+        const m = EquipmentMasterUtils && EquipmentMasterUtils.getMainMaster ? EquipmentMasterUtils.getMainMaster(itemId) : null;
+        if (m) {
+          if (!name) name = String(safeCall(m, 'getName', '') || '');
+          if (!rarity) rarity = Number(safeCall(m, 'getRarity', 0) || 0);
+        }
+      }
+      const isNew = Boolean(safeCall(obj, 'getIsNew', false) || safeCall(obj, 'isNew', false) || obj.isNew || (obj._data && obj._data.isNew));
+      items.push({
+        kind,
+        id: itemId,
+        name: name || `#${itemId}`,
+        rarity,
+        isNew,
+      });
+    };
+
+    const walk = (node, depth = 0) => {
+      if (!node || typeof node !== 'object' || depth > 4 || visited.has(node)) return;
+      visited.add(node);
+      if (Array.isArray(node)) {
+        for (const el of node.slice(0, 60)) {
+          if (el && typeof el === 'object') {
+            const hasUnit = Boolean(
+              safeCall(el, 'getItemId', 0) ||
+              safeCall(el, 'getCharacterId', 0) ||
+              safeCall(el, 'getSummonId', 0) ||
+              el.itemId || el.characterId || el.summonId ||
+              (el._data && (el._data.itemId || el._data.characterId || el._data.summonId))
+            );
+            if (hasUnit) pushEntry(el);
+            else walk(el, depth + 1);
+          }
+        }
+        return;
+      }
+      for (const key of ['resultList', 'gachaResultList', 'results', 'items', 'rewards', 'dropList', 'lotList', 'data', 'result']) {
+        if (node[key]) walk(node[key], depth + 1);
+      }
+    };
+
+    walk(payload, 0);
+    return items;
+  }
+
+  function installGachaObserver() {
+    if (gachaObserverInstalled) return true;
+    try {
+      const core = getCore();
+      if (!core.ready || !core.Singleton || !core.SingletonConst) return false;
+      const gachaService = core.Singleton[core.SingletonConst.SERVICE_GACHA];
+      if (!gachaService || typeof gachaService.play !== 'function') return false;
+      if (gachaService.__csGachaObserved) {
+        gachaObserverInstalled = true;
+        return true;
+      }
+      const origPlay = gachaService.play;
+      const wrappedPlay = function (...args) {
+        const currentCore = getCore();
+        const gachaId = Number(args[0]) || 0;
+        const { ItemUtils, GameConst, dao } = currentCore || {};
+        const readGems = () => {
+          try {
+            if (!ItemUtils || !GameConst || !GameConst.ITEM_TYPE || !GameConst.ITEM_ID) return null;
+            const free = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0);
+            const paid = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0);
+            return free + paid;
+          } catch {
+            return null;
+          }
+        };
+        const gemsBefore = readGems();
+        const playFingerprint = currentCore && currentCore.basic ? computeAccountFingerprint(currentCore.basic) : '';
+        let gachaName = gachaId ? `卡池 #${gachaId}` : '抽卡';
+        try {
+          const GachaMasterUtils = req('GachaMasterUtils');
+          const m = GachaMasterUtils && typeof GachaMasterUtils.getMainMaster === 'function' ? GachaMasterUtils.getMainMaster(gachaId) : null;
+          if (m && typeof m.getName === 'function' && m.getName()) gachaName = String(m.getName());
+          else if (dao && Array.isArray(dao.GachaMainMasters)) {
+            const hit = dao.GachaMainMasters.find((x) => Number(safeCall(x, 'getGachaId', 0)) === gachaId);
+            if (hit) gachaName = String(safeCall(hit, 'getName', gachaName) || gachaName);
+          }
+        } catch {}
+
+        const cbIndex = args.findIndex((a) => typeof a === 'function');
+        if (cbIndex >= 0) {
+          const origCb = args[cbIndex];
+          args[cbIndex] = function (...cbArgs) {
+            try {
+              const first = cbArgs[0];
+              const isErr = typeof first === 'number' && first !== 0;
+              if (!isErr && cbArgs.some((x) => x != null)) {
+                const gemsAfter = readGems();
+                const costGems = gemsBefore != null && gemsAfter != null && gemsBefore > gemsAfter ? gemsBefore - gemsAfter : 0;
+                const liveCore = getCore();
+                const liveFp = liveCore && liveCore.basic ? computeAccountFingerprint(liveCore.basic) : '';
+                const ownerFp = playFingerprint || liveFp;
+                const items = parseGachaResultItems(liveCore, cbArgs);
+                const drawCount = Math.max(1, items.length || Number(args[2]) || 1);
+                if (ownerFp && (!liveFp || liveFp === ownerFp)) {
+                  gachaRecordQueue.push({
+                    id: `auto_${Date.now()}_${gachaId}_${Math.random().toString(36).slice(2, 6)}`,
+                    ts: Date.now(),
+                    accountFingerprint: ownerFp,
+                    gachaId,
+                    gachaName,
+                    drawCount,
+                    costGems,
+                    isFree: costGems === 0,
+                    source: 'auto',
+                    items,
+                  });
+                  if (gachaRecordQueue.length > 100) gachaRecordQueue.splice(0, gachaRecordQueue.length - 100);
+                }
+              }
+            } catch {}
+            return origCb.apply(this, cbArgs);
+          };
+        }
+        return origPlay.apply(this, args);
+      };
+      gachaService.play = wrappedPlay;
+      try {
+        Object.defineProperty(gachaService, '__csGachaObserved', { value: true, enumerable: false });
+      } catch {}
+      gachaObserverInstalled = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function drainGachaRecords(expectedFingerprint = '') {
+    installGachaObserver();
+    if (gachaRecordQueue.length === 0) return [];
+    const exp = String(expectedFingerprint || '').trim();
+    if (!exp) return gachaRecordQueue.splice(0, gachaRecordQueue.length);
+    const matched = [];
+    const kept = [];
+    for (const r of gachaRecordQueue) {
+      if (r && r.accountFingerprint === exp) matched.push(r);
+      else if (r && r.accountFingerprint) kept.push(r);
+    }
+    gachaRecordQueue.length = 0;
+    for (const k of kept) gachaRecordQueue.push(k);
+    return matched;
+  }
+
+  function resolveExchangeService(core) {
+    const { Singleton, SingletonConst } = core;
+    const candidates = [
+      Singleton && SingletonConst && Singleton[SingletonConst.SERVICE_EXCHANGE],
+      Singleton && SingletonConst && Singleton[SingletonConst.SERVICE_SHOP],
+    ].filter(Boolean);
+    for (const svc of candidates) {
+      // Only accept explicit exchange methods; never fall back to generic shop `purchase`
+      for (const methodName of ['exchange', 'buyExchange', 'purchaseExchange']) {
+        if (typeof svc[methodName] === 'function') {
+          return { svc, methodName };
+        }
+      }
+    }
+    return null;
+  }
+
+  async function previewEventExchange(exchangeId, requestedItems = [], opts = {}) {
+    const core = getCore();
+    if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
+    const fp = computeAccountFingerprint(core.basic);
+    if (opts && opts.expectedAccountFingerprint && String(opts.expectedAccountFingerprint) !== fp) {
+      throw new Error('当前账号已变化，已中止交换所预览');
+    }
+    const { dao, GameConst, ItemUtils } = core;
+    const ItemMasterUtils = req('ItemMasterUtils');
+    const IT = (GameConst && GameConst.ITEM_TYPE) || {};
+    const exId = Number(exchangeId) || 0;
+    if (!exId) throw new Error('无效的交换所 ID');
+
+    const shopSvc = core.Singleton && core.SingletonConst && core.Singleton[core.SingletonConst.SERVICE_SHOP];
+    const hasSyncApi = Boolean(shopSvc && typeof shopSvc.getUserData === 'function');
+    if (hasSyncApi) {
+      const syncRes = await withTimeout(callCb(shopSvc.getUserData, shopSvc), 12000, '同步交换所库存');
+      if (!isServiceReplyOk(syncRes) || (syncRes && syncRes.errStatus != null && Number(syncRes.errStatus) !== 0)) {
+        throw new Error('同步交换所最新库存失败，已中止预览');
+      }
+    }
+
+    const hasHistoryTable = Array.isArray(dao.UserExchangeHistories);
+    const historyMap = new Map();
+    if (hasHistoryTable) {
+      for (const h of dao.UserExchangeHistories) {
+        const lid = Number(safeCall(h, 'getListId', 0));
+        if (lid) historyMap.set(lid, Number(safeCall(h, 'getCount', 0) || safeCall(h, 'getExchangeCount', 0)));
+      }
+    }
+
+    const detailMap = new Map();
+    for (const d of dao.ExchangeDetailMasters || []) {
+      if (Number(safeCall(d, 'getExchangeId', 0)) === exId) {
+        detailMap.set(Number(safeCall(d, 'getListId', 0)), d);
+      }
+    }
+
+    const defaultReserve = Math.max(0, Math.floor(Number(opts && opts.reserveTokens) || 0));
+    const reserveByToken = opts && opts.reserveByToken && typeof opts.reserveByToken === 'object' ? opts.reserveByToken : null;
+
+    const reqList = Array.isArray(requestedItems) ? requestedItems : [];
+    const verifiedItems = [];
+    const rejectedItems = [];
+    const costByTokenKey = new Map();
+
+    for (const reqItem of reqList) {
+      const listId = Number(reqItem && reqItem.listId) || 0;
+      const qty = Math.floor(Number(reqItem && reqItem.qty) || 0);
+      if (!listId || qty <= 0) {
+        rejectedItems.push({ listId, reason: '兑换商品或数量无效' });
+        continue;
+      }
+      const d = detailMap.get(listId);
+      if (!d) {
+        rejectedItems.push({ listId, reason: '商品已下架或不存在' });
+        continue;
+      }
+      const costType = Number(safeCall(d, 'getCostItemType', 0));
+      const costId = Number(safeCall(d, 'getCostItemId', 0));
+      const costCount = Number(safeCall(d, 'getCostCount', 0));
+      const skuId = Number(safeCall(d, 'getSkuId', 0) || 0);
+      const rawLimit = safeCall(d, 'getLimitCount', null) ?? safeCall(d, 'getExchangeLimit', null);
+      const limit = rawLimit != null ? Number(rawLimit) : NaN;
+      const name = String(safeCall(d, 'getName', `商品 #${listId}`));
+      const costMaster = costId && ItemMasterUtils ? ItemMasterUtils.getMainMaster(costId) : null;
+      const costName = String(safeCall(costMaster, 'getName', ''));
+
+      const isGemOrPaid =
+        skuId !== 0 ||
+        (IT.FREE_GEM != null && costType === Number(IT.FREE_GEM)) ||
+        (IT.PAID_GEM != null && costType === Number(IT.PAID_GEM)) ||
+        (IT.BALANCE_GEM != null && costType === Number(IT.BALANCE_GEM)) ||
+        /(神絆石|神绊石|原神石|ジェム|有償|有偿|課金|课金|DMMポイント)/i.test(costName);
+
+      if (isGemOrPaid) {
+        rejectedItems.push({ listId, name, reason: '安全红线拦截：禁止消耗神绊石或付费货币' });
+        continue;
+      }
+      if (!Number.isSafeInteger(costType) || costType <= 0 || !Number.isSafeInteger(costId) || costId <= 0) {
+        rejectedItems.push({ listId, name, reason: '货币类型或币种 ID 未知，拒绝兑换' });
+        continue;
+      }
+      if (!Number.isSafeInteger(costCount) || costCount <= 0) {
+        rejectedItems.push({ listId, name, reason: '价格字段无法核实' });
+        continue;
+      }
+      if (!Number.isSafeInteger(limit) || limit < 0) {
+        rejectedItems.push({ listId, name, reason: '限购上限无法核实' });
+        continue;
+      }
+      if (limit > 0 && !hasHistoryTable) {
+        rejectedItems.push({ listId, name, reason: '无法同步已兑换记录，无法核实剩余限购次数' });
+        continue;
+      }
+      const used = historyMap.get(listId) || 0;
+      const remain = limit > 0 ? Math.max(0, limit - used) : -1;
+      if (remain === 0) {
+        rejectedItems.push({ listId, name, reason: '商品已兑完（剩余 0）' });
+        continue;
+      }
+      if (remain > 0 && qty > remain) {
+        rejectedItems.push({ listId, name, reason: `剩余可换仅 ${remain} 件（申请 ${qty} 件），请重新确认数量` });
+        continue;
+      }
+
+      const ownedCost = ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function'
+        ? Number(ItemUtils.getItemCountByTypeAndId(costType, costId))
+        : NaN;
+      if (!Number.isFinite(ownedCost) || ownedCost < 0) {
+        rejectedItems.push({ listId, name, reason: '无法确认当前代币库存' });
+        continue;
+      }
+      const tokenKey = `${costType}:${costId}`;
+      const tokenReserve = reserveByToken && tokenKey in reserveByToken
+        ? Math.max(0, Math.floor(Number(reserveByToken[tokenKey]) || 0))
+        : defaultReserve;
+      const usedTokensSoFar = costByTokenKey.get(tokenKey) || 0;
+      const totalCost = qty * costCount;
+      const maxSpendable = Math.max(0, ownedCost - tokenReserve);
+      if (usedTokensSoFar + totalCost > maxSpendable) {
+        rejectedItems.push({
+          listId,
+          name,
+          reason: `扣除预留 ${tokenReserve} 后代币不足（需 ${totalCost}，当前可用 ${Math.max(0, maxSpendable - usedTokensSoFar)}）`,
+        });
+        continue;
+      }
+      costByTokenKey.set(tokenKey, usedTokensSoFar + totalCost);
+      verifiedItems.push({
+        listId,
+        name,
+        qty,
+        unitCost: costCount,
+        totalCost,
+        costType,
+        costId,
+        costName: costName || `代币 #${costId}`,
+        ownedCost,
+        reserveTokens: tokenReserve,
+        usedBefore: used,
+        remain,
+      });
+    }
+
+    const svcInfo = resolveExchangeService(core);
+    return {
+      exchangeId: exId,
+      accountFingerprint: fp,
+      reserveTokens: defaultReserve,
+      hasSyncApi,
+      canAutoExecute: Boolean(svcInfo && hasSyncApi),
+      serviceMethod: svcInfo ? svcInfo.methodName : '',
+      verifiedItems,
+      rejectedItems,
+      totalCost: verifiedItems.reduce((s, x) => s + x.totalCost, 0),
+    };
+  }
+
+  async function runEventExchange(payload = {}) {
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止活动兑换' };
+    const core = getCore();
+    if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
+    const { dao, GameConst, ItemUtils } = core;
+    const fp = computeAccountFingerprint(core.basic);
+    if (!payload.expectedAccountFingerprint || String(payload.expectedAccountFingerprint) !== fp) {
+      return { status: 'blocked', summary: '账号身份已变化，已取消活动商店兑换，请重新预览确认' };
+    }
+    const itemsReq = Array.isArray(payload.items) ? payload.items : [];
+    if (itemsReq.length === 0) return { status: 'skipped', summary: '未选择任何可兑换商品' };
+
+    const reserveTokens = Math.max(0, Math.floor(Number(payload.reserveTokens) || 0));
+    const fresh = await previewEventExchange(payload.exchangeId, itemsReq, {
+      expectedAccountFingerprint: payload.expectedAccountFingerprint,
+      reserveTokens,
+      reserveByToken: payload.reserveByToken,
+    });
+    if (!fresh.canAutoExecute) {
+      return {
+        status: 'unsupported',
+        summary: fresh.hasSyncApi
+          ? '当前游戏客户端未暴露标准交换所直连方法，请在游戏内交换所按预览清单手动兑换（毕业估算不受影响）。'
+          : '当前游戏客户端缺少交换所实时库存同步接口，为防价格/限购漂移仅允许只读预览，请在游戏内手动兑换。',
+      };
+    }
+    // Atomic pre-flight check: ANY rejected, missing, repriced, re-currencied or reduced item aborts the whole batch BEFORE any submission
+    if (fresh.rejectedItems.length > 0 || fresh.verifiedItems.length !== itemsReq.length) {
+      const firstReason = (fresh.rejectedItems[0] && fresh.rejectedItems[0].reason) || '部分商品已下架、售罄或超出预留代币';
+      return {
+        status: 'blocked',
+        summary: `整单核对未通过（零提交）：${firstReason}，请重新预览确认`,
+      };
+    }
+
+    const reqById = new Map(itemsReq.map((x) => [Number(x.listId), x]));
+    for (const v of fresh.verifiedItems) {
+      const orig = reqById.get(v.listId);
+      if (
+        !orig ||
+        Number(orig.qty) !== v.qty ||
+        (orig.unitCost != null && Number(orig.unitCost) !== v.unitCost) ||
+        (orig.costType != null && Number(orig.costType) !== v.costType) ||
+        (orig.costId != null && Number(orig.costId) !== v.costId)
+      ) {
+        return {
+          status: 'blocked',
+          summary: `商品「${v.name}」价格、币种或可兑数量与确认清单不一致（零提交），请重新预览确认`,
+        };
+      }
+    }
+
+    const svcInfo = resolveExchangeService(core);
+    const readGems = () => {
+      if (!ItemUtils || !GameConst?.ITEM_TYPE || !GameConst?.ITEM_ID) return { free: 0, paid: 0 };
+      return {
+        free: Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0),
+        paid: Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0),
+      };
+    };
+    const readUsedCount = (listId) => {
+      for (const h of dao.UserExchangeHistories || []) {
+        if (Number(safeCall(h, 'getListId', 0)) === listId) {
+          return Number(safeCall(h, 'getCount', 0) || safeCall(h, 'getExchangeCount', 0));
+        }
+      }
+      return 0;
+    };
+    const gemsBefore = readGems();
+
+    let exchangedCount = 0;
+    let totalTokensSpent = 0;
+    const completedItems = [];
+    for (let idx = 0; idx < fresh.verifiedItems.length; idx++) {
+      const item = fresh.verifiedItems[idx];
+      if (stopRequested) {
+        refreshGlobalHeader();
+        return {
+          status: 'stopped',
+          exchangedCount,
+          totalTokensSpent,
+          completedItems,
+          summary: `已停止活动兑换（已确认完成 ${exchangedCount} 项，实际消耗 ${totalTokensSpent} 代币）`,
+        };
+      }
+      const liveFp = computeAccountFingerprint(getCore().basic);
+      if (liveFp !== fp) {
+        return {
+          status: 'blocked',
+          exchangedCount,
+          totalTokensSpent,
+          completedItems,
+          summary: `兑换过程中账号发生变化，已停止后续兑换（此前已完成 ${exchangedCount} 项）`,
+        };
+      }
+
+      // For every item after the first (idx > 0), re-sync and re-verify live price, currency, stock, and reserve BEFORE submitting!
+      if (idx > 0) {
+        const recheck = await previewEventExchange(
+          payload.exchangeId,
+          [{ listId: item.listId, qty: item.qty }],
+          {
+            expectedAccountFingerprint: fp,
+            reserveTokens,
+            reserveByToken: payload.reserveByToken,
+          }
+        );
+        const rv = recheck.verifiedItems && recheck.verifiedItems[0];
+        if (
+          !recheck.canAutoExecute ||
+          recheck.rejectedItems.length > 0 ||
+          !rv ||
+          rv.listId !== item.listId ||
+          rv.qty !== item.qty ||
+          rv.unitCost !== item.unitCost ||
+          rv.costType !== item.costType ||
+          rv.costId !== item.costId
+        ) {
+          refreshGlobalHeader();
+          const reason =
+            (recheck.rejectedItems[0] && recheck.rejectedItems[0].reason) ||
+            '价格、币种、限购余量或代币预留已发生变化';
+          return {
+            status: 'blocked',
+            exchangedCount,
+            totalTokensSpent,
+            completedItems,
+            summary: `兑换「${item.name}」前实时复核未通过（${reason}），已中止剩余项（此前已确认完成 ${exchangedCount} 项，实际消耗 ${totalTokensSpent} 代币），请重新预览`,
+          };
+        }
+      }
+
+      const beforeOwned = Number(ItemUtils.getItemCountByTypeAndId(item.costType, item.costId));
+      const beforeUsed = readUsedCount(item.listId);
+      if (!Number.isFinite(beforeOwned) || beforeOwned - item.totalCost < item.reserveTokens) {
+        return {
+          status: 'blocked',
+          exchangedCount,
+          totalTokensSpent,
+          completedItems,
+          summary: `兑换「${item.name}」前核对余额将跌破预留 ${item.reserveTokens}，已中止后续兑换（此前已完成 ${exchangedCount} 项）`,
+        };
+      }
+
+      const res = await withTimeout(
+        writeCb(svcInfo.svc[svcInfo.methodName], svcInfo.svc, item.listId, item.qty),
+        15000,
+        `兑换「${item.name}」`
+      );
+      if (!isServiceReplyOk(res) || (res && res.errStatus != null && Number(res.errStatus) !== 0)) {
+        refreshGlobalHeader();
+        const codeText = res && res.errStatus != null ? `（错误码 ${res.errStatus}）` : '';
+        return {
+          status: 'failed',
+          exchangedCount,
+          totalTokensSpent,
+          completedItems,
+          summary: `兑换「${item.name}」失败${codeText}，已停止后续兑换（此前已确认完成 ${exchangedCount} 项，消耗 ${totalTokensSpent} 代币）`,
+        };
+      }
+      const gemsAfter = readGems();
+      if (gemsAfter.paid < gemsBefore.paid || gemsAfter.free < gemsBefore.free) {
+        throw new Error('安全熔断：活动商店兑换期间检测到神绊石减少，已立即中止后续兑换');
+      }
+
+      // Strictly verify observed token deduction & exchange history increment against expected cost/qty!
+      const afterOwned = Number(ItemUtils.getItemCountByTypeAndId(item.costType, item.costId));
+      const afterUsed = readUsedCount(item.listId);
+      const observedSpent = Number.isFinite(afterOwned) && Number.isFinite(beforeOwned) ? beforeOwned - afterOwned : NaN;
+      const observedUsedDelta = afterUsed - beforeUsed;
+      const isLimitedItem = item.remain > 0;
+
+      // Overcharge alert: server deducted MORE than confirmed totalCost!
+      if (Number.isFinite(observedSpent) && observedSpent > item.totalCost) {
+        refreshGlobalHeader();
+        return {
+          status: 'overcharged',
+          exchangedCount,
+          totalTokensSpent: totalTokensSpent + observedSpent,
+          observedOvercharge: observedSpent - item.totalCost,
+          completedItems,
+          summary: `⚠️ 异常超扣告警：「${item.name}」预期消耗 ${item.totalCost} 代币，实际扣除 ${observedSpent} 代币（超扣 ${observedSpent - item.totalCost}），已立即中止后续兑换，请到游戏内核对`,
+        };
+      }
+
+      const costMatchesExactly = Number.isFinite(observedSpent) && observedSpent === item.totalCost;
+      const usedMatchesExactly = !isLimitedItem || observedUsedDelta === item.qty;
+
+      if (!costMatchesExactly || !usedMatchesExactly) {
+        refreshGlobalHeader();
+        const obsNote = Number.isFinite(observedSpent) && observedSpent > 0 ? `（观测到余额减少 ${observedSpent}，历史增加 ${observedUsedDelta}）` : `（观测到历史增加 ${observedUsedDelta}，余额未变动）`;
+        return {
+          status: 'unconfirmed',
+          exchangedCount,
+          totalTokensSpent,
+          observedDeltaTokens: Number.isFinite(observedSpent) && observedSpent > 0 ? observedSpent : 0,
+          observedDeltaUsed: Math.max(0, observedUsedDelta),
+          completedItems,
+          summary: `兑换「${item.name}×${item.qty}」回执与实际扣款/限购变化不完全一致${obsNote}，已标记待核对并停止后续兑换（不自动重试、不按计划金额虚报完成）`,
+        };
+      }
+
+      exchangedCount++;
+      totalTokensSpent += observedSpent;
+      completedItems.push({ listId: item.listId, name: item.name, qty: item.qty, spent: observedSpent });
+      await sleep(280);
+    }
+
+    refreshGlobalHeader();
+    return {
+      status: 'done',
+      exchangedCount,
+      totalTokensSpent,
+      completedItems,
+      summary: `已完成 ${exchangedCount} 项活动兑换（实际消耗 ${totalTokensSpent} 代币：${completedItems.slice(0, 5).map((x) => `${x.name}×${x.qty}`).join('、')}）`,
+    };
+  }
+
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
       version: '3.0.0-tw.14.wiki1',
@@ -16591,6 +17291,10 @@
     getUpdateAndScheduleArchive,
     getGachaPoolDetail,
     getNoticeDetail,
+    installGachaObserver,
+    drainGachaRecords,
+    previewEventExchange,
+    runEventExchange: exclusiveAction(runEventExchange),
     },
     writable: true,
     configurable: true,

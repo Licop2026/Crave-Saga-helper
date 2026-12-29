@@ -21,6 +21,59 @@ let scheduleSubTab = 'updates'; // 'updates' | 'timeline' | 'events' | 'gachas' 
 let scheduleQuery = '';
 let scheduleStatusFilter = 'all'; // 'all' | 'active' | 'upcoming' | 'ended' | 'rerun'
 let gachaPaidFilter = 'all'; // 'all' | 'normal' | 'paid'
+let dualCompareData = null;
+let dualCompareLoadedSlot = 0;
+let dualCompareSeq = 0;
+let dualCompareSubTab = 'futureUnits'; // 'futureUnits' | 'futureSchedule' | 'boxDiff' | 'gemPlan'
+let dualScheduleKind = 'gachas'; // 'gachas' | 'events'
+let dualUnitKindFilter = 'all'; // 'all' | 'character' | 'summon'
+let dualUnitAttrFilter = 0;
+let dualUnitRarityFilter = 0;
+let dualBoxFilter = 'all'; // 'all' | 'jp_only_owned' | 'tw_only_owned' | 'both_owned' | 'neither_owned'
+let dualSearchQuery = '';
+let dualOverrideLagDays = 0; // 0 = auto measured / default
+let dualSyncing = false;
+let ledgerGachaData = null;
+let ledgerGachaLoadedSlot = 0;
+let ledgerGachaSeq = 0;
+let exchangePreviewSeq = 0;
+let ledgerGachaSubTab = 'gacha'; // 'gacha' | 'ledger'
+const eventExchangePlans = {}; // { [`${slot}:${fp}:${exchangeId}`]: { selected, reserve, avgDrop, apPerRun, initialized } }
+const GEM_PLAN_STORAGE_KEY = 'cs_dual_gem_plan_v1';
+
+function loadGemPlanPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GEM_PLAN_STORAGE_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      return {
+        includePaidGem: Boolean(raw.includePaidGem),
+        includeStoryMining: raw.includeStoryMining !== false,
+        includeClaimable: raw.includeClaimable !== false,
+        customDailyIncome: raw.customDailyIncome != null && Number.isFinite(Number(raw.customDailyIncome)) ? Number(raw.customDailyIncome) : null,
+        gemsPerPull: Math.max(1, Math.round(Number(raw.gemsPerPull) || 300)),
+        defaultPulls: Math.max(1, Math.round(Number(raw.defaultPulls) || 200)),
+        targets: Array.isArray(raw.targets) ? raw.targets.filter((t) => t && t.name) : [],
+      };
+    }
+  } catch {}
+  return {
+    includePaidGem: false,
+    includeStoryMining: true,
+    includeClaimable: true,
+    customDailyIncome: null,
+    gemsPerPull: 300,
+    defaultPulls: 200,
+    targets: [],
+  };
+}
+
+function saveGemPlanPrefs(prefs) {
+  try {
+    localStorage.setItem(GEM_PLAN_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {}
+}
+
+let gemPlanPrefs = loadGemPlanPrefs();
 const iconDataCache = new Map();
 let iconObserver = null;
 let drawerIconObserver = null;
@@ -193,10 +246,11 @@ async function hydrateIconContainer(boxEl) {
   boxEl.dataset.loaded = '1';
 
   const slot = currentSlot;
-  const key = slot + ':' + url;
+  const regionHint = boxEl.dataset.iconRegion === 'jp' || boxEl.dataset.iconRegion === 'tw' ? boxEl.dataset.iconRegion : '';
+  const key = (regionHint || slot) + ':' + url;
   let dataUrl = iconDataCache.get(key);
   if (!dataUrl) {
-    dataUrl = await window.wikiApi.getIcon(url, slot).catch(() => null);
+    dataUrl = await window.wikiApi.getIcon(url, slot, regionHint || undefined).catch(() => null);
     if (dataUrl) iconDataCache.set(key, dataUrl);
   }
   if (dataUrl && boxEl.isConnected && slot === currentSlot && boxEl.dataset.iconUrl === url) {
@@ -330,6 +384,13 @@ async function loadWikiData(slotId) {
   effectSearchResults = null;
   scheduleData = null;
   scheduleLoadedSlot = 0;
+  dualCompareData = null;
+  dualCompareLoadedSlot = 0;
+  dualCompareSeq++;
+  ledgerGachaData = null;
+  ledgerGachaLoadedSlot = 0;
+  ledgerGachaSeq++;
+  exchangePreviewSeq++;
   detailCache.clear();
   unitNames = {};
   canTranslateWiki = false;
@@ -856,6 +917,25 @@ function renderEffectSearchSection() {
   }
 }
 
+function getEventExchangePlanKey(exchangeId) {
+  const fp = String((wikiData && wikiData.account && wikiData.account.accountFingerprint) || 'anon');
+  return `${currentSlot}:${fp}:${exchangeId}`;
+}
+
+function getEventExchangeState(ex) {
+  const key = getEventExchangePlanKey(ex.exchangeId);
+  if (!eventExchangePlans[key]) {
+    const selected = {};
+    for (const it of ex.items || []) {
+      if (it.highValue && !it.isGemCost && !it.isPaidCost && it.remain > 0) {
+        selected[String(it.listId)] = it.remain;
+      }
+    }
+    eventExchangePlans[key] = { selected, reserve: 0, avgDrop: 40, apPerRun: 30, initialized: true };
+  }
+  return eventExchangePlans[key];
+}
+
 function renderEventsSection() {
   if (!wikiData) {
     $('wiki-content').innerHTML = '<div class="empty-state">请先刷新数据</div>';
@@ -884,29 +964,241 @@ function renderEventsSection() {
 
   const exHtml = exs.length
     ? exs
-        .map(
-          (ex) => `<div class="section-card">
-            <h2>交换所：${trLocal(ex.name)}</h2>
+        .map((ex) => {
+          const st = getEventExchangeState(ex);
+          const safeItems = (ex.items || []).filter((it) => !it.isGemCost && !it.isPaidCost);
+          const firstOwned = safeItems.find((it) => it.ownedCost != null);
+          const ownedTokens = firstOwned ? Number(firstOwned.ownedCost || 0) : null;
+          const tokenName = firstOwned ? (trLocalPlain(firstOwned.costName) || '活动代币') : '活动代币';
+          let totalNeed = 0;
+          let selectedCount = 0;
+          for (const it of safeItems) {
+            const q = Number(st.selected[String(it.listId)] || 0);
+            if (q > 0) {
+              selectedCount++;
+              totalNeed += q * Number(it.costCount || 0);
+            }
+          }
+          const reserve = Math.max(0, Math.floor(Number(st.reserve) || 0));
+          const spendable = ownedTokens != null ? Math.max(0, ownedTokens - reserve) : 0;
+          const shortage = ownedTokens != null ? Math.max(0, totalNeed - spendable) : totalNeed;
+          const avgDrop = Math.max(0, Number(st.avgDrop) || 0);
+          const apPerRun = Math.max(0, Math.floor(Number(st.apPerRun) || 0));
+          const runsNeeded = shortage > 0 && avgDrop > 0 ? Math.ceil(shortage / avgDrop) : 0;
+          const apNeeded = runsNeeded > 0 && apPerRun > 0 ? runsNeeded * apPerRun : 0;
+          const potionsNeeded = apNeeded > 0 ? Math.ceil(apNeeded / 50) : 0;
+          const endTs = ex.toDate ? Date.parse(String(ex.toDate).replace(/\//g, '-')) : 0;
+          const remDays = Number.isFinite(endTs) && endTs > Date.now() ? Math.max(1, Math.ceil((endTs - Date.now()) / 86400000)) : null;
+          const dailyRuns = remDays && runsNeeded > 0 ? Math.ceil(runsNeeded / remDays) : null;
+
+          const gradText =
+            totalNeed === 0
+              ? '请勾选下方需要兑换的目标商品，系统将自动计算代币缺口与毕业场次。'
+              : shortage === 0 && ownedTokens != null
+                ? `✅ 当前持有 ${fmt(ownedTokens)} 枚${tokenName}（扣除预留 ${fmt(reserve)}），已足够兑换全部 ${selectedCount} 项目标！`
+                : `尚缺 <strong>${fmt(shortage)}</strong> 枚${tokenName}` +
+                  (avgDrop > 0
+                    ? ` · 约需 <strong>${fmt(runsNeeded)}</strong> 场` +
+                      (apNeeded > 0 ? `（约 ${fmt(apNeeded)} AP ≈ ${potionsNeeded} 瓶50AP药）` : '') +
+                      (dailyRuns != null ? ` · 距截止 ${remDays} 天，日均需 ${dailyRuns} 场` : '')
+                    : '（填写单场均掉后可估算场次与 AP 药水）');
+
+          return `<div class="section-card ex-plan-card" data-ex-id="${ex.exchangeId}">
+            <div class="ex-plan-head">
+              <div>
+                <h2 style="margin:0;">交换所：${trLocal(ex.name)}</h2>
+                <div class="dual-unit-est">${ex.toDate ? `兑换截止：${escHtml(ex.toDate)} · ` : ''}持有 ${escHtml(tokenName)}：<strong>${ownedTokens != null ? fmt(ownedTokens) : '未知'}</strong> · 目标共需：<strong>${fmt(totalNeed)}</strong></div>
+              </div>
+              <div class="ex-plan-ops">
+                <button type="button" class="cmp-mini-btn" data-ex-pick-high="${ex.exchangeId}">全选必换品</button>
+                <button type="button" class="cmp-mini-btn" data-ex-clear="${ex.exchangeId}">清空勾选</button>
+                <button type="button" class="btn-primary ex-exec-btn" data-ex-preview="${ex.exchangeId}" ${selectedCount === 0 ? 'disabled' : ''}>🛒 预览并兑换 (${selectedCount})</button>
+              </div>
+            </div>
+            <div class="ex-grad-bar">
+              <div class="ex-grad-inputs">
+                <label>预留代币 <input type="number" min="0" max="9999999" value="${reserve}" data-ex-field="reserve" data-ex-for="${ex.exchangeId}"></label>
+                <label>单场均掉 <input type="number" min="0" max="99999" value="${avgDrop}" data-ex-field="avgDrop" data-ex-for="${ex.exchangeId}"></label>
+                <label>单场 AP <input type="number" min="0" max="999" value="${apPerRun}" data-ex-field="apPerRun" data-ex-for="${ex.exchangeId}"></label>
+              </div>
+              <div class="ex-grad-summary">${gradText}</div>
+            </div>
             <table class="data-table">
-              <thead><tr><th>可兑换道具</th><th>消耗</th><th style="text-align:right">剩余可换</th></tr></thead>
+              <thead><tr><th style="width:36px;">选</th><th>可兑换道具</th><th>消耗</th><th style="width:86px;">拟换数量</th><th style="text-align:right">剩余可换</th></tr></thead>
               <tbody>${ex.items
-                .map(
-                  (it) => `<tr style="${it.highValue ? 'background:var(--gold-soft);' : ''}">
-                    <td><strong>${trLocal(it.name)}</strong>${it.highlightTag ? ` <span class="tag tag-ssr" style="margin-left:5px;">${it.highlightTag}</span>` : ''}</td>
-                    <td style="color:var(--ink-sub);">${trLocal(it.costName) || '货币'} ×${fmt(it.costCount)}（持有 ${fmt(it.ownedCost)}）</td>
+                .map((it) => {
+                  const blockedGem = Boolean(it.isGemCost || it.isPaidCost);
+                  const qty = Number(st.selected[String(it.listId)] || 0);
+                  const maxQ = it.remain > 0 ? it.remain : 99;
+                  return `<tr style="${it.highValue ? 'background:var(--gold-soft);' : ''}${blockedGem ? 'opacity:0.55;' : ''}">
+                    <td>
+                      <input type="checkbox" data-ex-chk="${ex.exchangeId}" data-list-id="${it.listId}" data-max-qty="${maxQ}" ${qty > 0 ? 'checked' : ''} ${blockedGem ? 'disabled title="安全红线：禁止自动消耗神绊石/付费币"' : ''}>
+                    </td>
+                    <td><strong>${trLocal(it.name)}</strong>${it.highlightTag ? ` <span class="tag tag-ssr" style="margin-left:5px;">${it.highlightTag}</span>` : ''}${blockedGem ? ' <span class="tag tag-paid">已拦截·非代币</span>' : ''}</td>
+                    <td style="color:var(--ink-sub);">${trLocal(it.costName) || '货币'} ×${fmt(it.costCount)}${it.ownedCost != null ? `（余 ${fmt(it.ownedCost)}）` : ''}</td>
+                    <td>
+                      <input type="number" class="ex-qty-input" min="0" max="${maxQ}" value="${qty}" data-ex-qty="${ex.exchangeId}" data-list-id="${it.listId}" ${blockedGem ? 'disabled' : ''}>
+                    </td>
                     <td style="text-align:right;font-weight:650;">${it.remain < 0 ? '不限' : `余 ${it.remain}/${it.limit}`}</td>
-                  </tr>`
-                )
+                  </tr>`;
+                })
                 .join('')}</tbody>
             </table>
-          </div>`
-        )
+          </div>`;
+        })
         .join('')
     : '';
 
   $('wiki-content').innerHTML = evHtml + exHtml;
   for (const btn of $('wiki-content').querySelectorAll('button[data-kind]')) {
     btn.addEventListener('click', () => openDetail(btn.dataset.kind, Number(btn.dataset.id)));
+  }
+  for (const inp of $('wiki-content').querySelectorAll('[data-ex-field]')) {
+    inp.addEventListener('input', () => {
+      const exKey = getEventExchangePlanKey(inp.dataset.exFor);
+      const field = inp.dataset.exField;
+      if (eventExchangePlans[exKey]) {
+        eventExchangePlans[exKey][field] = Math.max(0, Math.floor(Number(inp.value) || 0));
+        exchangePreviewSeq++;
+      }
+    });
+    inp.addEventListener('change', () => {
+      const exKey = getEventExchangePlanKey(inp.dataset.exFor);
+      const field = inp.dataset.exField;
+      if (eventExchangePlans[exKey]) {
+        eventExchangePlans[exKey][field] = Math.max(0, Math.floor(Number(inp.value) || 0));
+        exchangePreviewSeq++;
+        renderEventsSection();
+      }
+    });
+  }
+  for (const chk of $('wiki-content').querySelectorAll('[data-ex-chk]')) {
+    chk.addEventListener('change', () => {
+      const exKey = getEventExchangePlanKey(chk.dataset.exChk);
+      const lid = chk.dataset.listId;
+      const maxQ = Math.max(1, Number(chk.dataset.maxQty) || 1);
+      if (eventExchangePlans[exKey]) {
+        eventExchangePlans[exKey].selected[lid] = chk.checked ? maxQ : 0;
+        exchangePreviewSeq++;
+        renderEventsSection();
+      }
+    });
+  }
+  for (const inp of $('wiki-content').querySelectorAll('[data-ex-qty]')) {
+    inp.addEventListener('change', () => {
+      const exKey = getEventExchangePlanKey(inp.dataset.exQty);
+      const lid = inp.dataset.listId;
+      const maxQ = Math.max(1, Number(inp.max) || 99);
+      if (eventExchangePlans[exKey]) {
+        eventExchangePlans[exKey].selected[lid] = Math.max(0, Math.min(maxQ, Math.floor(Number(inp.value) || 0)));
+        exchangePreviewSeq++;
+        renderEventsSection();
+      }
+    });
+  }
+  for (const btn of $('wiki-content').querySelectorAll('[data-ex-pick-high]')) {
+    btn.addEventListener('click', () => {
+      const exId = btn.dataset.exPickHigh;
+      const ex = exs.find((x) => String(x.exchangeId) === exId);
+      if (!ex) return;
+      const st = getEventExchangeState(ex);
+      st.selected = {};
+      for (const it of ex.items || []) {
+        if (it.highValue && !it.isGemCost && !it.isPaidCost && it.remain > 0) st.selected[String(it.listId)] = it.remain;
+      }
+      exchangePreviewSeq++;
+      renderEventsSection();
+    });
+  }
+  for (const btn of $('wiki-content').querySelectorAll('[data-ex-clear]')) {
+    btn.addEventListener('click', () => {
+      const exKey = getEventExchangePlanKey(btn.dataset.exClear);
+      if (eventExchangePlans[exKey]) {
+        eventExchangePlans[exKey].selected = {};
+        exchangePreviewSeq++;
+        renderEventsSection();
+      }
+    });
+  }
+  for (const btn of $('wiki-content').querySelectorAll('[data-ex-preview]')) {
+    btn.addEventListener('click', async () => {
+      const exId = Number(btn.dataset.exPreview) || 0;
+      const ex = exs.find((x) => Number(x.exchangeId) === exId);
+      if (!ex) return;
+      // Snapshot exact slot/account/load/plan version & content BEFORE any async await
+      const reqSlot = currentSlot;
+      const reqLoadSeq = wikiLoadSeq;
+      const reqExSeq = ++exchangePreviewSeq;
+      const reqFp = String((wikiData && wikiData.account && wikiData.account.accountFingerprint) || '');
+      const reqPlanKey = getEventExchangePlanKey(exId);
+      const st = getEventExchangeState(ex);
+      const snapshotPlanContent = () => {
+        const live = eventExchangePlans[reqPlanKey];
+        if (!live) return '';
+        return JSON.stringify({
+          reserve: Math.max(0, Math.floor(Number(live.reserve) || 0)),
+          selected: live.selected || {},
+        });
+      };
+      const reqPlanContent = snapshotPlanContent();
+      const isSameExchangeContext = () =>
+        reqSlot === currentSlot &&
+        reqLoadSeq === wikiLoadSeq &&
+        reqExSeq === exchangePreviewSeq &&
+        String((wikiData && wikiData.account && wikiData.account.accountFingerprint) || '') === reqFp &&
+        getEventExchangePlanKey(exId) === reqPlanKey &&
+        snapshotPlanContent() === reqPlanContent;
+      const reserveTokens = Math.max(0, Math.floor(Number(st.reserve) || 0));
+      const itemsReq = (ex.items || [])
+        .filter((it) => Number(st.selected[String(it.listId)] || 0) > 0 && !it.isGemCost && !it.isPaidCost)
+        .map((it) => ({ listId: it.listId, qty: Number(st.selected[String(it.listId)]), unitCost: it.costCount, costType: it.costType, costId: it.costId }));
+      if (!itemsReq.length) return;
+      btn.disabled = true;
+      btn.textContent = '核对价格与库存…';
+      try {
+        const prev = await window.wikiApi.previewEventExchange(reqSlot, exId, itemsReq, reqFp, reserveTokens);
+        if (!isSameExchangeContext()) return;
+        if (!prev || !prev.ok || !prev.preview) {
+          window.alert((prev && prev.error) || '交换所实时预览失败');
+          return;
+        }
+        const p = prev.preview;
+        if (reqFp && p.accountFingerprint && String(p.accountFingerprint) !== reqFp) return;
+        if (!p.verifiedItems || p.verifiedItems.length === 0) {
+          const rej = (p.rejectedItems || []).map((r) => `• ${r.name || `#${r.listId}`}：${r.reason}`).join('\n');
+          window.alert(`当前没有可立即安全兑换的商品：\n${rej || '请检查代币库存、预留设置与限购数量'}`);
+          return;
+        }
+        const lines = p.verifiedItems.map((v) => `• ${v.name} ×${v.qty}（消耗 ${v.costName} ${fmt(v.totalCost)}）`).join('\n');
+        const rejNote = p.rejectedItems && p.rejectedItems.length
+          ? `\n\n已自动跳过 ${p.rejectedItems.length} 项：\n` + p.rejectedItems.slice(0, 5).map((r) => `• ${r.name || `#${r.listId}`}：${r.reason}`).join('\n')
+          : '';
+        if (!p.canAutoExecute) {
+          window.alert(`【只读预览】已核对以下可兑换清单（共需 ${fmt(p.totalCost)} 代币，已保留预留 ${fmt(reserveTokens)}）：\n\n${lines}${rejNote}\n\n注：当前客户端版本未开放自动交换所调用接口，请前往游戏内活动交换所按此清单兑换。`);
+          return;
+        }
+        const ok = window.confirm(
+          `确认执行活动商店安全兑换？（严格 0 神绊石消耗 · 预留代币 ${fmt(reserveTokens)}）\n\n` +
+          `${lines}\n\n总计消耗代币：${fmt(p.totalCost)}${rejNote}\n\n确认期间若价格、币种或库存变化，助手将整单中止。`
+        );
+        if (!ok || !isSameExchangeContext()) return;
+        const execRes = await window.wikiApi.runEventExchange(reqSlot, {
+          exchangeId: exId,
+          expectedAccountFingerprint: p.accountFingerprint || reqFp,
+          reserveTokens,
+          items: p.verifiedItems.map((v) => ({ listId: v.listId, qty: v.qty, unitCost: v.unitCost, costType: v.costType, costId: v.costId })),
+        });
+        if (!isSameExchangeContext()) return;
+        if (execRes && execRes.ok) {
+          $('wiki-status').textContent = (execRes.result && execRes.result.summary) || '活动商店兑换完成';
+          await loadWikiData(reqSlot);
+        } else {
+          window.alert((execRes && (execRes.error || (execRes.result && execRes.result.summary))) || '活动商店兑换未执行');
+        }
+      } finally {
+        if (currentSection === 'events' && isSameExchangeContext()) renderEventsSection();
+      }
+    });
   }
 }
 
@@ -1264,7 +1556,7 @@ function renderGuideSection() {
 }
 
 function renderCurrentSection() {
-  const showToolbar = !['account', 'effectSearch', 'events', 'schedule'].includes(currentSection);
+  const showToolbar = !['account', 'effectSearch', 'events', 'schedule', 'dualCompare', 'ledgerGacha'].includes(currentSection);
   $('wiki-toolbar').hidden = !showToolbar;
   $('wiki-filter-attr').hidden = ['rings', 'items', 'pieces'].includes(currentSection);
   if ($('wiki-filter-status-type')) $('wiki-filter-status-type').hidden = currentSection !== 'characters';
@@ -1277,6 +1569,8 @@ function renderCurrentSection() {
   else if (currentSection === 'effectSearch') renderEffectSearchSection();
   else if (currentSection === 'events') renderEventsSection();
   else if (currentSection === 'schedule') renderScheduleSection();
+  else if (currentSection === 'dualCompare') renderDualCompareSection();
+  else if (currentSection === 'ledgerGacha') renderLedgerGachaSection();
   else if (currentSection === 'weaponPieces') renderWeaponPieces();
   else if (currentSection === 'pieces') renderPiecesSection();
   else renderListSection();
@@ -1910,6 +2204,822 @@ async function ensureScheduleLoaded(force = false) {
     $('nav-cnt-schedule').textContent = `${(scheduleData.summary.activeEvents || 0) + (scheduleData.summary.activeGachas || 0)}`;
   }
   return scheduleData;
+}
+
+function formatSnapTime(ts) {
+  if (!ts) return '未同步';
+  const d = new Date(ts);
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${m}-${day} ${hh}:${mm}`;
+}
+
+function addTargetToGemPlan(target) {
+  if (!target || !target.name) return;
+  const id = String(target.id || `custom_${Date.now()}`);
+  const idx = gemPlanPrefs.targets.findIndex((t) => t.id === id);
+  const entry = {
+    id,
+    name: String(target.name),
+    targetDate: String(target.targetDate || ''),
+    targetPulls: Math.max(1, Math.round(Number(target.targetPulls) || gemPlanPrefs.defaultPulls || 200)),
+  };
+  if (idx >= 0) gemPlanPrefs.targets[idx] = { ...gemPlanPrefs.targets[idx], ...entry };
+  else gemPlanPrefs.targets.push(entry);
+  saveGemPlanPrefs(gemPlanPrefs);
+}
+
+function computeClientGemPlan(acc, incomeEst) {
+  const nowMs = Date.now();
+  const safeGemsPerPull = Math.max(1, Math.round(Number(gemPlanPrefs.gemsPerPull) || 300));
+  const autoDaily = Number(incomeEst && incomeEst.dailyIncome) || 0;
+  const dailyIncome =
+    gemPlanPrefs.customDailyIncome != null && Number.isFinite(Number(gemPlanPrefs.customDailyIncome))
+      ? Math.max(0, Math.round(Number(gemPlanPrefs.customDailyIncome)))
+      : autoDaily > 0
+        ? autoDaily
+        : 300;
+  const freeGem = Math.max(0, Number(acc && acc.freeGem) || 0);
+  const paidGem = Math.max(0, Number(acc && acc.paidGem) || 0);
+  const unreadStoryGems = Math.max(0, Number(acc && acc.unreadStoryGems) || 0);
+  const claimableNowGems = Math.max(0, Number(acc && acc.freeGemSummary && acc.freeGemSummary.claimableNowGems) || 0);
+
+  const startingLiquid = freeGem + (gemPlanPrefs.includePaidGem ? paidGem : 0);
+  const miningReserve = gemPlanPrefs.includeStoryMining ? unreadStoryGems : 0;
+  const claimableReserve = gemPlanPrefs.includeClaimable ? claimableNowGems : 0;
+  const initialPool = startingLiquid + miningReserve + claimableReserve;
+
+  const sorted = (gemPlanPrefs.targets || [])
+    .filter((t) => t && t.name)
+    .map((t) => {
+      const ts = t.targetDate ? Date.parse(t.targetDate + 'T00:00:00') : 0;
+      const daysUntil = Number.isFinite(ts) && ts > 0 ? Math.max(0, Math.ceil((ts - nowMs) / 86400000)) : 30;
+      const targetPulls = Math.max(1, Math.round(Number(t.targetPulls) || gemPlanPrefs.defaultPulls || 200));
+      return {
+        ...t,
+        targetPulls,
+        costGems: targetPulls * safeGemsPerPull,
+        daysUntil,
+      };
+    })
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+
+  let running = initialPool;
+  let prevDays = 0;
+  const rows = [];
+  for (const t of sorted) {
+    const deltaDays = Math.max(0, t.daysUntil - prevDays);
+    const earned = deltaDays * dailyIncome;
+    const projected = running + earned;
+    const surplus = projected - t.costGems;
+    const deficit = surplus < 0 ? Math.abs(surplus) : 0;
+    const status =
+      surplus >= 0
+        ? (startingLiquid + earned >= t.costGems ? 'safe' : 'safe_with_mining')
+        : 'short';
+    rows.push({
+      ...t,
+      deltaDays,
+      earned,
+      projected,
+      projectedPulls: Math.floor(projected / safeGemsPerPull),
+      surplus,
+      deficit,
+      deficitPulls: deficit > 0 ? Math.ceil(deficit / safeGemsPerPull) : 0,
+      remainingAfter: Math.max(0, projected - t.costGems),
+      coveragePct: t.costGems > 0 ? Math.min(100, Math.round((projected / t.costGems) * 100)) : 100,
+      status,
+    });
+    running = Math.max(0, projected - t.costGems);
+    prevDays = t.daysUntil;
+  }
+
+  return {
+    freeGem,
+    paidGem,
+    unreadStoryGems,
+    claimableNowGems,
+    startingLiquid,
+    miningReserve,
+    claimableReserve,
+    initialPool,
+    dailyIncome,
+    gemsPerPull: safeGemsPerPull,
+    rows,
+  };
+}
+
+async function ensureDualCompareLoaded(force = false) {
+  if (!force && dualCompareData && dualCompareLoadedSlot === currentSlot) return dualCompareData;
+  const reqSlot = currentSlot;
+  const reqLoadSeq = wikiLoadSeq;
+  const seq = ++dualCompareSeq;
+  const res = await window.wikiApi.getDualCompare(reqSlot, {
+    overrideLagDays: dualOverrideLagDays > 0 ? dualOverrideLagDays : undefined,
+  });
+  if (seq !== dualCompareSeq || reqLoadSeq !== wikiLoadSeq || reqSlot !== currentSlot) {
+    return null;
+  }
+  if (res && res.ok && Number(res.slotId) === currentSlot) {
+    dualCompareData = res;
+    dualCompareLoadedSlot = currentSlot;
+    const navCnt = $('nav-cnt-dualCompare');
+    if (navCnt && res.comparison && res.comparison.summary) {
+      const fCnt = (res.comparison.summary.futureChars || 0) + (res.comparison.summary.futureSummons || 0);
+      navCnt.textContent = fCnt > 0 ? `未实装 ${fCnt}` : '双服';
+    }
+  }
+  return dualCompareData;
+}
+
+function renderDualCompareSection() {
+  const content = $('wiki-content');
+  if (!dualCompareData || dualCompareLoadedSlot !== currentSlot) {
+    content.innerHTML = '<div class="empty-state">正在读取日服 / 台服双服快照与攒石历史…</div>';
+    void ensureDualCompareLoaded(false).then(() => {
+      if (currentSection === 'dualCompare') renderDualCompareSection();
+    });
+    return;
+  }
+
+  const cmp = dualCompareData.comparison || {};
+  const sum = cmp.summary || {};
+  const lag = cmp.lagEstimate || { lagDays: 180, sampleCount: 0, source: 'default' };
+  const onlineSlots = Array.isArray(dualCompareData.onlineSlots) ? dualCompareData.onlineSlots : [];
+  const hasOnlineJp = onlineSlots.some((s) => s.region === 'jp' && s.connected);
+  const hasOnlineTw = onlineSlots.some((s) => s.region === 'tw' && s.connected);
+  const acc = (wikiData && wikiData.account) || dualCompareData.twAccountSummary || dualCompareData.jpAccountSummary || {};
+  const incomeEst = dualCompareData.incomeEstimate || { dailyIncome: 0, source: 'insufficient', note: '' };
+
+  const headerHtml = `
+    <div class="dual-hero-card">
+      <div class="dual-hero-top">
+        <div>
+          <h2 class="dual-hero-title">双服对照 & 日服未来视攒石规划</h2>
+          <div class="dual-snap-row">
+            <span class="dual-snap-pill ${cmp.hasJp ? 'is-ok' : 'is-miss'}">🇯🇵 日服快照：${formatSnapTime(cmp.jpUpdatedAt)}${hasOnlineJp ? ' · 在线' : ''}</span>
+            <span class="dual-snap-pill ${cmp.hasTw ? 'is-ok' : 'is-miss'}">🇹🇼 台服快照：${formatSnapTime(cmp.twUpdatedAt)}${hasOnlineTw ? ' · 在线' : ''}</span>
+            <span class="dual-snap-pill">⏱ 版本间隔：<strong>${cmp.effectiveLagDays || 180} 天</strong>（${dualOverrideLagDays > 0 ? '手动指定' : lag.source === 'measured' ? `实测 ${lag.sampleCount} 项中位数` : '默认估算'}）</span>
+          </div>
+        </div>
+        <div class="dual-hero-actions">
+          <label class="dual-lag-input" title="手动微调日台服版本进度差（填 0 使用自动测算）">
+            <span>间隔天数</span>
+            <input id="dual-lag-days" type="number" min="0" max="1095" value="${dualOverrideLagDays > 0 ? dualOverrideLagDays : ''}" placeholder="${lag.lagDays}">
+          </label>
+          <button type="button" class="btn-primary" id="btn-dual-sync" ${dualSyncing ? 'disabled' : ''}>
+            ${dualSyncing ? '同步中…' : '🔄 一键同步双服'}
+          </button>
+        </div>
+      </div>
+      ${(!cmp.hasJp || !cmp.hasTw) ? `
+        <div class="dual-guide-banner">
+          ${!cmp.hasJp && !cmp.hasTw
+            ? '尚未缓存日服或台服百科快照。请先进入游戏主页后点击「一键同步双服」。'
+            : !cmp.hasJp
+              ? '尚缺<strong>日服快照</strong>：可开启多开登录任意日服槽位后点「一键同步双服」，或临时切到日服刷新一次百科，快照将自动永久保存供单开台服随时查看未来视。'
+              : '尚缺<strong>台服快照</strong>：请切至台服槽位（或多开台服）后点「一键同步双服」，即可自动对照台服尚未实装的角色与卡池。'}
+        </div>` : ''}
+      <div class="schedule-kpi-grid" style="margin-top:10px;margin-bottom:0;">
+        <div class="schedule-kpi"><span class="kpi-label">台服未实装魂友 (SSR)</span><strong>${fmt(sum.futureChars || 0)} (${fmt(sum.futureSsrChars || 0)})</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">台服未实装神器 (SSR)</span><strong>${fmt(sum.futureSummons || 0)} (${fmt(sum.futureSsrSummons || 0)})</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">未来先行卡池 / 活动</span><strong>${fmt(sum.futureGachas || 0)} / ${fmt(sum.futureEvents || 0)}</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">攒石规划目标</span><strong>${gemPlanPrefs.targets.length} 个</strong></div>
+      </div>
+    </div>
+
+    <div class="schedule-subbar" style="margin-top:12px;">
+      <div class="schedule-tabs">
+        <button type="button" class="portrait-tab-btn" data-dual-tab="futureUnits" data-active="${dualCompareSubTab === 'futureUnits'}">🔮 未来视单位 (${(cmp.futureUnits || []).length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="futureSchedule" data-active="${dualCompareSubTab === 'futureSchedule'}">📅 未来卡池与活动 (${(cmp.futureGachas || []).length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="boxDiff" data-active="${dualCompareSubTab === 'boxDiff'}">⚖️ 双服持有对照 (${(cmp.bothUnits || []).length})</button>
+        <button type="button" class="portrait-tab-btn" data-dual-tab="gemPlan" data-active="${dualCompareSubTab === 'gemPlan'}">💎 攒石规划器 (${gemPlanPrefs.targets.length})</button>
+      </div>
+      <div class="schedule-filters" ${dualCompareSubTab === 'gemPlan' ? 'hidden' : ''}>
+        <input id="dual-search" type="search" value="${escHtml(dualSearchQuery)}" placeholder="搜索角色 / 卡池 / 活动名…">
+        ${dualCompareSubTab === 'futureUnits' ? `
+          <select id="dual-unit-kind">
+            <option value="all" ${dualUnitKindFilter === 'all' ? 'selected' : ''}>魂友 + 神器</option>
+            <option value="character" ${dualUnitKindFilter === 'character' ? 'selected' : ''}>仅魂友</option>
+            <option value="summon" ${dualUnitKindFilter === 'summon' ? 'selected' : ''}>仅神器</option>
+          </select>
+          <select id="dual-unit-attr">
+            <option value="0" ${dualUnitAttrFilter === 0 ? 'selected' : ''}>全属性</option>
+            <option value="1" ${dualUnitAttrFilter === 1 ? 'selected' : ''}>火</option>
+            <option value="2" ${dualUnitAttrFilter === 2 ? 'selected' : ''}>水</option>
+            <option value="3" ${dualUnitAttrFilter === 3 ? 'selected' : ''}>风</option>
+            <option value="4" ${dualUnitAttrFilter === 4 ? 'selected' : ''}>土</option>
+            <option value="5" ${dualUnitAttrFilter === 5 ? 'selected' : ''}>光</option>
+            <option value="6" ${dualUnitAttrFilter === 6 ? 'selected' : ''}>暗</option>
+          </select>
+          <select id="dual-unit-rarity">
+            <option value="0" ${dualUnitRarityFilter === 0 ? 'selected' : ''}>全稀有度</option>
+            <option value="4" ${dualUnitRarityFilter === 4 ? 'selected' : ''}>仅 SSR</option>
+            <option value="3" ${dualUnitRarityFilter === 3 ? 'selected' : ''}>仅 SR</option>
+          </select>` : ''}
+        ${dualCompareSubTab === 'boxDiff' ? `
+          <select id="dual-box-filter">
+            <option value="all" ${dualBoxFilter === 'all' ? 'selected' : ''}>全部双服已实装</option>
+            <option value="jp_only_owned" ${dualBoxFilter === 'jp_only_owned' ? 'selected' : ''}>仅日服持有 (${(sum.boxStats && sum.boxStats.jpOnlyOwned) || 0})</option>
+            <option value="tw_only_owned" ${dualBoxFilter === 'tw_only_owned' ? 'selected' : ''}>仅台服持有 (${(sum.boxStats && sum.boxStats.twOnlyOwned) || 0})</option>
+            <option value="both_owned" ${dualBoxFilter === 'both_owned' ? 'selected' : ''}>双服均持有 (${(sum.boxStats && sum.boxStats.bothOwned) || 0})</option>
+            <option value="neither_owned" ${dualBoxFilter === 'neither_owned' ? 'selected' : ''}>双服均未持有 (${(sum.boxStats && sum.boxStats.neitherOwned) || 0})</option>
+          </select>` : ''}
+      </div>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  const targetIdSet = new Set((gemPlanPrefs.targets || []).map((t) => t.id));
+
+  if (dualCompareSubTab === 'futureUnits') {
+    const list = (cmp.futureUnits || []).filter((u) => {
+      if (dualUnitKindFilter !== 'all' && u.kind !== dualUnitKindFilter) return false;
+      if (dualUnitAttrFilter > 0 && Number(u.attr) !== dualUnitAttrFilter) return false;
+      if (dualUnitRarityFilter > 0 && Number(u.rarity) !== dualUnitRarityFilter) return false;
+      if (dualSearchQuery && !matchKeyword(`${u.name} ${u.jpName} ${u.jpDebutGachaName}`, dualSearchQuery)) return false;
+      return true;
+    });
+    if (list.length === 0) {
+      bodyHtml = `<div class="empty-state">${cmp.hasJp && cmp.hasTw ? '当前筛选条件下没有台服未实装的先行单位。' : '同步日服与台服快照后，这里将列出所有日服先行、台服尚未实装的魂友与神器。'}</div>`;
+    } else {
+      bodyHtml = `<div class="dual-unit-grid">${list.slice(0, 120).map((u) => {
+        const planId = `unit_${u.kind}_${u.id}`;
+        const picked = targetIdSet.has(planId);
+        const estText = u.estTwDate
+          ? `预计台服 ${u.estTwDate}${u.daysUntilEstTw != null ? (u.daysUntilEstTw > 0 ? `（约 ${u.daysUntilEstTw} 天后）` : '（近期随时实装）') : ''}`
+          : '日服实装日期未标注';
+        return `<div class="dual-unit-card">
+          <div class="dual-unit-head">
+            <div class="unit-thumb" data-icon-url="${escHtml(u.iconUrl)}" data-icon-region="${escHtml(u.iconRegion || 'jp')}">
+              <img alt="" hidden><span class="thumb-fb">${u.kind === 'summon' ? '神' : '魂'}</span>
+            </div>
+            <div class="dual-unit-meta">
+              <div class="dual-unit-title" title="${escHtml(u.jpName || u.name)}">${escHtml(trLocalPlain(u.name))}</div>
+              ${u.jpName && u.jpName !== u.name ? `<div class="dual-unit-sub">${escHtml(u.jpName)}</div>` : ''}
+              <div class="dual-unit-tags">
+                <span class="tag ${u.rarity >= 4 ? 'tag-ssr' : ''}">${escHtml(u.rarityLabel || (u.rarity >= 4 ? 'SSR' : 'SR'))}</span>
+                <span class="tag">${u.kind === 'summon' ? '神器' : '魂友'}</span>
+                ${u.attrLabel ? `<span class="tag">${escHtml(u.attrLabel)}</span>` : ''}
+                ${u.jpOwned === true ? '<span class="tag tag-owned">日服已有</span>' : ''}
+              </div>
+            </div>
+          </div>
+          <div class="dual-unit-foot">
+            <div class="dual-unit-est">${escHtml(estText)}${u.jpDebutDate ? ` · 日服 ${escHtml(u.jpDebutDate)}` : ''}</div>
+            <button type="button" class="cmp-mini-btn dual-add-plan-btn" data-picked="${picked}"
+              data-plan-id="${escHtml(planId)}"
+              data-plan-name="${escHtml(trLocalPlain(u.name))}"
+              data-plan-date="${escHtml(u.estTwDate || '')}">
+              ${picked ? '已加入规划 ✓' : '+ 攒石目标'}
+            </button>
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+    }
+  } else if (dualCompareSubTab === 'futureSchedule') {
+    const gachas = (cmp.futureGachas || []).filter((g) => !dualSearchQuery || matchKeyword(`${g.displayName} ${g.name} ${(g.pickupUnits || []).map((p) => p.displayName + p.name).join(' ')}`, dualSearchQuery));
+    const events = (cmp.futureEvents || []).filter((e) => !dualSearchQuery || matchKeyword(`${e.displayName} ${e.name}`, dualSearchQuery));
+    bodyHtml = `
+      <div class="gacha-paid-bar">
+        <button type="button" class="preset-chip" data-dual-sch="gachas" data-active="${dualScheduleKind === 'gachas'}">先行卡池 (${gachas.length})</button>
+        <button type="button" class="preset-chip" data-dual-sch="events" data-active="${dualScheduleKind === 'events'}">先行活动 (${events.length})</button>
+      </div>
+      ${dualScheduleKind === 'gachas'
+        ? (gachas.length === 0
+          ? '<div class="empty-state">暂无可对照的先行卡池（请先在日服与台服分别刷新一次百科/排期）。</div>'
+          : `<div class="schedule-card-grid">${gachas.slice(0, 80).map((g) => {
+              const planId = `gacha_${g.gachaId}`;
+              const picked = targetIdSet.has(planId);
+              const cdText = g.daysUntilEstTw != null
+                ? (g.daysUntilEstTw > 0 ? `约 ${g.daysUntilEstTw} 天后` : '窗口已到 / 近期')
+                : '日期待定';
+              const pickupHtml = (g.pickupUnits || []).slice(0, 4).map((p) =>
+                `<span class="tag ${p.releasedInTw === false ? 'tag-ssr' : ''}">${escHtml(trLocalPlain(p.displayName || p.name))}${p.releasedInTw === false ? ' · 未实装' : ''}</span>`
+              ).join('');
+              return `<div class="schedule-card">
+                ${g.bannerUrl ? `<div class="schedule-banner" data-icon-url="${escHtml(g.bannerUrl)}" data-icon-region="jp"><img alt="" hidden></div>` : ''}
+                <div class="schedule-card-body">
+                  <div class="schedule-card-tags">
+                    <span class="tag tag-ssr">预计 ${escHtml(g.estTwDate || '--')}</span>
+                    <span class="tag">${escHtml(cdText)}</span>
+                    ${g.hasNewTwUnit ? '<span class="tag tag-owned">含台服新角色</span>' : ''}
+                  </div>
+                  <div class="schedule-card-title">${escHtml(trLocalPlain(g.displayName || g.name))}</div>
+                  <div class="schedule-card-time">日服原期：${escHtml(g.jpFromDate || '--')} ～ ${escHtml(g.jpToDate || '--')}</div>
+                  ${pickupHtml ? `<div class="dual-unit-tags" style="margin-top:6px;">${pickupHtml}</div>` : ''}
+                  <div class="schedule-card-foot" style="margin-top:8px;">
+                    <span>${escHtml(g.typeLabel || '限定卡池')}</span>
+                    <button type="button" class="cmp-mini-btn dual-add-plan-btn" data-picked="${picked}"
+                      data-plan-id="${escHtml(planId)}"
+                      data-plan-name="${escHtml(trLocalPlain(g.displayName || g.name))}"
+                      data-plan-date="${escHtml(g.estTwDate || '')}">
+                      ${picked ? '已设目标 ✓' : '🎯 设为攒石目标'}
+                    </button>
+                  </div>
+                </div>
+              </div>`;
+            }).join('')}</div>`)
+        : (events.length === 0
+          ? '<div class="empty-state">暂无可对照的先行活动。</div>'
+          : `<div class="schedule-card-grid">${events.slice(0, 80).map((e) => {
+              const cdText = e.daysUntilEstTw != null
+                ? (e.daysUntilEstTw > 0 ? `约 ${e.daysUntilEstTw} 天后` : '窗口已到 / 近期')
+                : '日期待定';
+              return `<div class="schedule-card">
+                ${e.bannerUrl ? `<div class="schedule-banner" data-icon-url="${escHtml(e.bannerUrl)}" data-icon-region="jp"><img alt="" hidden></div>` : ''}
+                <div class="schedule-card-body">
+                  <div class="schedule-card-tags">
+                    <span class="tag tag-ssr">预计 ${escHtml(e.estTwDate || '--')}</span>
+                    <span class="tag">${escHtml(cdText)}</span>
+                    <span class="tag">${escHtml(e.typeLabel || '活动')}</span>
+                    ${e.isRerun ? '<span class="tag tag-rerun">复刻</span>' : ''}
+                  </div>
+                  <div class="schedule-card-title">${escHtml(trLocalPlain(e.displayName || e.name))}</div>
+                  <div class="schedule-card-time">日服原期：${escHtml(e.jpFromDate || '--')} ～ ${escHtml(e.jpToDate || '--')}</div>
+                </div>
+              </div>`;
+            }).join('')}</div>`)}
+    `;
+  } else if (dualCompareSubTab === 'boxDiff') {
+    const bs = sum.boxStats || {};
+    const list = (cmp.bothUnits || []).filter((u) => {
+      if (dualBoxFilter !== 'all' && u.ownershipDiff !== dualBoxFilter) return false;
+      if (dualSearchQuery && !matchKeyword(`${u.name} ${u.jpName} ${u.twName}`, dualSearchQuery)) return false;
+      return true;
+    });
+    const ownLabel = (u) => {
+      if (u.ownershipDiff === 'both_owned') return '<span class="tag tag-owned">双服均有</span>';
+      if (u.ownershipDiff === 'jp_only_owned') return '<span class="tag tag-ssr">仅日服持有</span>';
+      if (u.ownershipDiff === 'tw_only_owned') return '<span class="tag" style="background:rgba(37,99,235,.14);color:var(--accent);">仅台服持有</span>';
+      if (u.ownershipDiff === 'neither_owned') return '<span class="tag">双服均无</span>';
+      return '<span class="tag">库存未知</span>';
+    };
+    bodyHtml = `
+      <div class="dual-box-summary">
+        <span>双服均有：<strong>${fmt(bs.bothOwned || 0)}</strong></span>
+        <span>仅日服有：<strong>${fmt(bs.jpOnlyOwned || 0)}</strong></span>
+        <span>仅台服有：<strong>${fmt(bs.twOnlyOwned || 0)}</strong></span>
+        <span>双服均无：<strong>${fmt(bs.neitherOwned || 0)}</strong></span>
+      </div>
+      ${list.length === 0
+        ? '<div class="empty-state">暂无符合条件的双服对照单位（需先同步日服与台服两份快照）。</div>'
+        : `<div class="dual-unit-grid">${list.slice(0, 120).map((u) => `
+          <div class="dual-unit-card">
+            <div class="dual-unit-head">
+              <div class="unit-thumb" data-icon-url="${escHtml(u.iconUrl)}" data-icon-region="${escHtml(u.iconRegion || 'tw')}">
+                <img alt="" hidden><span class="thumb-fb">${u.kind === 'summon' ? '神' : '魂'}</span>
+              </div>
+              <div class="dual-unit-meta">
+                <div class="dual-unit-title">${escHtml(trLocalPlain(u.name))}</div>
+                <div class="dual-unit-tags">
+                  <span class="tag ${u.rarity >= 4 ? 'tag-ssr' : ''}">${escHtml(u.rarityLabel || (u.rarity >= 4 ? 'SSR' : 'SR'))}</span>
+                  <span class="tag">${u.kind === 'summon' ? '神器' : '魂友'}</span>
+                  ${ownLabel(u)}
+                </div>
+              </div>
+            </div>
+            <div class="dual-unit-foot">
+              <span class="dual-unit-est">🇯🇵 ${u.jpOwned === true ? `已持有${u.jpLevel ? ` Lv.${u.jpLevel}` : ''}` : u.jpOwned === false ? '未持有' : '未知'} · 🇹🇼 ${u.twOwned === true ? `已持有${u.twLevel ? ` Lv.${u.twLevel}` : ''}` : u.twOwned === false ? '未持有' : '未知'}</span>
+            </div>
+          </div>`).join('')}</div>`}
+    `;
+  } else {
+    const plan = computeClientGemPlan(acc, incomeEst);
+    const defaultDate = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+    bodyHtml = `
+      <div class="section-card dual-plan-box">
+        <div class="dual-plan-head">
+          <div>
+            <h3 style="margin:0 0 4px;">💎 当前账号神绊石资金池（账号 ${currentSlot} · ${dualCompareData.targetRegion === 'jp' ? '日服' : '台服'}）</h3>
+            <div class="dual-unit-est">${escHtml(incomeEst.note || '可按实际活跃度微调日均攒石收入')}</div>
+          </div>
+          <div class="dual-pool-total">
+            <span>当前可用总计</span>
+            <strong>${fmt(plan.initialPool)} 石</strong>
+            <em>≈ ${Math.floor(plan.initialPool / plan.gemsPerPull)} 抽</em>
+          </div>
+        </div>
+
+        <div class="dual-plan-controls">
+          <label class="dual-chk"><input type="checkbox" id="plan-inc-mining" ${gemPlanPrefs.includeStoryMining ? 'checked' : ''}> 计入未读剧情矿（+${fmt(plan.unreadStoryGems)} 石）</label>
+          <label class="dual-chk"><input type="checkbox" id="plan-inc-claimable" ${gemPlanPrefs.includeClaimable ? 'checked' : ''}> 计入可领任务石（+${fmt(plan.claimableNowGems)} 石）</label>
+          <label class="dual-chk"><input type="checkbox" id="plan-inc-paid" ${gemPlanPrefs.includePaidGem ? 'checked' : ''}> 计入付费神绊石（+${fmt(plan.paidGem)} 石）</label>
+        </div>
+
+        <div class="dual-plan-inputs">
+          <label>
+            <span>日均白嫖收入（石/天）</span>
+            <input id="plan-daily-income" type="number" min="0" max="50000" value="${plan.dailyIncome}">
+          </label>
+          <label>
+            <span>每抽消耗（石/抽）</span>
+            <input id="plan-gems-per-pull" type="number" min="1" max="10000" value="${plan.gemsPerPull}">
+          </label>
+          <label>
+            <span>新增目标默认抽数</span>
+            <input id="plan-default-pulls" type="number" min="1" max="1000" value="${gemPlanPrefs.defaultPulls}">
+          </label>
+        </div>
+
+        <form class="dual-add-form" id="dual-plan-add-form">
+          <input id="plan-new-name" type="text" placeholder="自定义目标卡池或角色名（也可从「未来视」页一键加入）" required>
+          <input id="plan-new-date" type="date" value="${defaultDate}" required>
+          <input id="plan-new-pulls" type="number" min="1" max="1000" value="${gemPlanPrefs.defaultPulls}" title="预算抽数">
+          <button type="submit" class="btn-primary">+ 添加目标</button>
+        </form>
+      </div>
+
+      ${plan.rows.length === 0
+        ? '<div class="empty-state">尚未添加任何攒石目标。可去「🔮 未来视单位」或「📅 未来卡池」点「设为攒石目标」，或在上方手动添加。</div>'
+        : `<div class="dual-plan-list">${plan.rows.map((r) => {
+            const statusBadge =
+              r.status === 'safe'
+                ? '<span class="tag tag-owned">✅ 稳了（不挖矿也够）</span>'
+                : r.status === 'safe_with_mining'
+                  ? '<span class="tag tag-ssr">⛏️ 算上剧情矿够井</span>'
+                  : `<span class="tag tag-paid">⚠️ 缺口 ${fmt(r.deficit)} 石（约 ${r.deficitPulls} 抽）</span>`;
+            return `<div class="dual-plan-row" data-plan-row="${escHtml(r.id)}">
+              <div class="dual-plan-row-top">
+                <div>
+                  <strong>${escHtml(r.name)}</strong>
+                  <span class="dual-unit-est" style="margin-left:8px;">目标日：${escHtml(r.targetDate || '--')}（距今 ${r.daysUntil} 天）</span>
+                </div>
+                <div class="dual-plan-row-ops">
+                  ${statusBadge}
+                  <label class="dual-inline-pulls">预算 <input type="number" min="1" max="1000" value="${r.targetPulls}" data-edit-pulls="${escHtml(r.id)}"> 抽</label>
+                  <button type="button" class="cmp-mini-btn" data-remove-plan="${escHtml(r.id)}">移除</button>
+                </div>
+              </div>
+              <div class="dual-progress-track"><div class="dual-progress-fill is-${r.status}" style="width:${r.coveragePct}%"></div></div>
+              <div class="dual-plan-row-stats">
+                <span>期间预计收入：<strong>+${fmt(r.earned)} 石</strong>（${r.deltaDays} 天）</span>
+                <span>届时预计持有：<strong>${fmt(r.projected)} 石</strong>（≈ ${r.projectedPulls} 抽）</span>
+                <span>目标预算：<strong>${fmt(r.costGems)} 石</strong></span>
+                <span>抽后结余：<strong>${fmt(r.remainingAfter)} 石</strong></span>
+              </div>
+            </div>`;
+          }).join('')}</div>`}
+    `;
+  }
+
+  content.innerHTML = headerHtml + bodyHtml;
+  observeLazyIcons(content);
+
+  // Bind dual-compare interactions
+  const syncBtn = $('btn-dual-sync');
+  if (syncBtn) {
+    syncBtn.addEventListener('click', async () => {
+      if (dualSyncing) return;
+      dualSyncing = true;
+      renderDualCompareSection();
+      try {
+        const syncRes = await window.wikiApi.syncDualSnapshots(currentSlot);
+        await ensureDualCompareLoaded(true);
+        if (syncRes && syncRes.errors && syncRes.errors.length) {
+          $('wiki-status').textContent = `双服同步部分完成（${syncRes.errors.join('；')}）`;
+        } else if (syncRes && syncRes.syncedRegions && syncRes.syncedRegions.length) {
+          const labels = syncRes.syncedRegions.map((x) => `${x.region === 'jp' ? '日服' : '台服'}(号${x.slotId})`).join(' + ');
+          $('wiki-status').textContent = `已同步双服快照：${labels}`;
+        }
+      } finally {
+        dualSyncing = false;
+        if (currentSection === 'dualCompare') renderDualCompareSection();
+      }
+    });
+  }
+
+  const lagInput = $('dual-lag-days');
+  if (lagInput) {
+    lagInput.addEventListener('change', async () => {
+      const val = Math.max(0, Math.min(1095, Math.floor(Number(lagInput.value) || 0)));
+      dualOverrideLagDays = val;
+      await ensureDualCompareLoaded(true);
+      if (currentSection === 'dualCompare') renderDualCompareSection();
+    });
+  }
+
+  for (const btn of content.querySelectorAll('[data-dual-tab]')) {
+    btn.addEventListener('click', () => {
+      dualCompareSubTab = btn.dataset.dualTab;
+      renderDualCompareSection();
+    });
+  }
+  for (const btn of content.querySelectorAll('[data-dual-sch]')) {
+    btn.addEventListener('click', () => {
+      dualScheduleKind = btn.dataset.dualSch;
+      renderDualCompareSection();
+    });
+  }
+
+  const sInput = $('dual-search');
+  if (sInput) {
+    sInput.addEventListener('input', () => {
+      dualSearchQuery = sInput.value || '';
+      renderDualCompareSection();
+      const again = $('dual-search');
+      if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+    });
+  }
+  if ($('dual-unit-kind')) $('dual-unit-kind').addEventListener('change', (e) => { dualUnitKindFilter = e.target.value; renderDualCompareSection(); });
+  if ($('dual-unit-attr')) $('dual-unit-attr').addEventListener('change', (e) => { dualUnitAttrFilter = Number(e.target.value) || 0; renderDualCompareSection(); });
+  if ($('dual-unit-rarity')) $('dual-unit-rarity').addEventListener('change', (e) => { dualUnitRarityFilter = Number(e.target.value) || 0; renderDualCompareSection(); });
+  if ($('dual-box-filter')) $('dual-box-filter').addEventListener('change', (e) => { dualBoxFilter = e.target.value; renderDualCompareSection(); });
+
+  for (const btn of content.querySelectorAll('.dual-add-plan-btn')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.planId;
+      const name = btn.dataset.planName;
+      const date = btn.dataset.planDate || new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+      addTargetToGemPlan({ id, name, targetDate: date, targetPulls: gemPlanPrefs.defaultPulls });
+      $('wiki-status').textContent = `已将「${name}」加入攒石规划器`;
+      renderDualCompareSection();
+    });
+  }
+
+  // Gem planner listeners
+  if ($('plan-inc-mining')) $('plan-inc-mining').addEventListener('change', (e) => { gemPlanPrefs.includeStoryMining = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  if ($('plan-inc-claimable')) $('plan-inc-claimable').addEventListener('change', (e) => { gemPlanPrefs.includeClaimable = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  if ($('plan-inc-paid')) $('plan-inc-paid').addEventListener('change', (e) => { gemPlanPrefs.includePaidGem = e.target.checked; saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  if ($('plan-daily-income')) $('plan-daily-income').addEventListener('change', (e) => { gemPlanPrefs.customDailyIncome = Math.max(0, Math.round(Number(e.target.value) || 0)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  if ($('plan-gems-per-pull')) $('plan-gems-per-pull').addEventListener('change', (e) => { gemPlanPrefs.gemsPerPull = Math.max(1, Math.round(Number(e.target.value) || 300)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+  if ($('plan-default-pulls')) $('plan-default-pulls').addEventListener('change', (e) => { gemPlanPrefs.defaultPulls = Math.max(1, Math.round(Number(e.target.value) || 200)); saveGemPlanPrefs(gemPlanPrefs); renderDualCompareSection(); });
+
+  const addForm = $('dual-plan-add-form');
+  if (addForm) {
+    addForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = ($('plan-new-name').value || '').trim();
+      const targetDate = $('plan-new-date').value || '';
+      const targetPulls = Math.max(1, Math.round(Number($('plan-new-pulls').value) || gemPlanPrefs.defaultPulls));
+      if (!name) return;
+      addTargetToGemPlan({ id: `custom_${Date.now()}`, name, targetDate, targetPulls });
+      renderDualCompareSection();
+    });
+  }
+  for (const inp of content.querySelectorAll('[data-edit-pulls]')) {
+    inp.addEventListener('change', () => {
+      const id = inp.dataset.editPulls;
+      const t = gemPlanPrefs.targets.find((x) => x.id === id);
+      if (t) {
+        t.targetPulls = Math.max(1, Math.round(Number(inp.value) || 200));
+        saveGemPlanPrefs(gemPlanPrefs);
+        renderDualCompareSection();
+      }
+    });
+  }
+  for (const btn of content.querySelectorAll('[data-remove-plan]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.removePlan;
+      gemPlanPrefs.targets = gemPlanPrefs.targets.filter((x) => x.id !== id);
+      saveGemPlanPrefs(gemPlanPrefs);
+      renderDualCompareSection();
+    });
+  }
+}
+
+async function ensureLedgerGachaLoaded(force = false) {
+  if (!force && ledgerGachaData && ledgerGachaLoadedSlot === currentSlot) return ledgerGachaData;
+  const reqSlot = currentSlot;
+  const reqLoadSeq = wikiLoadSeq;
+  const seq = ++ledgerGachaSeq;
+  const res = await window.wikiApi.getLedgerAndGacha(reqSlot);
+  if (seq !== ledgerGachaSeq || reqLoadSeq !== wikiLoadSeq || reqSlot !== currentSlot) {
+    return null;
+  }
+  if (res && res.ok && Number(res.slotId) === currentSlot) {
+    ledgerGachaData = res;
+    ledgerGachaLoadedSlot = currentSlot;
+    const navCnt = $('nav-cnt-ledgerGacha');
+    if (navCnt && res.gacha) {
+      navCnt.textContent = res.gacha.totalDraws > 0 ? `${res.gacha.totalDraws}抽` : '记录';
+    }
+  }
+  return ledgerGachaData;
+}
+
+function renderLedgerGachaSection() {
+  const content = $('wiki-content');
+  if (!ledgerGachaData || ledgerGachaLoadedSlot !== currentSlot) {
+    content.innerHTML = '<div class="empty-state">正在读取本地资源账本与抽卡统计…</div>';
+    void ensureLedgerGachaLoaded(false).then(() => {
+      if (currentSection === 'ledgerGacha') renderLedgerGachaSection();
+    });
+    return;
+  }
+
+  const g = ledgerGachaData.gacha || {};
+  const l = ledgerGachaData.ledger || {};
+  const today = l.today || {};
+  const caps = l.caps || {};
+  const regionText = ledgerGachaData.region === 'jp' ? '日服' : '台服';
+
+  const headerHtml = `
+    <div class="dual-hero-card">
+      <div class="dual-hero-top">
+        <div>
+          <h2 class="dual-hero-title">📊 资源账本 & 本地抽卡记录（账号 ${currentSlot} · ${regionText}）</h2>
+          <div class="dual-unit-est">${escHtml(g.coverageNote || '')}</div>
+        </div>
+        <div class="dual-hero-actions">
+          <button type="button" class="btn-ghost" id="btn-ledger-refresh">刷新记录</button>
+          <button type="button" class="btn-primary" id="btn-gacha-export-csv" ${(g.totalRecords || 0) === 0 ? 'disabled' : ''}>📤 导出抽卡 CSV</button>
+        </div>
+      </div>
+      <div class="schedule-kpi-grid" style="margin-top:10px;margin-bottom:0;">
+        <div class="schedule-kpi"><span class="kpi-label">累计记录抽数（免费）</span><strong>${fmt(g.totalDraws || 0)} (${fmt(g.freeDraws || 0)})</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">SSR 数量 / 综合出率</span><strong>${fmt(g.totalSsr || 0)} / ${g.ssrRatePct || 0}%</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">累计消耗神绊石</span><strong>${fmt(g.totalGemsSpent || 0)}</strong></div>
+        <div class="schedule-kpi"><span class="kpi-label">今日消耗（AP药/RP药/券）</span><strong>${today.apPotions || 0} / ${today.bpPotions || 0} / ${today.skipTickets || 0}</strong></div>
+      </div>
+    </div>
+
+    <div class="schedule-subbar" style="margin-top:12px;">
+      <div class="schedule-tabs">
+        <button type="button" class="portrait-tab-btn" data-lg-tab="gacha" data-active="${ledgerGachaSubTab === 'gacha'}">🎰 抽卡记录统计 (${g.totalRecords || 0})</button>
+        <button type="button" class="portrait-tab-btn" data-lg-tab="ledger" data-active="${ledgerGachaSubTab === 'ledger'}">📒 每日配额与资源账本</button>
+      </div>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (ledgerGachaSubTab === 'gacha') {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const pools = Array.isArray(g.pools) ? g.pools : [];
+    const recent = Array.isArray(g.recentRecords) ? g.recentRecords : [];
+    bodyHtml = `
+      <div class="section-card">
+        <h3 style="margin:0 0 8px;">✍️ 手动补录抽卡记录</h3>
+        <form class="gacha-manual-form" id="form-manual-gacha">
+          <input id="mg-name" type="text" placeholder="卡池名称（如：周年限定池）" required>
+          <input id="mg-date" type="date" value="${todayIso}" required>
+          <input id="mg-draws" type="number" min="1" max="1000" value="10" title="抽数" placeholder="抽数">
+          <input id="mg-gems" type="number" min="0" max="999999" value="3000" title="耗石" placeholder="消耗石">
+          <input id="mg-ssr" type="number" min="0" max="100" value="0" title="SSR数量" placeholder="SSR数">
+          <button type="submit" class="btn-primary">+ 记一笔</button>
+        </form>
+      </div>
+
+      ${pools.length > 0 ? `
+        <div class="section-card">
+          <h3 style="margin:0 0 10px;">分卡池统计汇总</h3>
+          <table class="data-table">
+            <thead><tr><th>卡池名称</th><th>抽数（免费）</th><th>消耗神绊石</th><th>SSR / 出率</th><th>SSR 出货记录</th></tr></thead>
+            <tbody>${pools.map((p) => `<tr>
+              <td><strong>${escHtml(trLocalPlain(p.gachaName))}</strong></td>
+              <td>${fmt(p.draws)}（${fmt(p.freeDraws)}）</td>
+              <td>${fmt(p.gemsSpent)}</td>
+              <td><strong>${p.ssrCount}</strong>（${p.ssrRatePct}%）</td>
+              <td style="font-size:11.5px;color:var(--ink-sub);">${p.ssrItems && p.ssrItems.length ? p.ssrItems.slice(0, 5).map((x) => `${escHtml(trLocalPlain(x.name))}${x.isNew ? '(NEW)' : ''}`).join('、') : '--'}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>` : ''}
+
+      <div class="section-card">
+        <h3 style="margin:0 0 10px;">最近抽卡明细</h3>
+        ${recent.length === 0
+          ? '<div class="empty-state" style="padding:16px;">暂无抽卡记录。在游戏内抽卡或使用每日免费抽时将自动记录，也可通过上方表单手动补录。</div>'
+          : `<table class="data-table">
+              <thead><tr><th>日期</th><th>卡池</th><th>抽数</th><th>耗石</th><th>SSR / SR</th><th>来源</th><th></th></tr></thead>
+              <tbody>${recent.map((r) => `<tr>
+                <td>${escHtml(r.date || '--')}</td>
+                <td><strong>${escHtml(trLocalPlain(r.gachaName))}</strong></td>
+                <td>${fmt(r.drawCount)}</td>
+                <td>${r.isFree ? '<span class="tag tag-owned">免费</span>' : fmt(r.costGems)}</td>
+                <td>${r.ssrCount > 0 ? `<span class="tag tag-ssr">SSR ×${r.ssrCount}</span>` : '0'} / ${r.srCount || 0}</td>
+                <td><span class="tag">${r.source === 'manual' ? '手动' : '自动'}</span></td>
+                <td><button type="button" class="cmp-mini-btn" data-del-gacha="${escHtml(r.id)}">删除</button></td>
+              </tr>`).join('')}</tbody>
+            </table>`}
+      </div>
+    `;
+  } else {
+    const quotaItems = [
+      { label: 'AP 体力药', used: today.apPotions || 0, cap: caps.apPotions || 0, unit: '瓶' },
+      { label: 'RP 救援药', used: today.bpPotions || 0, cap: caps.bpPotions || 0, unit: '瓶' },
+      { label: '扫荡券', used: today.skipTickets || 0, cap: caps.skipTickets || 0, unit: '张' },
+      { label: '金币消耗', used: today.gold || 0, cap: caps.gold || 0, unit: '' },
+    ];
+    const events = Array.isArray(today.events) ? today.events : [];
+    const recentDays = Array.isArray(l.recentDays) ? l.recentDays : [];
+    const balChanges = Array.isArray(l.balanceChanges) ? l.balanceChanges : [];
+    const fmtDelta = (d) => {
+      const names = { freeGem: '免费石', paidGem: '付费石', gold: '金币', apPotions: 'AP药', bpPotions: 'RP药', skipTickets: '扫荡券' };
+      return Object.entries(d || {})
+        .map(([k, v]) => `${names[k] || k} <strong style="color:${v > 0 ? '#0f8a5f' : '#dc2626'}">${v > 0 ? '+' : ''}${fmt(v)}</strong>`)
+        .join(' · ');
+    };
+    bodyHtml = `
+      <div class="section-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h3 style="margin:0;">🛡️ 今日全局消耗红线（${escHtml(l.resetDate || '--')}）</h3>
+          <span class="dual-unit-est">${escHtml(l.resetRule || '')} · 可在主窗口「设置 → 守护与诊断」调整每日上限</span>
+        </div>
+        <div class="dual-unit-grid">
+          ${quotaItems.map((q) => {
+            const pct = q.cap > 0 ? Math.min(100, Math.round((q.used / q.cap) * 100)) : 0;
+            const statusCls = q.cap > 0 && q.used >= q.cap ? 'is-short' : q.cap > 0 && pct >= 70 ? 'is-safe_with_mining' : 'is-safe';
+            return `<div class="dual-unit-card">
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;">
+                <span>${q.label}</span>
+                <strong>${fmt(q.used)}${q.cap > 0 ? ` / ${fmt(q.cap)}` : '（未设上限）'} ${q.unit}</strong>
+              </div>
+              ${q.cap > 0 ? `<div class="dual-progress-track"><div class="dual-progress-fill ${statusCls}" style="width:${pct}%"></div></div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3 style="margin:0 0 10px;">近 14 日自动化消耗汇总</h3>
+        ${recentDays.length === 0
+          ? '<div class="empty-state" style="padding:14px;">暂无历史消耗记录</div>'
+          : `<table class="data-table">
+              <thead><tr><th>重置日</th><th>AP 药</th><th>RP 药</th><th>扫荡券</th><th>金币</th><th>操作笔数</th></tr></thead>
+              <tbody>${recentDays.map((d) => `<tr>
+                <td><strong>${escHtml(d.date)}</strong></td>
+                <td>${fmt(d.apPotions)}</td>
+                <td>${fmt(d.bpPotions)}</td>
+                <td>${fmt(d.skipTickets)}</td>
+                <td>${fmt(d.gold)}</td>
+                <td>${fmt(d.eventCount)}</td>
+              </tr>`).join('')}</tbody>
+            </table>`}
+      </div>
+
+      <div class="section-card">
+        <h3 style="margin:0 0 10px;">最近资产库存变动流水（含游戏内手动操作观测）</h3>
+        ${balChanges.length === 0
+          ? '<div class="empty-state" style="padding:14px;">暂未观测到库存变动（挂机或游玩时自动记录）</div>'
+          : `<table class="data-table">
+              <thead><tr><th>时间</th><th>资源变动明细</th><th>归因</th></tr></thead>
+              <tbody>${balChanges.slice(0, 25).map((b) => `<tr>
+                <td>${formatSnapTime(b.ts)}</td>
+                <td>${fmtDelta(b.deltas)}</td>
+                <td><span class="tag">库存观测变动</span></td>
+              </tr>`).join('')}</tbody>
+            </table>`}
+      </div>
+    `;
+  }
+
+  content.innerHTML = headerHtml + bodyHtml;
+
+  if ($('btn-ledger-refresh')) {
+    $('btn-ledger-refresh').addEventListener('click', async () => {
+      await ensureLedgerGachaLoaded(true);
+      if (currentSection === 'ledgerGacha') renderLedgerGachaSection();
+    });
+  }
+  if ($('btn-gacha-export-csv')) {
+    $('btn-gacha-export-csv').addEventListener('click', async () => {
+      const res = await window.wikiApi.exportGachaCsv(currentSlot);
+      if (res && res.ok) $('wiki-status').textContent = `已导出 ${res.count} 条抽卡记录至 ${res.filePath}`;
+    });
+  }
+  for (const btn of content.querySelectorAll('[data-lg-tab]')) {
+    btn.addEventListener('click', () => {
+      ledgerGachaSubTab = btn.dataset.lgTab;
+      renderLedgerGachaSection();
+    });
+  }
+  const mForm = $('form-manual-gacha');
+  if (mForm) {
+    mForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const gachaName = ($('mg-name').value || '').trim();
+      const date = $('mg-date').value || '';
+      const drawCount = Math.max(1, Math.floor(Number($('mg-draws').value) || 1));
+      const costGems = Math.max(0, Math.floor(Number($('mg-gems').value) || 0));
+      const ssrCount = Math.max(0, Math.floor(Number($('mg-ssr').value) || 0));
+      if (!gachaName) return;
+      const res = await window.wikiApi.addManualGacha(currentSlot, {
+        gachaName,
+        date,
+        drawCount,
+        costGems,
+        isFree: costGems === 0,
+        ssrCount,
+      });
+      if (res && res.ok) {
+        ledgerGachaData.gacha = res.gacha;
+        $('wiki-status').textContent = `已补录「${gachaName}」${drawCount} 抽`;
+        renderLedgerGachaSection();
+      }
+    });
+  }
+  for (const btn of content.querySelectorAll('[data-del-gacha]')) {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.delGacha;
+      const res = await window.wikiApi.deleteGachaRecord(currentSlot, id);
+      if (res && res.ok) {
+        ledgerGachaData.gacha = res.gacha;
+        renderLedgerGachaSection();
+      }
+    });
+  }
 }
 
 function renderScheduleSection() {
@@ -2738,6 +3848,8 @@ for (const btn of document.querySelectorAll('#wiki-slot-pills .pill-btn')) {
 
 $('btn-wiki-refresh').addEventListener('click', () => {
   detailCache.clear();
+  dualCompareData = null;
+  ledgerGachaData = null;
   loadWikiData(currentSlot);
 });
 $('btn-wiki-translate-page').addEventListener('click', translateCurrentPage);

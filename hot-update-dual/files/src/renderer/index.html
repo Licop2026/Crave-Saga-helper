@@ -17,7 +17,7 @@
         <span class="brand-name">神绊双服助手</span>
         <button class="ver-pill" id="btn-version" data-has-update="false" title="查看版本信息">
           <span class="ver-dot" aria-hidden="true"></span>
-          <span id="ver-label">v1.1.20</span>
+          <span id="ver-label">v2.0.0</span>
         </button>
       </div>
       <select class="edition-pill-select" id="active-edition-select" data-region="tw" title="切换单开区服（日/台 Cookie 独立保留）" aria-label="切换当前账号区服">
@@ -486,6 +486,25 @@
               </label>
             </div>
             <div class="ring-section-head">
+              <span class="field-caption">🛡️ 每日全局消耗红线（跨日常 / 推图 / RAID / 专武本共享，日服23:00/台服08:00重置，重启保留；0 = 不限）</span>
+              <button type="button" class="ghost-btn" id="btn-reset-daily-quota" style="height:24px;padding:0 8px;font-size:11px;">清零今日记录</button>
+            </div>
+            <div class="field-grid compact" style="margin-bottom:6px;">
+              <label>
+                <span>每日总 AP 药上限</span>
+                <input id="opt-dailyMaxApPotions" type="number" min="0" max="999" value="0" placeholder="0=不限">
+              </label>
+              <label>
+                <span>每日总 RP 药上限</span>
+                <input id="opt-dailyMaxBpPotions" type="number" min="0" max="999" value="0" placeholder="0=不限">
+              </label>
+              <label>
+                <span>每日总扫荡券上限</span>
+                <input id="opt-dailyMaxSkipTickets" type="number" min="0" max="9999" value="0" placeholder="0=不限">
+              </label>
+            </div>
+            <div class="daily-quota-strip" id="daily-quota-strip">今日消耗：AP药 0 · RP药 0 · 扫荡券 0</div>
+            <div class="ring-section-head">
               <span class="field-caption">账号安全、防风控与通知</span>
             </div>
             <label class="check-line wide" title="开启后在日常、挖矿、洗练、抽箱、武斗会等连续请求间自动加入拟人随机停顿，降低高频异常检测风险">
@@ -568,7 +587,7 @@
           <button class="ghost-btn" id="btn-update-close">收起</button>
         </div>
         <div class="update-meta-row">
-          <span id="update-current-ver">当前：v1.1.12（内置版）</span>
+          <span id="update-current-ver">当前：v2.0.0（内置版）</span>
           <span class="update-repo-tag" title="更新源：GitHub 公开仓库">GitHub 热更</span>
         </div>
         <p class="section-desc" id="update-status-text">点击「检查更新」自动通过当前代理连接 GitHub 获取增量热更。</p>
@@ -959,7 +978,6 @@
                 <option value="event">当前开放活动关卡（按难度首通）</option>
                 <option value="repeat_stage">重复连战 · 指定已通关关卡（4/6 倍单次执行）</option>
                 <option value="event_repeat">重复连战 · 当前活动最高已通关（4/6 倍单次执行）</option>
-                <option value="weapon_repeat">重复连战 · 武器碎片已通关关卡（4/6 倍单次执行）</option>
               </select>
             </label>
 
@@ -1184,6 +1202,29 @@
               <span class="btn-text">开始 RAID 挂机</span>
             </button>
           </div>
+
+          <section class="raid-relay-card" id="raid-relay-card" aria-label="多开同服联动抢车">
+            <div class="raid-relay-head">
+              <strong>🤝 多开联动抢车</strong>
+              <span class="raid-relay-badge" id="raid-relay-badge">未启用多开</span>
+            </div>
+            <div class="raid-relay-row">
+              <label class="raid-relay-select-wrap">
+                <span>本槽位联动策略</span>
+                <select id="opt-raidRelayMode">
+                  <option value="off">关闭（独立抢车 / 自发）</option>
+                  <option value="prefer">优先进本机大号车（无本机车则抢普通车）</option>
+                  <option value="only">专蹲本机大号车（大号带小号省 RP）</option>
+                </select>
+              </label>
+              <button type="button" class="ghost-btn raid-relay-launch-btn" id="btn-run-raid-relay" title="当前操控账号自发开房（自动求援），同区服其他空闲副号自动联动抢本机车">
+                一键联动开车
+              </button>
+            </div>
+            <div class="raid-relay-status" id="raid-relay-status">
+              开启同区服多开后，大号自发开房时副号将自动通过本地加密指纹精准锁定同房救援（建议大小号互加好友或同公会）。
+            </div>
+          </section>
 
           <div class="field-grid compact">
             <label>

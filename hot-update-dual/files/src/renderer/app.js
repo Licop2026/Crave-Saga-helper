@@ -1991,7 +1991,7 @@ function renderDailyAndRaidReport(state) {
             <div class="report-stat-cell"><span>MVP 次数/率</span><strong>${sess.mvpCount || 0} 次 (${mvpRate})</strong></div>
             <div class="report-stat-cell"><span>准MVP 次数/率</span><strong>${sess.semiMvpCount || 0} 次 (${semiRate})</strong></div>
             <div class="report-stat-cell"><span>消耗药水</span><strong>RP×${sess.rpPotions || 0} / AP×${sess.apPotions || 0}</strong></div>
-            <div class="report-stat-cell"><span>本次重连</span><strong>${sess.reconnectCount || 0} 次</strong></div>
+            <div class="report-stat-cell"><span>本次重连${sess.relayHits > 0 ? ' / 联动' : ''}</span><strong>${sess.reconnectCount || 0} 次${sess.relayHits > 0 ? ` / 命中 ${sess.relayHits} 场` : ''}</strong></div>
             <div class="report-stat-cell wide"><span>状态 / 停手原因</span><strong class="session-status"></strong></div>
           `;
           sumEl.querySelector('.session-status').textContent = statusStr;
@@ -2014,6 +2014,88 @@ function renderDailyAndRaidReport(state) {
       }
     }
   }
+}
+
+function renderDailyQuotaStrip(state, busy) {
+  const el = $('daily-quota-strip');
+  const resetBtn = $('btn-reset-daily-quota');
+  if (resetBtn) resetBtn.disabled = Boolean(busy);
+  if (!el) return;
+  const dq = state && state.dailyQuota;
+  if (!dq || !dq.today) {
+    el.textContent = '今日消耗：AP药 0 · RP药 0 · 扫荡券 0';
+    return;
+  }
+  const fmtPair = (label, used, cap) => (cap > 0 ? `${label} ${used}/${cap}` : `${label} ${used}`);
+  const t = dq.today;
+  const c = dq.caps || {};
+  const parts = [
+    fmtPair('AP药', t.apPotions || 0, c.apPotions || 0),
+    fmtPair('RP药', t.bpPotions || 0, c.bpPotions || 0),
+    fmtPair('扫荡券', t.skipTickets || 0, c.skipTickets || 0),
+  ];
+  const warns = [];
+  if (dq.ledgerOk === false) warns.push(dq.ledgerError || '账本读写异常（受每日上限保护的自动消耗已暂停）');
+  if (dq.exhausted?.apPotions) warns.push('AP药达今日上限');
+  if (dq.exhausted?.bpPotions) warns.push('RP药达今日上限');
+  if (dq.exhausted?.skipTickets) warns.push('扫荡券达今日上限');
+  el.classList.toggle('is-warn', warns.length > 0);
+  el.textContent = `今日(${dq.resetDate})已用：${parts.join(' · ')}${warns.length ? ` ｜ ⚠ ${warns.join('、')}` : ''}`;
+}
+
+function renderRaidRelayPanel(state, busy) {
+  const badge = $('raid-relay-badge');
+  const statusEl = $('raid-relay-status');
+  const launchBtn = $('btn-run-raid-relay');
+  if (!badge || !statusEl || !launchBtn) return;
+
+  const relay = state && state.raidRelay ? state.raidRelay : null;
+  const activeSlot = getActiveSlotFromConfig(state && state.config);
+  const regionLabel = relay && relay.region === 'jp' ? '日服' : '台服';
+  const peers = relay && Array.isArray(relay.peerSlots) ? relay.peerSlots : [];
+  const activeRooms = relay && Array.isArray(relay.activeRooms) ? relay.activeRooms : [];
+  const sessHits = Number(state && state.raidSessionReport && state.raidSessionReport.relayHits) || 0;
+  const slotsMap = (state && state.slots) || {};
+  const connected = Boolean(state && state.engine && state.engine.connected);
+  const readyPeers = peers.filter((pid) => {
+    const p = slotsMap[String(pid)];
+    return p && p.engine && p.engine.connected && !(p.runningState && p.runningState.running);
+  });
+
+  badge.classList.remove('is-ready', 'is-live');
+  if (activeRooms.length > 0) {
+    badge.classList.add('is-live');
+    badge.textContent = `发车中 ×${activeRooms.length}`;
+  } else if (peers.length > 0) {
+    badge.classList.add('is-ready');
+    badge.textContent = `同服可联动 (${peers.length + 1}开)`;
+  } else {
+    badge.textContent = '单开 / 异服';
+  }
+
+  launchBtn.disabled = Boolean(busy || !connected || readyPeers.length === 0);
+  if (readyPeers.length > 0) {
+    launchBtn.title = `号${activeSlot}自发开房 + 号${readyPeers.join('/')}自动联动抢本机车`;
+  } else if (peers.length > 0) {
+    launchBtn.title = `同服副号（号${peers.join('/')}）未进入游戏或正在运行其他任务`;
+  } else {
+    launchBtn.title = `请先开启多开，并让副号与当前号同属${regionLabel}`;
+  }
+
+  const parts = [];
+  if (peers.length > 0) {
+    parts.push(`同服槽位：号${activeSlot}（主）+ 号${peers.join('/')}（${regionLabel}）`);
+  } else {
+    parts.push(`当前仅有 1 个${regionLabel}槽位，开启多开并切至同服后可启用一键联动。`);
+  }
+  if (activeRooms.length > 0) {
+    const desc = activeRooms.map((r) => `号${r.hostSlotId}「${r.stageName}」`).join('、');
+    parts.push(`当前活跃本机车：${desc}`);
+  }
+  if (sessHits > 0) {
+    parts.push(`本轮已精准联动命中 ${sessHits} 场`);
+  }
+  statusEl.textContent = parts.join(' · ');
 }
 
 // Use per-slot state transitions so hotkeys and global stops also get feedback.
@@ -2391,7 +2473,9 @@ function renderState(state) {
   const raidCat = opts.raidCategory || 'auto';
   setValIfIdle('opt-raidCategory', raidCat);
   setValIfIdle('opt-raidMode', opts.raidMode || 'rescue');
+  setValIfIdle('opt-raidRelayMode', opts.raidRelayMode || 'off');
   setValIfIdle('opt-raidRescueSource', opts.raidRescueSource || 'all');
+  renderRaidRelayPanel(state, busy);
   setValIfIdle('opt-raidMaxBattles', opts.raidMaxBattles ?? 20);
   setValIfIdle('opt-raidMaxDurationMin', opts.raidMaxDurationMin ?? 0);
   setValIfIdle('opt-raidMaxConsecutiveLosses', opts.raidMaxConsecutiveLosses ?? 0);
@@ -2400,6 +2484,10 @@ function renderState(state) {
   setValIfIdle('opt-runMaxApPotions', opts.runMaxApPotions ?? 0);
   setValIfIdle('opt-runMaxBpPotions', opts.runMaxBpPotions ?? 0);
   setValIfIdle('opt-runMaxSkipTickets', opts.runMaxSkipTickets ?? 0);
+  setValIfIdle('opt-dailyMaxApPotions', opts.dailyMaxApPotions ?? 0);
+  setValIfIdle('opt-dailyMaxBpPotions', opts.dailyMaxBpPotions ?? 0);
+  setValIfIdle('opt-dailyMaxSkipTickets', opts.dailyMaxSkipTickets ?? 0);
+  renderDailyQuotaStrip(state, busy);
   renderEnhancedPanels(state);
   setValIfIdle('opt-raidHostAttr', opts.raidHostAttr ?? 0);
   setValIfIdle('opt-raidSwitchTurn', opts.raidSwitchTurn ?? 0);
@@ -3004,6 +3092,44 @@ async function launchTask(kind, events = false) {
 }
 $('btn-run-push').addEventListener('click', () => launchTask('push'));
 $('btn-run-raid').addEventListener('click', () => launchTask('raid'));
+$('btn-reset-daily-quota')?.addEventListener('click', async () => {
+  if (!latestState) return;
+  const sid = getActiveSlotFromConfig(latestState.config);
+  const res = await window.helperApi.resetDailyQuota(sid);
+  if (!res || !res.ok) showToast((res && res.error) || '清零失败', 'warn');
+  else showToast(`已清零账号 ${sid} 今日消耗配额记录`, 'success');
+});
+$('btn-run-raid-relay')?.addEventListener('click', async () => {
+  if (!latestState) return;
+  const activeSlot = getActiveSlotFromConfig(latestState.config);
+  const relay = latestState.raidRelay || {};
+  const peers = Array.isArray(relay.peerSlots) ? relay.peerSlots : [];
+  if (!peers.length) {
+    showToast('当前没有同区服副号在线，请先开启多开并将副号切到同一区服', 'warn');
+    return;
+  }
+  const regionLabel = relay.region === 'jp' ? '日服' : '台服';
+  const curRelayOpt = $('opt-raidRelayMode') ? $('opt-raidRelayMode').value : 'prefer';
+  const followerMode = curRelayOpt === 'only' ? 'only' : 'prefer';
+  const followerModeText = followerMode === 'only' ? '专蹲本机大号车（省 RP）' : '优先抢本机大号车（空闲时抢普通车）';
+  const ok = window.confirm(
+    `确认启动多开 RAID 联动开车？\n\n` +
+    `• 区服：${regionLabel}\n` +
+    `• 发车主号：账号 ${activeSlot}（自动自发 + 开启自动求援，按本号 AP/药水设置）\n` +
+    `• 联动副号：账号 ${peers.join('、')}（${followerModeText}，按各自 RP/药水设置）\n\n` +
+    `提示：建议大小号在游戏内互加好友或同公会，副号救援列表能更快刷出大号房间。`
+  );
+  if (!ok) return;
+  const res = await window.helperApi.runRaidRelay({
+    hostSlotId: activeSlot,
+    followerRelayMode: followerMode,
+  });
+  if (!res || !res.ok) {
+    showToast((res && res.error) || '联动开车启动失败', 'warn');
+  } else {
+    showToast(`已启动联动：号${res.hostSlotId}自发 + 号${(res.followerSlots || []).join('/')}跟车`, 'success');
+  }
+});
 $('btn-ev-push')?.addEventListener('click', () => launchTask('push', true));
 $('btn-ev-raid')?.addEventListener('click', () => launchTask('raid', true));
 $('btn-run-mining').addEventListener('click', () => {
@@ -4103,6 +4229,7 @@ const OPTION_PATCH_READERS = {
 
   'opt-raidCategory': () => ({ raidCategory: $('opt-raidCategory').value }),
   'opt-raidMode': () => ({ raidMode: $('opt-raidMode').value }),
+  'opt-raidRelayMode': () => ({ raidRelayMode: $('opt-raidRelayMode').value || 'off' }),
   'opt-raidRescueSource': () => ({ raidRescueSource: $('opt-raidRescueSource').value }),
   'opt-raidMaxBattles': () => ({ raidMaxBattles: Math.max(1, Math.min(200, Number($('opt-raidMaxBattles').value) || 20)) }),
   'opt-raidMaxDurationMin': () => ({ raidMaxDurationMin: Math.max(0, Math.min(720, Math.floor(Number($('opt-raidMaxDurationMin').value) || 0))) }),
@@ -4112,6 +4239,9 @@ const OPTION_PATCH_READERS = {
   'opt-runMaxApPotions': () => ({ runMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-runMaxApPotions').value) || 0))) }),
   'opt-runMaxBpPotions': () => ({ runMaxBpPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-runMaxBpPotions').value) || 0))) }),
   'opt-runMaxSkipTickets': () => ({ runMaxSkipTickets: Math.max(0, Math.min(9999, Math.floor(Number($('opt-runMaxSkipTickets').value) || 0))) }),
+  'opt-dailyMaxApPotions': () => ({ dailyMaxApPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-dailyMaxApPotions').value) || 0))) }),
+  'opt-dailyMaxBpPotions': () => ({ dailyMaxBpPotions: Math.max(0, Math.min(999, Math.floor(Number($('opt-dailyMaxBpPotions').value) || 0))) }),
+  'opt-dailyMaxSkipTickets': () => ({ dailyMaxSkipTickets: Math.max(0, Math.min(9999, Math.floor(Number($('opt-dailyMaxSkipTickets').value) || 0))) }),
   'opt-raidHostAttr': () => ({ raidHostAttr: Number($('opt-raidHostAttr').value) || 0 }),
   'opt-raidSwitchTurn': () => ({ raidSwitchTurn: Number($('opt-raidSwitchTurn').value) || 0 }),
   'opt-raidDeckStrategy': () => ({ raidDeckStrategy: $('opt-raidDeckStrategy').value }),
@@ -4182,6 +4312,7 @@ const OPTION_INPUT_IDS = [
   'opt-pushMaxApPotions',
   'opt-raidCategory',
   'opt-raidMode',
+  'opt-raidRelayMode',
   'opt-raidRescueSource',
   'opt-raidFollowGameBossFilter',
   'opt-raidMaxEntryCount',
@@ -4192,6 +4323,9 @@ const OPTION_INPUT_IDS = [
   'opt-runMaxApPotions',
   'opt-runMaxBpPotions',
   'opt-runMaxSkipTickets',
+  'opt-dailyMaxApPotions',
+  'opt-dailyMaxBpPotions',
+  'opt-dailyMaxSkipTickets',
   'opt-raidHostAttr',
   'opt-raidSwitchTurn',
   'opt-raidDeckStrategy',
@@ -4225,6 +4359,16 @@ for (const id of OPTION_INPUT_IDS) {
       showToast(el.checked ? '已开启：仅喝限时 / 活动 AP 药（常驻药已保护）' : '已允许消耗常驻 AP 药，请注意上限', el.checked ? 'success' : 'warn');
     } else if (id === 'opt-raidFollowGameBossFilter') {
       showToast(el.checked ? '已开启：跟随游戏内勾选的指定 Boss' : '已关闭：按难度/属性不限 Boss 抢车', 'info');
+    } else if (id === 'opt-raidRelayMode') {
+      const m = el.value;
+      showToast(
+        m === 'only'
+          ? '已开启：专蹲本机大号车（仅进本机同服其他槽位自发的房间）'
+          : m === 'prefer'
+            ? '已开启：优先进本机大号车（无本机车时正常抢其他救援）'
+            : '已关闭本槽位多开联动抢车',
+        m === 'off' ? 'info' : 'success'
+      );
     } else if (id === 'opt-raidUseBpPotion' || id === 'opt-raidUseApPotion' || id === 'opt-pushUseApPotion' || id === 'opt-dailyUseApPotion') {
       const limited = $(id.replace('UseApPotion', 'ApLimitedOnly').replace('UseBpPotion', 'BpLimitedOnly'))?.checked;
       showToast(!el.checked ? '已关闭自动喝药' : limited ? '已开启自动喝药（仅限活动/限时水）' : '已开启自动喝药（允许消耗常驻药）', el.checked && !limited ? 'warn' : 'info');
