@@ -63,6 +63,7 @@ function loadGemPlanPrefs() {
               name: String(r.name),
               date: String(r.date || ''),
               gems: Math.max(0, Math.round(Number(r.gems) || 0)),
+              allowExpired: Boolean(r.allowExpired),
             }))
         : [];
       return {
@@ -1115,16 +1116,20 @@ function renderEventsSection() {
     });
   }
   for (const inp of $('wiki-content').querySelectorAll('[data-ex-qty]')) {
-    inp.addEventListener('change', () => {
+    const syncQtyInput = (rerender) => {
       const exKey = getEventExchangePlanKey(inp.dataset.exQty);
       const lid = inp.dataset.listId;
       const maxQ = Math.max(1, Number(inp.max) || 99);
+      const rawStr = String(inp.value ?? '').trim();
+      const parsed = rawStr === '' ? 0 : Math.max(0, Math.min(maxQ, Math.floor(Number(rawStr) || 0)));
       if (eventExchangePlans[exKey]) {
-        eventExchangePlans[exKey].selected[lid] = Math.max(0, Math.min(maxQ, Math.floor(Number(inp.value) || 0)));
+        eventExchangePlans[exKey].selected[lid] = parsed;
         exchangePreviewSeq++;
-        renderEventsSection();
+        if (rerender) renderEventsSection();
       }
-    });
+    };
+    inp.addEventListener('input', () => syncQtyInput(false));
+    inp.addEventListener('change', () => syncQtyInput(true));
   }
   for (const btn of $('wiki-content').querySelectorAll('[data-ex-pick-high]')) {
     btn.addEventListener('click', () => {
@@ -1162,14 +1167,37 @@ function renderEventsSection() {
       const reqFp = String((wikiData && wikiData.account && wikiData.account.accountFingerprint) || '');
       const reqPlanKey = getEventExchangePlanKey(exId);
       const st = getEventExchangeState(ex);
-      const snapshotPlanContent = () => {
+      const readLiveDomExchangeState = () => {
         const live = eventExchangePlans[reqPlanKey];
-        if (!live) return '';
-        return JSON.stringify({
-          reserve: Math.max(0, Math.floor(Number(live.reserve) || 0)),
-          selected: live.selected || {},
-        });
+        if (!live) return null;
+        const selected = { ...(live.selected || {}) };
+        let reserve = Math.max(0, Math.floor(Number(live.reserve) || 0));
+        const host = $('wiki-content');
+        if (host) {
+          for (const qtyInp of host.querySelectorAll(`[data-ex-qty="${exId}"]`)) {
+            const lid = String(qtyInp.dataset.listId || '');
+            const maxQ = Math.max(1, Number(qtyInp.max) || 99);
+            const rawStr = String(qtyInp.value ?? '').trim();
+            selected[lid] = rawStr === '' ? 0 : Math.max(0, Math.min(maxQ, Math.floor(Number(rawStr) || 0)));
+          }
+          const resInp = host.querySelector(`[data-ex-for="${exId}"][data-ex-field="reserve"]`);
+          if (resInp) {
+            const rawRes = String(resInp.value ?? '').trim();
+            reserve = rawRes === '' ? 0 : Math.max(0, Math.floor(Number(rawRes) || 0));
+          }
+        }
+        return { reserve, selected };
       };
+      const snapshotPlanContent = () => {
+        const liveDom = readLiveDomExchangeState();
+        if (!liveDom) return '';
+        return JSON.stringify(liveDom);
+      };
+      const initialLiveDom = readLiveDomExchangeState();
+      if (initialLiveDom) {
+        st.reserve = initialLiveDom.reserve;
+        st.selected = { ...initialLiveDom.selected };
+      }
       const reqPlanContent = snapshotPlanContent();
       const isSameExchangeContext = () =>
         reqSlot === currentSlot &&
@@ -2263,6 +2291,17 @@ function addTargetToGemPlan(target) {
 
 function computeClientGemPlan(acc, futureEvents) {
   const nowMs = Date.now();
+  const nowDate = new Date(nowMs);
+  const todayStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const parseLocalDayStartMs = (dateStr) => {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(dateStr || '').trim());
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+    const parsed = Date.parse(String(dateStr || ''));
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+    const d = new Date(parsed);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+
   const safeGemsPerPull = Math.max(1, Math.round(Number(gemPlanPrefs.gemsPerPull) || 300));
   const dailyFixedIncome = Math.max(0, Math.round(Number(gemPlanPrefs.dailyFixedIncome ?? 150)));
   const horizonDays = Math.max(0, Math.round(Number(gemPlanPrefs.horizonDays ?? 90)));
@@ -2278,13 +2317,11 @@ function computeClientGemPlan(acc, futureEvents) {
     const key = String(e.eventId);
     const ov = overrides[key] || {};
     const defaultGems = Math.max(0, Math.round(Number(e.rewardGems) || 1000));
-    const daysUntil = e.daysUntilEstTw != null && Number.isFinite(Number(e.daysUntilEstTw))
-      ? Math.max(0, Math.round(Number(e.daysUntilEstTw)))
-      : null;
     const rawDays = e.daysUntilEstTw != null && Number.isFinite(Number(e.daysUntilEstTw))
-      ? Number(e.daysUntilEstTw)
+      ? Math.round(Number(e.daysUntilEstTw))
       : null;
-    const defaultEnabled = rawDays === null || rawDays >= -7;
+    const daysUntil = rawDays != null ? Math.max(0, rawDays) : 30;
+    const defaultEnabled = rawDays === null || rawDays >= 0;
     const enabled = ov.enabled !== undefined ? Boolean(ov.enabled) : defaultEnabled;
     const gems = ov.gems != null && Number.isFinite(Number(ov.gems)) ? Math.max(0, Math.round(Number(ov.gems))) : defaultGems;
     return {
@@ -2296,7 +2333,7 @@ function computeClientGemPlan(acc, futureEvents) {
       estDate: e.estTwDate || '',
       estTs: Number(e.estTwTs) || 0,
       rawDays,
-      daysUntil: daysUntil != null ? daysUntil : 30,
+      daysUntil,
       defaultGems,
       gems,
       enabled,
@@ -2306,14 +2343,21 @@ function computeClientGemPlan(acc, futureEvents) {
   });
 
   const customItems = (Array.isArray(gemPlanPrefs.customRewards) ? gemPlanPrefs.customRewards : []).map((r) => {
-    const ts = r.date ? Date.parse(`${String(r.date).slice(0, 10)}T00:00:00`) : 0;
-    const daysUntil = Number.isFinite(ts) && ts > 0 ? Math.max(0, Math.ceil((ts - nowMs) / 86400000)) : 0;
+    const dayMs = r.date ? parseLocalDayStartMs(r.date) : 0;
+    const rawDays = dayMs > 0 ? Math.round((dayMs - todayStartMs) / 86400000) : 0;
+    const isExpired = dayMs > 0 && rawDays < 0;
+    const allowExpired = Boolean(r.allowExpired);
+    const active = !isExpired || allowExpired;
     return {
       id: String(r.id),
       name: String(r.name),
       date: String(r.date || ''),
-      ts: Number.isFinite(ts) && ts > 0 ? ts : nowMs,
-      daysUntil,
+      ts: dayMs > 0 ? dayMs : todayStartMs,
+      rawDays,
+      daysUntil: Math.max(0, rawDays),
+      isExpired,
+      allowExpired,
+      active,
       gems: Math.max(0, Math.round(Number(r.gems) || 0)),
     };
   });
@@ -2321,7 +2365,7 @@ function computeClientGemPlan(acc, futureEvents) {
   // Horizon summary (when viewing upcoming new stones overall)
   const inHorizon = (days) => horizonDays === 0 || days <= horizonDays;
   const horizonEvents = eventItems.filter((e) => e.enabled && inHorizon(e.daysUntil));
-  const horizonCustom = customItems.filter((r) => inHorizon(r.daysUntil));
+  const horizonCustom = customItems.filter((r) => r.active && inHorizon(r.daysUntil));
   const horizonEventGems = horizonEvents.reduce((sum, e) => sum + e.gems, 0);
   const horizonCustomGems = horizonCustom.reduce((sum, r) => sum + r.gems, 0);
   const maxEnabledDays = Math.max(
@@ -2334,17 +2378,17 @@ function computeClientGemPlan(acc, futureEvents) {
   const horizonFutureTotal = horizonEventGems + horizonCustomGems + horizonDailyGems;
   const horizonGrandTotal = startingLiquid + horizonFutureTotal;
 
-  // Timeline simulation for user targets
+  // Timeline simulation for user targets (each reward is credited at most once across all targets)
   const activeRewards = [
     ...eventItems.filter((e) => e.enabled && e.gems > 0).map((e) => ({ kind: 'event', daysUntil: e.daysUntil, gems: e.gems })),
-    ...customItems.filter((r) => r.gems > 0).map((r) => ({ kind: 'custom', daysUntil: r.daysUntil, gems: r.gems })),
+    ...customItems.filter((r) => r.active && r.gems > 0).map((r) => ({ kind: 'custom', daysUntil: r.daysUntil, gems: r.gems })),
   ];
 
   const sorted = (gemPlanPrefs.targets || [])
     .filter((t) => t && t.name)
     .map((t) => {
-      const ts = t.targetDate ? Date.parse(t.targetDate + 'T00:00:00') : 0;
-      const daysUntil = Number.isFinite(ts) && ts > 0 ? Math.max(0, Math.ceil((ts - nowMs) / 86400000)) : 30;
+      const dayMs = t.targetDate ? parseLocalDayStartMs(t.targetDate) : 0;
+      const daysUntil = dayMs > 0 ? Math.max(0, Math.round((dayMs - todayStartMs) / 86400000)) : 30;
       const targetPulls = Math.max(1, Math.round(Number(t.targetPulls) || gemPlanPrefs.defaultPulls || 200));
       return {
         ...t,
@@ -2357,6 +2401,7 @@ function computeClientGemPlan(acc, futureEvents) {
 
   let running = startingLiquid;
   let prevDays = 0;
+  const claimedRewards = new Set();
   const rows = [];
   for (const t of sorted) {
     const deltaDays = Math.max(0, t.daysUntil - prevDays);
@@ -2364,9 +2409,11 @@ function computeClientGemPlan(acc, futureEvents) {
     let eventEarned = 0;
     let eventCount = 0;
     let customEarned = 0;
-    for (const rw of activeRewards) {
-      const inWin = prevDays === 0 ? rw.daysUntil <= t.daysUntil : rw.daysUntil > prevDays && rw.daysUntil <= t.daysUntil;
-      if (!inWin) continue;
+    for (let ri = 0; ri < activeRewards.length; ri++) {
+      if (claimedRewards.has(ri)) continue;
+      const rw = activeRewards[ri];
+      if (rw.daysUntil > t.daysUntil) continue;
+      claimedRewards.add(ri);
       if (rw.kind === 'event') {
         eventEarned += rw.gems;
         eventCount++;
@@ -2699,7 +2746,9 @@ function renderDualCompareSection() {
           </div>`).join('')}</div>`}
     `;
   } else {
-    const plan = computeClientGemPlan(acc, cmp.futureEvents || []);
+    const isJpTarget = dualCompareData.targetRegion === 'jp';
+    const planSourceEvents = isJpTarget ? (cmp.jpFutureEvents || []) : (cmp.futureEvents || []);
+    const plan = computeClientGemPlan(acc, planSourceEvents);
     const defaultDate = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
     const defaultRewardDate = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
     const horizonOpts = [
@@ -2725,8 +2774,8 @@ function renderDualCompareSection() {
       <div class="section-card dual-plan-box">
         <div class="dual-plan-head">
           <div>
-            <h3 style="margin:0 0 4px;">💎 未来新增神绊石规划器（账号 ${currentSlot} · ${dualCompareData.targetRegion === 'jp' ? '日服' : '国际服'}）</h3>
-            <div class="dual-unit-est">专注统计未来新增活动、固定日常与自定义福利石头（默认不计入已有剧情矿与旧任务）</div>
+            <h3 style="margin:0 0 4px;">💎 未来新增神绊石规划器（账号 ${currentSlot} · ${isJpTarget ? '日服' : '国际服'}）</h3>
+            <div class="dual-unit-est">${isJpTarget ? '按日服当前与即将开放的活动排期统计（不混入国际服未来视活动），默认不计入已有剧情矿与旧任务' : '按国际服预计实装的日服未来视活动 + 固定日常 + 自定义福利统计（默认不计入已有剧情矿与旧任务）'}</div>
           </div>
           <div class="dual-pool-stack">
             <div class="dual-pool-total">
@@ -2769,7 +2818,7 @@ function renderDualCompareSection() {
       <div class="dual-income-grid">
         <div class="dual-income-panel">
           <div class="dual-income-panel-head">
-            <h4>📅 未来新增活动石头（已选 ${plan.enabledEventCount}/${plan.eventItems.length} 场 · 窗口内 +${fmt(plan.horizonEventGems)} 石）</h4>
+            <h4>📅 ${isJpTarget ? '日服进行中/即将开放活动石头' : '国际服未来新增活动石头'}（已选 ${plan.enabledEventCount}/${plan.eventItems.length} 场 · 窗口内 +${fmt(plan.horizonEventGems)} 石）</h4>
             <div class="dual-income-ops">
               <button type="button" class="cmp-mini-btn" id="btn-plan-ev-all">全选</button>
               <button type="button" class="cmp-mini-btn" id="btn-plan-ev-none">全不选</button>
@@ -2777,7 +2826,7 @@ function renderDualCompareSection() {
             </div>
           </div>
           ${plan.eventItems.length === 0
-            ? '<div class="empty-state" style="padding:18px 8px;">暂无日服未来视先行活动，请先点击上方「一键同步双服」。</div>'
+            ? `<div class="empty-state" style="padding:18px 8px;">${isJpTarget ? '日服暂无未结束或即将开放的排期活动（可在右侧手动添加自定义未来奖励）。' : '暂无日服未来视先行活动，请先点击上方「一键同步双服」。'}</div>`
             : `<div class="dual-event-income-list">${plan.eventItems.map((ev) => `
               <div class="dual-event-income-row ${ev.enabled ? '' : 'is-unchecked'}" title="${escHtml(formatBreakdownTip(ev))}">
                 <label class="dual-event-income-main">
@@ -2811,10 +2860,13 @@ function renderDualCompareSection() {
           ${plan.customItems.length === 0
             ? '<div class="empty-state" style="padding:18px 8px;">尚未添加自定义未来奖励。可手动录入维护补偿、周年/节日福利、新主线章节或月卡石头。</div>'
             : `<div class="dual-event-income-list">${plan.customItems.map((rw) => `
-              <div class="dual-event-income-row">
+              <div class="dual-event-income-row ${rw.active ? '' : 'is-unchecked'}">
                 <div class="dual-event-income-info">
                   <div class="dual-event-income-name">${escHtml(rw.name)}</div>
-                  <div class="dual-event-income-sub"><span>预计 ${escHtml(rw.date || '近期')}（约 ${rw.daysUntil} 天后）</span></div>
+                  <div class="dual-event-income-sub">
+                    <span>${rw.isExpired ? `历史日期 ${escHtml(rw.date)}（${Math.abs(rw.rawDays)}天前）` : `预计 ${escHtml(rw.date || '今天')}${rw.daysUntil > 0 ? `（约 ${rw.daysUntil} 天后）` : '（今天）'}`}</span>
+                    ${rw.isExpired ? `<label class="dual-chk" style="font-size:11px;"><input type="checkbox" data-rw-expired="${escHtml(rw.id)}" ${rw.allowExpired ? 'checked' : ''}> ${rw.allowExpired ? '待补领（已计入）' : '已过期（未计入）'}</label>` : ''}
+                  </div>
                 </div>
                 <div class="dual-event-income-gems">
                   +<input type="number" min="0" max="500000" step="50" value="${rw.gems}" data-rw-gems="${escHtml(rw.id)}"> 石
@@ -2972,10 +3024,11 @@ function renderDualCompareSection() {
       renderDualCompareSection();
     });
   }
+  const activePlanSourceEvents = dualCompareData.targetRegion === 'jp' ? (cmp.jpFutureEvents || []) : (cmp.futureEvents || []);
   if ($('btn-plan-ev-all')) {
     $('btn-plan-ev-all').addEventListener('click', () => {
       if (!gemPlanPrefs.eventOverrides) gemPlanPrefs.eventOverrides = {};
-      for (const e of cmp.futureEvents || []) {
+      for (const e of activePlanSourceEvents) {
         const k = String(e.eventId);
         gemPlanPrefs.eventOverrides[k] = { ...(gemPlanPrefs.eventOverrides[k] || {}), enabled: true };
       }
@@ -2986,7 +3039,7 @@ function renderDualCompareSection() {
   if ($('btn-plan-ev-none')) {
     $('btn-plan-ev-none').addEventListener('click', () => {
       if (!gemPlanPrefs.eventOverrides) gemPlanPrefs.eventOverrides = {};
-      for (const e of cmp.futureEvents || []) {
+      for (const e of activePlanSourceEvents) {
         const k = String(e.eventId);
         gemPlanPrefs.eventOverrides[k] = { ...(gemPlanPrefs.eventOverrides[k] || {}), enabled: false };
       }
@@ -3022,6 +3075,17 @@ function renderDualCompareSection() {
       const rw = (gemPlanPrefs.customRewards || []).find((x) => x.id === id);
       if (rw) {
         rw.gems = Math.max(0, Math.round(Number(inp.value) || 0));
+        saveGemPlanPrefs(gemPlanPrefs);
+        renderDualCompareSection();
+      }
+    });
+  }
+  for (const chk of content.querySelectorAll('[data-rw-expired]')) {
+    chk.addEventListener('change', () => {
+      const id = chk.dataset.rwExpired;
+      const rw = (gemPlanPrefs.customRewards || []).find((x) => x.id === id);
+      if (rw) {
+        rw.allowExpired = chk.checked;
         saveGemPlanPrefs(gemPlanPrefs);
         renderDualCompareSection();
       }

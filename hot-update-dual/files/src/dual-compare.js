@@ -478,6 +478,43 @@ function computeDualServerComparison(jpSnap, twSnap, options = {}) {
     return ta - tb;
   });
 
+  // JP actual upcoming/ongoing events (for JP-region gem planner so ended JP events are never counted)
+  const jpFutureEvents = [];
+  for (const e of (jpSnap && jpSnap.events) || []) {
+    if (!e || !e.eventId) continue;
+    const isEndedOnJp =
+      (e.toTs > 0 && e.toTs < nowMs) ||
+      (e.toTs <= 0 && e.fromTs > 0 && e.fromTs + 14 * DAY_MS < nowMs) ||
+      e.status === 'ended';
+    if (isEndedOnJp) continue;
+    const jpStartTs = e.fromTs > 0 ? e.fromTs : 0;
+    const daysUntilJp = jpStartTs > 0 ? Math.max(0, Math.ceil((jpStartTs - nowMs) / DAY_MS)) : null;
+    const rewardInfo = estimateEventRewardGems(e);
+    jpFutureEvents.push({
+      eventId: e.eventId,
+      name: e.name,
+      displayName: translateName(e.name) || e.name,
+      typeLabel: e.typeLabel,
+      isRerun: Boolean(e.isRerun),
+      jpFromTs: e.fromTs,
+      jpToTs: e.toTs,
+      jpFromDate: e.fromDate || formatIsoDate(e.fromTs),
+      jpToDate: e.toDate || formatIsoDate(e.toTs),
+      estTwTs: jpStartTs,
+      estTwDate: e.fromDate ? String(e.fromDate).slice(0, 10) : formatIsoDate(jpStartTs),
+      daysUntilEstTw: daysUntilJp,
+      bannerUrl: e.bannerUrl || '',
+      rewardGems: rewardInfo.total,
+      rewardBreakdown: rewardInfo,
+      rewardEstimated: rewardInfo.estimated,
+    });
+  }
+  jpFutureEvents.sort((a, b) => {
+    const ta = a.jpFromTs || Number.MAX_SAFE_INTEGER;
+    const tb = b.jpFromTs || Number.MAX_SAFE_INTEGER;
+    return ta - tb;
+  });
+
   const allBothUnits = [...charDiff.bothReleased, ...summonDiff.bothReleased];
   const boxStats = {
     bothOwned: allBothUnits.filter((u) => u.ownershipDiff === 'both_owned').length,
@@ -509,6 +546,7 @@ function computeDualServerComparison(jpSnap, twSnap, options = {}) {
     bothUnits: allBothUnits,
     futureGachas,
     futureEvents,
+    jpFutureEvents,
   };
 }
 
@@ -603,25 +641,57 @@ function calculateGemPlan({
   const claimableReserve = includeClaimable ? Math.max(0, toNum(claimableNowGems, 0)) : 0;
   const initialPool = startingLiquid + miningReserve + claimableReserve;
 
+  const nowDate = new Date(nowMs);
+  const todayStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const parseLocalDayStartMs = (dateStr) => {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(dateStr || '').trim());
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+    const parsed = Date.parse(String(dateStr || ''));
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+    const d = new Date(parsed);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+
   const normalizedRewards = (Array.isArray(futureRewards) ? futureRewards : [])
     .filter((r) => r && toNum(r.gems, 0) > 0)
     .map((r) => {
-      const ts = toNum(r.ts, r.date ? Date.parse(`${String(r.date).slice(0, 10)}T00:00:00`) : 0);
-      const daysUntil = ts > 0 ? Math.max(0, Math.ceil((ts - nowMs) / DAY_MS)) : Math.max(0, Math.round(toNum(r.daysUntil, 0)));
+      let rawDays = 0;
+      if (r.date) {
+        const dayMs = parseLocalDayStartMs(r.date);
+        rawDays = dayMs > 0 ? Math.round((dayMs - todayStartMs) / DAY_MS) : 0;
+      } else if (toNum(r.ts, 0) > 0) {
+        const d = new Date(toNum(r.ts, 0));
+        const dayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        rawDays = Math.round((dayMs - todayStartMs) / DAY_MS);
+      } else if (r.daysUntil != null && Number.isFinite(Number(r.daysUntil))) {
+        rawDays = Math.round(Number(r.daysUntil));
+      }
+      if (rawDays < 0 && !r.allowExpired) return null;
       return {
         id: String(r.id || ''),
         name: String(r.name || ''),
         kind: String(r.kind || 'event'),
         gems: Math.max(0, Math.round(toNum(r.gems, 0))),
-        daysUntil,
+        daysUntil: Math.max(0, rawDays),
       };
-    });
+    })
+    .filter(Boolean);
 
   const sortedTargets = (Array.isArray(targets) ? targets : [])
     .filter((t) => t && t.name)
     .map((t, idx) => {
-      const targetTs = toNum(t.targetTs, t.targetDate ? Date.parse(t.targetDate) : 0);
-      const daysUntil = targetTs > 0 ? Math.max(0, Math.ceil((targetTs - nowMs) / DAY_MS)) : Math.max(0, Math.round(toNum(t.daysUntil, 0)));
+      let daysUntil = 0;
+      let targetTs = toNum(t.targetTs, 0);
+      if (targetTs > 0) {
+        daysUntil = Math.max(0, Math.ceil((targetTs - nowMs) / DAY_MS));
+      } else if (t.targetDate) {
+        const dayMs = parseLocalDayStartMs(t.targetDate);
+        targetTs = dayMs;
+        daysUntil = dayMs > 0 ? Math.max(0, Math.round((dayMs - todayStartMs) / DAY_MS)) : 0;
+      } else {
+        daysUntil = Math.max(0, Math.round(toNum(t.daysUntil, 0)));
+        targetTs = nowMs + daysUntil * DAY_MS;
+      }
       const targetPulls = Math.max(1, Math.round(toNum(t.targetPulls, 200)));
       const costGems = t.costGems != null ? Math.max(0, Math.round(toNum(t.costGems, 0))) : targetPulls * safeGemsPerPull;
       return {
@@ -638,6 +708,7 @@ function calculateGemPlan({
 
   let runningBalance = initialPool;
   let prevDays = 0;
+  const claimedRewards = new Set();
   const results = [];
 
   for (const t of sortedTargets) {
@@ -646,11 +717,11 @@ function calculateGemPlan({
     let eventEarnedInWindow = 0;
     let eventCountInWindow = 0;
     let bonusEarnedInWindow = 0;
-    for (const rw of normalizedRewards) {
-      const inWindow = prevDays === 0
-        ? rw.daysUntil <= t.daysUntil
-        : rw.daysUntil > prevDays && rw.daysUntil <= t.daysUntil;
-      if (!inWindow) continue;
+    for (let ri = 0; ri < normalizedRewards.length; ri++) {
+      if (claimedRewards.has(ri)) continue;
+      const rw = normalizedRewards[ri];
+      if (rw.daysUntil > t.daysUntil) continue;
+      claimedRewards.add(ri);
       if (rw.kind === 'event') {
         eventEarnedInWindow += rw.gems;
         eventCountInWindow++;

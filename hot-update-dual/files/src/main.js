@@ -4657,14 +4657,29 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         `window.__CS_HELPER__.pushNextQuestStep(${JSON.stringify(stepOpts)}, ${JSON.stringify(budgetState)})`
       );
 
-      if (step && (step.apPotionsUsed || 0) > 0) {
-        budgetState.apPotionsUsed += step.apPotionsUsed || 0;
-        const c = pushBudget.consume('apPotions', step.apPotionsUsed, modeLabel);
-        const itemsText =
-          step.potionItems && step.potionItems.length > 0
-            ? step.potionItems.join('、')
-            : `AP×${step.apPotionsUsed}`;
-        addLog('info', `🧪 自动补充体力：${itemsText}`, slotId);
+      const pushKeepPending = Boolean(
+        pushBudget.hasAnyDailyCap &&
+        step &&
+        step.action === 'unconfirmed' &&
+        step.submittedUnknown === true
+      );
+      if ((step && (step.apPotionsUsed || 0) > 0) || pushKeepPending) {
+        budgetState.apPotionsUsed += (step && step.apPotionsUsed) || 0;
+        const c = pushBudget.commitStep(
+          { apPotions: (step && step.apPotionsUsed) || 0 },
+          {
+            note: modeLabel,
+            keepPending: pushKeepPending,
+            pendingReason: pushKeepPending ? ((step && step.summary) || `${modeLabel}补药回执未确认，已锁定每日配额待核对`) : '',
+          }
+        );
+        if (step && (step.apPotionsUsed || 0) > 0) {
+          const itemsText =
+            step.potionItems && step.potionItems.length > 0
+              ? step.potionItems.join('、')
+              : `AP×${step.apPotionsUsed}`;
+          addLog('info', `🧪 自动补充体力：${itemsText}`, slotId);
+        }
         if (c && c.persisted === false) {
           addLog('error', '🛑 每日账本落盘失败，已中止后续推图补药', slotId);
           break;
@@ -4674,6 +4689,12 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           addLog('error', '🛑 每日账本状态更新失败，已中止后续推图', slotId);
           break;
         }
+      }
+
+      if (step && step.action === 'unconfirmed') {
+        pauseSlotGuard(slotId, step.summary || `${modeLabel}回执未确认，请核对库存后再继续`);
+        addLog('warn', `⚠️ ${step.summary || `${modeLabel}补药回执未确认，已停止`}`, slotId);
+        break;
       }
 
       if (!step || step.action === 'complete') {
@@ -4958,14 +4979,24 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       }
 
       let raidLedgerOk = true;
-      if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0) {
+      const raidKeepPending = Boolean(
+        runBudget.hasAnyDailyCap &&
+        step &&
+        step.action === 'unconfirmed' &&
+        step.submittedUnknown === true
+      );
+      if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0 || raidKeepPending) {
         budgetState.bpPotionsUsed += step.bpPotionsUsed || 0;
         budgetState.apPotionsUsed += step.apPotionsUsed || 0;
         sessionRep.rpPotions = baseRpPotions + budgetState.bpPotionsUsed;
         sessionRep.apPotions = baseApPotions + budgetState.apPotionsUsed;
         const c = runBudget.commitStep(
           { apPotions: step.apPotionsUsed || 0, bpPotions: step.bpPotionsUsed || 0 },
-          { note: catLabel }
+          {
+            note: catLabel,
+            keepPending: raidKeepPending,
+            pendingReason: raidKeepPending ? ((step && step.summary) || `${catLabel}补药回执未确认，已锁定每日配额待核对`) : '',
+          }
         );
         if (!c.persisted) raidLedgerOk = false;
         if (step.potionItems && step.potionItems.length > 0) {
@@ -4977,6 +5008,12 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       if (!raidLedgerOk) {
         sessionRep.stopReason = '每日账本保存失败';
         addLog('error', '🛑 每日账本落盘失败，已中止后续 RAID 补药循环', slotId);
+        break;
+      }
+      if (step && step.action === 'unconfirmed') {
+        sessionRep.stopReason = step.summary || '补药回执未确认';
+        pauseSlotGuard(slotId, step.summary || `${catLabel}补药回执未确认，请核对库存后再继续`);
+        addLog('warn', `⚠️ ${step.summary || `${catLabel}补药回执未确认，已停止`}`, slotId);
         break;
       }
 
@@ -8065,7 +8102,7 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
         {
           note: '武器碎片扫荡',
           keepPending: keepUnconfirmed,
-          pendingReason: keepUnconfirmed ? '武器碎片扫荡回执未确认（已提交扫荡但结果未知），已锁定每日配额待核对' : '',
+          pendingReason: keepUnconfirmed ? ((res && res.summary) || '武器碎片扫荡或补药回执未确认，已锁定每日配额待核对') : '',
         }
       );
       await pollSingleSlotState(target);

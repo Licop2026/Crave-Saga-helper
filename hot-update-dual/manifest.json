@@ -1,17 +1,18 @@
 {
   "region": "dual",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T05:48:17.139Z",
+  "publishedAt": "2026-12-29T09:07:56.504Z",
   "notes": [
-    "修复双服未来视角色与神器头像及属性标签不显示的问题",
-    "双服未来视与百科中的台服文案统一改为国际服并修复旗帜显示",
-    "攒石规划器升级为未来新增活动与奖励统计（自动提取日服活动石头并支持勾选与自定义未来奖励）"
+    "修复补药后库存/AP延迟同步导致每日限额超限的问题（覆盖专武/日常/推图/RAID）",
+    "修复活动交换所修改兑换数量未失焦时旧预览仍可能提交旧数量的问题",
+    "修复攒石规划器同日奖励重复计入、日服混入国际服未来活动及过期自定义奖励仍计入的问题",
+    "欧特房间支持按会员/活动每日喂食上限循环喂满（如会员每日自动喂2次）"
   ],
   "files": {
     "package.json": {
-      "sha256": "b1d18d8591f938bc9744d5b3da8911e55cbb6623ecb21e20c31e4a1bc1128902",
+      "sha256": "8f04f2cdb1247c9157c11006b8c10f8605cd04e9d85baeb5d3dec69c56ad81a9",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -23,12 +24,12 @@
       "size": 16313
     },
     "src/dual-compare.js": {
-      "sha256": "eff22652bb15fe6d8ac4bcc5b59ca3d40868909b51a01bd8dc59f53b48f46dbe",
-      "size": 27854
+      "sha256": "0ec39f6f30a8f1f12cd46d8360fbafd45f793372a2b3b80de2c6811dd8fe0a33",
+      "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "0f3826198ecfa26a92d7f4e32b1e5c78b8a6ccb4dce476324b5a2df6b31e8130",
-      "size": 781561
+      "sha256": "f4c4c5e0b7f740346d5b76347f22d20db3b166e9644d55e4b75f69f688216ab9",
+      "size": 787580
     },
     "src/i18n-dict.js": {
       "sha256": "744983538efeb88d2f372de53683990203c635771eb525dd06217fd3d38cf4af",
@@ -39,8 +40,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "3c300f807ddd0b5979cb38da2f650da0774acaba1d382c061156f2b56cb4b0d9",
-      "size": 368386
+      "sha256": "e9a0965f942a3757c6507b71b84f3db861d6b42143ddd52de1e6e9174f74c60f",
+      "size": 370016
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -95,8 +96,8 @@
       "size": 8994
     },
     "src/renderer/wiki.js": {
-      "sha256": "eb52732456edbd722b9cba92115c0b235b9c599a53cf0902eb3d95931e536447",
-      "size": 208985
+      "sha256": "cdfb887a17d23d6e1d89706e534035d7956883a2b21a7f7426dc16ea7c5e3e05",
+      "size": 212661
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
