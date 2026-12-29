@@ -523,6 +523,8 @@
     const helper = getHelper();
     const startedAt = Date.now();
     const maxBattleMs = 12 * 60 * 1000;
+    const maxLoadingStuckMs = 45 * 1000;
+    let loadingStuckSince = 0;
     let lastReportTurn = 0;
     let lastPollErrAt = 0;
 
@@ -552,6 +554,9 @@
       if (poll.state === 'fatal_title' || poll.state === 'desync_title' || poll.state === 'disconnected') {
         return { outcome: 'fatal_title', reason: poll.reason || '游戏连接中断或已返回标题画面' };
       }
+      if (poll.state === 'unconfirmed_result') {
+        return { outcome: 'unconfirmed_result', reason: poll.reason || '战斗结算状态无法确认' };
+      }
       if (poll.state === 'win') return { outcome: 'win' };
       if (poll.state === 'lose') return { outcome: 'lose' };
       if (poll.state === 'suspended_wipe') return { outcome: 'suspended_wipe', turn: poll.turn };
@@ -560,6 +565,17 @@
       }
       if (poll.state === 'not_in_battle' && Date.now() - startedAt > 6000) {
         return { outcome: 'not_in_battle' };
+      }
+      if (poll.state === 'loading_battle' || poll.state === 'loading' || poll.state === 'transitioning') {
+        if (!loadingStuckSince) loadingStuckSince = Date.now();
+        if (Date.now() - loadingStuckSince >= maxLoadingStuckMs) {
+          return {
+            outcome: 'stuck',
+            reason: `关卡「${stageName}」战斗加载超过 45 秒仍未就绪（状态：${poll.state}），已安全停止并保留现场`,
+          };
+        }
+      } else {
+        loadingStuckSince = 0;
       }
       if (poll.state === 'settling') {
         running.progressText = `${stageName} · 结算退出中…`;
@@ -1118,6 +1134,9 @@
       if (enterRes && enterRes.entered) {
         addLog('success', '已自动从标题画面进入游戏主页');
       }
+      const initialAcct = getAccountContext(helper);
+      const boundAccountKey = String(rawOpts.expectedAccountKey || '').trim() || initialAcct.expectedAccountKey;
+      assertExpectedAccount(helper, boundAccountKey, '自动推图/连刷');
 
       addLog('info', `开始自动推图：${modeLabel}（最多 ${maxStages} 战，自动跳过关联剧情）…`);
       let gemSnap = captureGemSnapshot(helper);
@@ -1127,6 +1146,7 @@
           addLog('warn', `已按请求停止推图（已通关 ${stagesCleared} 关，读完 ${storiesRead} 篇剧情）`);
           break;
         }
+        assertExpectedAccount(helper, boundAccountKey, '自动推图/连刷');
 
         running.progressText = `检索下一处未通关节点 (${stagesCleared}/${maxStages})…`;
         pushRunning();
@@ -1150,6 +1170,12 @@
           postToast('error', reason);
           break;
         }
+        if (step.action === 'unconfirmed') {
+          const reason = step.summary || '补药或操作回执未确认，已安全停止推图，请在游戏内核对';
+          addLog('warn', reason);
+          postToast('warn', reason);
+          break;
+        }
         if (step.action === 'blocked') {
           addLog('warn', step.summary || '推图条件不足，已停止');
           break;
@@ -1170,7 +1196,12 @@
           }
           addLog('info', `[${stagesCleared + 1}/${maxStages}] 出击「${step.stageName}」`);
 
-          const battleOutcome = await waitForActiveBattle(step.stageName, 'QUEST_TOP', {});
+          // Event quests must exit to HOME (matching desktop v2.0.2) to avoid QUEST_TOP black screen while event data is active
+          const exitRoot = step.isEvent ? 'HOME' : 'QUEST_TOP';
+          const battleOutcome = await waitForActiveBattle(step.stageName, exitRoot, {
+            expectedStageId: step.stageId || 0,
+            questPollId: step.battlePollId || undefined,
+          });
           pushSnapshot();
           if (checkGemCircuitBreaker(helper, gemSnap, `推图「${step.stageName}」`)) break;
           gemSnap = captureGemSnapshot(helper) || gemSnap;
@@ -1178,6 +1209,18 @@
           if (battleOutcome.outcome === 'fatal_title') {
             addLog('error', `自动推图异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
             postToast('error', battleOutcome.reason || '游戏已返回标题画面，已安全停止');
+            break;
+          }
+          if (battleOutcome.outcome === 'unconfirmed_result') {
+            const msg = battleOutcome.reason || `关卡「${step.stageName}」结算状态异常，未计入通关，已安全停止`;
+            addLog('warn', msg);
+            postToast('warn', msg);
+            break;
+          }
+          if (battleOutcome.outcome === 'stuck') {
+            const msg = battleOutcome.reason || `关卡「${step.stageName}」加载卡死，已安全停止`;
+            addLog('error', msg);
+            postToast('error', msg);
             break;
           }
           if (battleOutcome.outcome === 'stopped') {
