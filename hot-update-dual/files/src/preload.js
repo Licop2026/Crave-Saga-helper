@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('helperApi', {
   scanFavoriteStages: (slotId) => ipcRenderer.invoke('helper:scan-favorite-stages', slotId),
   skipFavoriteStages: (payload, slotId) => ipcRenderer.invoke('helper:skip-favorite-stages', payload, slotId),
   openPartyStatus: () => ipcRenderer.invoke('helper:open-party-status'),
+  openSmartDeck: () => ipcRenderer.invoke('helper:open-smart-deck'),
   setPartyStatusOnTop: (onTop) => ipcRenderer.invoke('helper:set-party-status-ontop', onTop),
   toggleCnPatch: () => ipcRenderer.invoke('helper:toggle-cn-patch'),
   clearI18nCache: () => ipcRenderer.invoke('helper:clear-i18n-cache'),

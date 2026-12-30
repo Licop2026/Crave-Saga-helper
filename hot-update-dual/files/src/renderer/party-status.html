@@ -266,6 +266,12 @@
     .stat-cell.spd {
       background: var(--spd-bg);
     }
+    .stat-cell.crit {
+      background: rgba(251, 191, 36, 0.11);
+    }
+    html[data-theme="light"] .stat-cell.crit {
+      background: rgba(217, 119, 6, 0.08);
+    }
     .stat-k {
       font-size: 10.5px;
       color: var(--muted);
@@ -280,6 +286,10 @@
     .stat-cell.spd .stat-k,
     .stat-cell.spd .stat-v {
       color: var(--spd-text);
+    }
+    .stat-cell.crit .stat-k,
+    .stat-cell.crit .stat-v {
+      color: var(--gold);
     }
     .empty-msg {
       text-align: center;

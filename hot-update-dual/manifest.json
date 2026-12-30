@@ -1,17 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-30T04:50:52.586Z",
+  "publishedAt": "2026-12-30T06:40:24.750Z",
   "notes": [
-    "重点修复活动 4 倍连战连续多场后黑屏问题：退出战斗结算改走游戏原生 BattleEndResult._transitionRoot，确保战斗回调、Spine 骨架与 ResourceUtils.autoReleaseResourceCache 资源缓存完整释放",
-    "修复收藏副本扫荡的共享门票实时扣减、剩余次数为 0 拦截、全类型失败回执（含字符串 errorCode）识别与异常部分记账，并修复无限池活动 RAID 自开编队/类别覆盖问题",
-    "修复百科武器图鉴 weaponType2 报错、修正 3=特殊剑 / 4=武具映射并新增武器种类筛选，同时修复队伍属性排速面板数值虚高问题"
+    "全新实装「智能配队与排轴模拟工作台（配队台）」：支持从当前游戏编队导入只读原队基准、多草稿沙盒模拟、双语技能乘区/多段/单段上限解析、武器流与神绊流对比、速度排轴建议及一键备份后原子写入游戏",
+    "「队伍属性监控（排速）」新增暴击率显示与明细提示（区分战斗实时与含武器/词条/被动面板），并补齐魂友等级标签",
+    "同步修复配队台窗口区服标签、主题一致、账号身份防串写校验与桥接版本自动热注入"
   ],
   "files": {
     "package.json": {
-      "sha256": "00414b44e4e8e551ce9bbbcb4b30e918e6a1c527ace003726aea42852516ef90",
+      "sha256": "27541080a20d86583482cc62205f5c38128ba47869452edd32b4feff5f86a089",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -27,8 +27,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "61f3d920245999f716f7ca88e1fae61952c84e8e28c5075a8beeba81c286a840",
-      "size": 824023
+      "sha256": "257d8142735eedc6dc7694a3d80bb39af6ac495ea1f3208e03c212399b8f844a",
+      "size": 871272
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -39,16 +39,16 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "a8bd715c4700c9d860912439cc2cbf2e53478e8e705af76889cd875643305644",
-      "size": 383712
+      "sha256": "363cec79103146d8cc2f973d66f235deff12d4c91862eccacdb46875942e35ea",
+      "size": 393703
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "da8f0d8ab8dd271e91db0707e474e2c8995e5f95c89b37fb17a7943307663193",
-      "size": 9076
+      "sha256": "f28e241fc6abd1f4e77a412c7db67c3f25d1fd1268b8d20ba12cc31ec97429e9",
+      "size": 9145
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -59,12 +59,12 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "a6cbdd5948849a43e9e579d5cf06c21b0b92232828486fc7c6203860c58cc3e9",
-      "size": 226172
+      "sha256": "6c044eb7d86335c6338aa3f6ef1cdfc65f0aed5d9a918307b00fd7d7be652a96",
+      "size": 226610
     },
     "src/renderer/index.html": {
-      "sha256": "ce43ec5033ebb46c2941af728477fba6860f65004b98ac1ee23a3f4a306537d1",
-      "size": 131915
+      "sha256": "5b517a83df947900e1219da06592edf6f4d0673f2bca5034e3d77843583e9aac",
+      "size": 132658
     },
     "src/renderer/logs.html": {
       "sha256": "f649f43b98cb4b8cd1a274031149fc7f7bd701bd1aab4a1ecc2fe6fb5f3203fe",
@@ -75,12 +75,24 @@
       "size": 4619
     },
     "src/renderer/party-status.html": {
-      "sha256": "0363fe678e88bac847ad1c6f26743682f2048c2fea751af84ec141d917e1f13e",
-      "size": 8661
+      "sha256": "c84d0514b2c92e75b041937d3315905641d2cf722ef06d24b81e96dc4804128f",
+      "size": 8920
     },
     "src/renderer/party-status.js": {
-      "sha256": "2f04e8e3e0a97ec5e7eb395db1c8d2d9cb96ad89a1a9cabc3c784e74ac760870",
-      "size": 10428
+      "sha256": "5cd9ca6e864c1d4e3145f4230ae0af7ca0d3e34dcb9645266f4e64016412f5fc",
+      "size": 11043
+    },
+    "src/renderer/smart-deck.css": {
+      "sha256": "e4735e74089dfc3eea39bbdf091418716dc2c5bd478cef7f994c1c1a9eb0daa8",
+      "size": 17983
+    },
+    "src/renderer/smart-deck.html": {
+      "sha256": "9b91164c81b43633e77a0ceb13fc18840bd00add218f2cd6d08cb5584aba1f35",
+      "size": 11190
+    },
+    "src/renderer/smart-deck.js": {
+      "sha256": "6ce150107a705a5c8c3cd4e4f9163f773532c241f212689641ff0aeed0da8868",
+      "size": 60692
     },
     "src/renderer/styles.css": {
       "sha256": "c061f2383d96b44fb10ba0f1e6bf479d1b98e345d7c5b14a5cc0c2c7c9a0924a",
@@ -105,6 +117,14 @@
     "src/safety-guard.js": {
       "sha256": "694dc53ffe9d890b9b5ef39880c1b17aa574a605808180bc3230dde6e229e072",
       "size": 13773
+    },
+    "src/smart-deck-engine.js": {
+      "sha256": "16f5587b34ec3f6c007b25c88dabb44c353777c98eb9c622e929c8cbec65fdd8",
+      "size": 120121
+    },
+    "src/smart-deck-preload.js": {
+      "sha256": "246f0454a7fb28ca0137190a6bb4dc34d0752359f49e3610ba5952772bf066e3",
+      "size": 1164
     },
     "src/updater.js": {
       "sha256": "b86f601bf155cc79e9b5776647cc8227726dd5febd5b3fbc6152687f317957b4",

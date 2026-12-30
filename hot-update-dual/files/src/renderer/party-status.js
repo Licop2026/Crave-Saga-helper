@@ -160,6 +160,12 @@ function renderStatus(res) {
       attrEl.textContent = m.attr;
       nameWrap.append(attrEl);
     }
+    if (m.level) {
+      const lvEl = document.createElement('span');
+      lvEl.className = 'char-attr';
+      lvEl.textContent = `Lv.${m.level}`;
+      nameWrap.append(lvEl);
+    }
 
     const rankEl = document.createElement('span');
     rankEl.className = 'rank-chip';
@@ -168,21 +174,29 @@ function renderStatus(res) {
     head.append(pos, img, nameWrap, rankEl);
 
     const st = m.stats || {};
+    const critDetail = m.critDetail || null;
+    const critVal = critDetail && Number.isFinite(Number(critDetail.total))
+      ? Number(critDetail.total)
+      : (Number.isFinite(Number(st.crit)) ? Number(st.crit) : null);
+    const critText = critVal !== null ? `${Number.isInteger(critVal) ? critVal : critVal.toFixed(1)}%` : '--';
+    const critTip = (critDetail && critDetail.tooltip) || (critVal !== null ? `暴击率 ${critText}` : '');
+
     const grid = document.createElement('div');
     grid.className = 'stat-grid';
     const cells = [
-      ['HP', formatNum(st.hp), false],
-      ['ATK', formatNum(st.atk), false],
-      ['MATK', formatNum(st.matk), false],
-      ['DEF', formatNum(st.def), false],
-      ['MDEF', formatNum(st.mdef), false],
-      ['SPD', formatNum(st.spd), true],
-      ['MIND', formatNum(st.mind), false],
-      ['LV / 武', m.level ? `Lv.${m.level}${m.equipCount ? ` · 武${m.equipCount}` : ''}` : '--', false],
+      ['HP', formatNum(st.hp), '', ''],
+      ['ATK', formatNum(st.atk), '', ''],
+      ['MATK', formatNum(st.matk), '', ''],
+      ['DEF', formatNum(st.def), '', ''],
+      ['MDEF', formatNum(st.mdef), '', ''],
+      ['SPD', formatNum(st.spd), 'spd', ''],
+      ['MIND', formatNum(st.mind), '', ''],
+      ['暴击率', critText, 'crit', critTip],
     ];
-    for (const [k, v, isSpd] of cells) {
+    for (const [k, v, cls, tip] of cells) {
       const cell = document.createElement('div');
-      cell.className = isSpd ? 'stat-cell spd' : 'stat-cell';
+      cell.className = cls ? `stat-cell ${cls}` : 'stat-cell';
+      if (tip) cell.title = tip;
       const kEl = document.createElement('span');
       kEl.className = 'stat-k';
       kEl.textContent = k;

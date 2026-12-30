@@ -27,6 +27,13 @@ const reconnect = require('./reconnect');
 const { classifyFault, createRunBudget, buildActionPreview } = require('./safety-guard');
 const { evaluateRingBatch, computeBatchOvershoot, compareRingAbilities } = require('./ring-matcher');
 const {
+  recommendSmartDecks,
+  evaluateCustomDeck,
+  simulateBossBattle,
+  compareDraftMetrics,
+  suggestSpeedFixes,
+} = require('./smart-deck-engine');
+const {
   buildRegionalSnapshot,
   computeDualServerComparison,
   estimateDailyGemIncome,
@@ -88,6 +95,17 @@ const ALLOWED_EXTERNAL_LINK_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|cra
 const IPC_PAGE_ALLOWLIST = {
   'logs.html': new Set(['helper:get-state', 'helper:clear-logs']),
   'party-status.html': new Set(['helper:get-state', 'helper:get-party-status', 'helper:set-party-status-ontop']),
+  'smart-deck.html': new Set([
+    'smart-deck:get-meta',
+    'smart-deck:load-roster',
+    'smart-deck:recommend',
+    'smart-deck:evaluate-custom',
+    'smart-deck:compare-draft',
+    'smart-deck:suggest-speed',
+    'smart-deck:simulate-boss',
+    'smart-deck:apply-plan',
+    'wiki:get-icon',
+  ]),
 };
 
 function isTrustedLocalIpcEvent(event, channel = '') {
@@ -426,6 +444,8 @@ function makeEmptyRunningState() {
 
 let mainWindow = null;
 let wikiWindow = null;
+let smartDeckWindow = null;
+const smartDeckRosterCache = new Map();
 let logWindow = null;
 let partyStatusWindow = null;
 let config = null;
@@ -2383,6 +2403,7 @@ function resetSlotModuleCaches(slotId) {
   ctx.scoreAttackOverview = null;
   ctx.weaponQuestOverview = null;
   ctx.wikiAssetOrigin = '';
+  smartDeckRosterCache.delete(String(slotId));
   ctx.powerSaverAppliedFrame = null;
   ctx.powerSaverAppliedUrl = '';
   ctx.powerSaverAppliedState = null;
@@ -3134,7 +3155,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.fav6")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.sd1")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -3171,7 +3192,7 @@ async function applyPowerSaverToSlot(slotId, force = false) {
   return false;
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|reclaimIdleMemory|getPartyStatus|getRepeatableQuestStages|getFavoriteQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|reclaimIdleMemory|getPartyStatus|getRepeatableQuestStages|getFavoriteQuestStages|collectSmartDeckRoster|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -8763,6 +8784,261 @@ function openWikiWindow() {
 
 ipcMain.handle('helper:open-wiki', () => {
   return openWikiWindow();
+});
+
+function openSmartDeckWindow() {
+  if (smartDeckWindow && !smartDeckWindow.isDestroyed()) {
+    if (smartDeckWindow.isMinimized()) smartDeckWindow.restore();
+    smartDeckWindow.focus();
+    return true;
+  }
+  const isMac = process.platform === 'darwin';
+  const isLight = !config || config.theme !== 'dark';
+  const bg = isLight ? '#f3f6fb' : '#0f141e';
+  const runtimeInfo = getRuntimeInfo();
+  const localIconPath = path.join(__dirname, '..', 'assets', 'icon.png');
+  const bundledIconPath = path.join(runtimeInfo.bundledAppDir, 'assets', 'icon.png');
+  const iconPath = fs.existsSync(localIconPath) ? localIconPath : bundledIconPath;
+  const winOpts = {
+    width: 1180,
+    height: 760,
+    minWidth: 920,
+    minHeight: 600,
+    title: '智能配队与排轴工作台 · 神绊双服助手',
+    backgroundColor: bg,
+    webPreferences: {
+      preload: path.join(__dirname, 'smart-deck-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  };
+  if (fs.existsSync(iconPath)) {
+    winOpts.icon = iconPath;
+  }
+  if (!isMac) {
+    winOpts.autoHideMenuBar = true;
+  }
+  smartDeckWindow = new BrowserWindow(winOpts);
+  if (!isMac) {
+    smartDeckWindow.setMenuBarVisibility(false);
+  }
+  smartDeckWindow.loadFile(path.join(__dirname, 'renderer', 'smart-deck.html'));
+  smartDeckWindow.on('closed', () => {
+    smartDeckWindow = null;
+    smartDeckRosterCache.clear();
+  });
+  return true;
+}
+
+ipcMain.handle('helper:open-smart-deck', () => {
+  return openSmartDeckWindow();
+});
+
+ipcMain.handle('smart-deck:get-meta', () => {
+  const count = getSlotCount();
+  const list = [];
+  for (let i = 1; i <= count; i++) {
+    const s = slots[i];
+    if (s && s.view && !s.view.webContents.isDestroyed()) {
+      const rg = getSlotRegion(i);
+      const regionName = rg === 'jp' ? '日服' : (rg === 'tw' ? '台服' : String(rg || ''));
+      list.push({
+        slotId: String(i),
+        label: `窗口 ${i}${regionName ? `（${regionName}）` : ''}`,
+      });
+    }
+  }
+  return {
+    theme: !config || config.theme !== 'dark' ? 'light' : 'dark',
+    activeSlotId: String(normalizeSlotId(config && config.activeSlot)),
+    slots: list,
+  };
+});
+
+async function fetchAndCacheSmartDeckRoster(target, deckId = 0, eventId = 0) {
+  const roster = await execInEngine(
+    target,
+    `window.__CS_HELPER__.collectSmartDeckRoster(${JSON.stringify({ deckId: Number(deckId || 0), eventId: Number(eventId || 0) })})`
+  );
+  if (!roster || typeof roster !== 'object') {
+    throw new Error('未能读取账号阵容，请确认已进入游戏主页');
+  }
+  if (roster.assetHostUrl) {
+    try {
+      slots[target].wikiAssetOrigin = new URL(roster.assetHostUrl).origin;
+    } catch {}
+  }
+  const rg = getSlotRegion(target);
+  const rawIdent = roster.accountIdentity && typeof roster.accountIdentity === 'object' ? roster.accountIdentity : {};
+  const fp = typeof rawIdent.accountFingerprint === 'string' ? rawIdent.accountFingerprint.trim() : '';
+  roster.accountIdentity = {
+    ...rawIdent,
+    region: rg,
+    accountKey: fp ? `${rg}:${fp}` : '',
+  };
+  const dict = getMergedExactDict();
+  const trName = (raw) => {
+    const k = String(raw || '').trim();
+    if (!k) return '';
+    if (Object.hasOwn(dict, k)) return dict[k];
+    const norm = k.normalize('NFKC').replace(/\s+/g, ' ');
+    if (Object.hasOwn(dict, norm)) return dict[norm];
+    return '';
+  };
+  for (const c of roster.characters || []) {
+    c.zhName = trName(c.name) || '';
+  }
+  for (const s of roster.summons || []) {
+    s.zhName = trName(s.name) || '';
+  }
+  for (const e of roster.equipments || []) {
+    e.zhName = trName(e.name) || '';
+  }
+  smartDeckRosterCache.set(String(target), roster);
+  return roster;
+}
+
+ipcMain.handle('smart-deck:load-roster', async (_event, slotId, deckId, eventId) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const roster = await fetchAndCacheSmartDeckRoster(target, deckId, eventId);
+    const charCatalog = (roster.characters || [])
+      .slice()
+      .sort((a, b) => b.rarity - a.rarity || (b.isLimited ? 1 : 0) - (a.isLimited ? 1 : 0) || b.level - a.level || b.characterId - a.characterId)
+      .map((c) => ({
+        characterId: c.characterId,
+        name: c.zhName || c.name,
+        rawName: c.name,
+        attr: c.attr,
+        rarity: c.rarity,
+        level: c.level,
+        isLimited: c.isLimited,
+      }));
+    const summonCatalog = (roster.summons || [])
+      .slice()
+      .sort((a, b) => b.rarity - a.rarity || (b.isLimited ? 1 : 0) - (a.isLimited ? 1 : 0) || b.level - a.level || b.summonId - a.summonId)
+      .map((s) => ({
+        summonId: s.summonId,
+        name: s.zhName || s.name,
+        rawName: s.name,
+        attr: s.attr,
+        rarity: s.rarity,
+        level: s.level,
+        isLimited: s.isLimited,
+      }));
+    const equipCatalog = (roster.equipments || [])
+      .slice()
+      .sort((a, b) => b.rarity - a.rarity || (b.stats ? b.stats.spd : 0) - (a.stats ? a.stats.spd : 0) || (b.stats ? b.stats.total : 0) - (a.stats ? a.stats.total : 0))
+      .map((e) => ({
+        equipmentCd: e.equipmentCd,
+        equipmentId: e.equipmentId,
+        name: e.zhName || e.name,
+        attr: e.attr,
+        rarity: e.rarity,
+        atk: e.stats ? e.stats.atk : 0,
+        matk: e.stats ? e.stats.matk : 0,
+        spd: e.stats ? e.stats.spd : 0,
+      }));
+    return {
+      ok: true,
+      syncedAt: Date.now(),
+      accountIdentity: roster.accountIdentity || null,
+      openEvents: roster.openEvents || [],
+      selectedEventId: Number(roster.selectedEventId || 0),
+      decks: roster.decks || [],
+      currentDeck: roster.currentDeck || null,
+      charCatalog,
+      summonCatalog,
+      equipCatalog,
+      counts: {
+        characters: (roster.characters || []).length,
+        summons: (roster.summons || []).length,
+        equipments: (roster.equipments || []).length,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:compare-draft', async (_event, slotId, draftSelection, baselineSelection, options) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const roster = smartDeckRosterCache.get(String(target));
+    if (!roster) throw new Error('尚未同步账号阵容，请先同步');
+    const metrics = compareDraftMetrics(roster, draftSelection || {}, baselineSelection || null, options || {});
+    return { ok: true, metrics };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:suggest-speed', async (_event, slotId, plan, lockedEquipCds) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const roster = smartDeckRosterCache.get(String(target));
+    if (!roster) throw new Error('尚未同步账号阵容');
+    const suggestions = suggestSpeedFixes(roster, plan || {}, lockedEquipCds || []);
+    return { ok: true, suggestions };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:recommend', async (_event, slotId, options) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    let roster = smartDeckRosterCache.get(String(target));
+    if (!roster) {
+      roster = await fetchAndCacheSmartDeckRoster(target, Number((options && options.deckId) || 0), Number((options && options.eventId) || 0));
+    }
+    const reqDeckId = Number((options && options.deckId) || 0);
+    const activeRoster = reqDeckId && Array.isArray(roster.decks)
+      ? { ...roster, currentDeck: roster.decks.find((d) => d && d.deckId === reqDeckId) || roster.currentDeck }
+      : roster;
+    const result = recommendSmartDecks(activeRoster, options || {});
+    return { ok: true, result };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:evaluate-custom', async (_event, slotId, customSelection, options) => {
+  const target = normalizeSlotId(slotId);
+  try {
+    const roster = smartDeckRosterCache.get(String(target));
+    if (!roster) throw new Error('尚未同步账号阵容，请先点击「同步账号阵容」');
+    const plan = evaluateCustomDeck(roster, customSelection || {}, options || {});
+    return { ok: true, plan };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:simulate-boss', async (_event, plan, bossConfig) => {
+  try {
+    const simulation = simulateBossBattle(plan, bossConfig || {});
+    return { ok: true, simulation };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:apply-plan', async (_event, slotId, payload) => {
+  const p = payload || {};
+  return runGuardedDeckAction({
+    slotId,
+    expectedRegion: p.expectedRegion || '',
+    expectedAccountKey: p.expectedAccountKey || '',
+    deckIdsToBackup: p.deckId ? [p.deckId] : [],
+    snapshotReason: '智能配队工作台应用前',
+    label: '应用智能配队方案',
+    buildEngineExpr: (_target, startIdentity) => {
+      const fp = String((startIdentity && startIdentity.accountKey) || '').split(':').slice(1).join(':');
+      return `window.__CS_HELPER__.applySmartDeckPlan(${JSON.stringify({ ...p, expectedAccountFingerprint: fp })})`;
+    },
+  });
 });
 
 function openLogWindow() {

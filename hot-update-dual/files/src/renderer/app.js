@@ -3304,6 +3304,19 @@ for (const btn of document.querySelectorAll('#deck-lock-char-group .pill-toggle'
   });
 }
 
+for (const btnId of ['btn-open-smart-deck', 'btn-top-smart-deck']) {
+  const el = $(btnId);
+  if (el) {
+    el.addEventListener('click', () => {
+      if (window.helperApi && typeof window.helperApi.openSmartDeck === 'function') {
+        window.helperApi.openSmartDeck().catch((err) => {
+          showDeckErrorInUi('无法打开智能配队工作台', err && err.message ? err.message : String(err));
+        });
+      }
+    });
+  }
+}
+
 $('btn-deck-auto').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
