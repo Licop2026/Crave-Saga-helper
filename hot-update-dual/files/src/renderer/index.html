@@ -1022,6 +1022,7 @@
                 <option value="event">当前开放活动关卡（按难度首通）</option>
                 <option value="repeat_stage">重复连战 · 指定已通关关卡（4/6 倍单次执行）</option>
                 <option value="event_repeat">重复连战 · 当前活动最高已通关（4/6 倍单次执行）</option>
+                <option value="favorite_repeat">收藏副本 · 重复连战 / 一键扫荡（含无限池自开本）</option>
               </select>
             </label>
 
@@ -1036,12 +1037,17 @@
 
             <div class="wide" id="wrap-repeatStage" hidden>
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                <span style="font-size:12px;color:var(--text-muted);">指定已通关关卡（活动 / 武器碎片 / 主线）</span>
+                <span id="repeat-stage-label" style="font-size:12px;color:var(--text-muted);">指定已通关关卡（活动 / 武器碎片 / 主线）</span>
                 <button type="button" class="ghost-btn mini-btn" id="btn-scan-repeat-stages">刷新关卡</button>
               </div>
               <select id="opt-repeatStage" style="width:100%;">
                 <option value="">点击右上角「刷新关卡」加载已通关关卡…</option>
               </select>
+              <div id="wrap-favorite-skip-ops" hidden style="display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                <button type="button" class="ghost-btn mini-btn" id="btn-skip-fav-selected" title="使用扫荡券扫荡当前选中的收藏副本（受最多推进场数、AP预留与扫荡券上限约束）">扫荡当前选中</button>
+                <button type="button" class="ghost-btn mini-btn" id="btn-skip-fav-all" title="使用扫荡券一键扫荡全部满足条件的游戏内收藏副本">一键扫荡全部收藏</button>
+                <span id="fav-skip-hint" style="font-size:11px;color:var(--text-muted);"></span>
+              </div>
             </div>
 
             <label class="wide" id="wrap-pushEventId" hidden>

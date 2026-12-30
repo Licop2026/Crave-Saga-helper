@@ -2415,7 +2415,7 @@ function commitSlotModuleCache(token, value) {
 
 // Include all repeat targeting inputs in the confirmation snapshot.
 function repeatQuestPlan(o) {
-  if (!['repeat_stage', 'event_repeat'].includes(o.pushTarget)) return null;
+  if (!['repeat_stage', 'event_repeat', 'favorite_repeat'].includes(o.pushTarget)) return null;
   return {
     mode: o.pushTarget,
     source: o.repeatStageSource,
@@ -3134,7 +3134,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest2")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.fav1")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -3171,7 +3171,7 @@ async function applyPowerSaverToSlot(slotId, force = false) {
   return false;
 }
 
-const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|reclaimIdleMemory|getPartyStatus|getRepeatableQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
+const READONLY_ENGINE_EXPR_RE = /^(?:\(?window\.__CS_HELPER__\s*&&\s*(?:typeof\s+)?)?window\.__CS_HELPER__\.(?:locateWikiTarget|getWikiDetail|getSnapshot|getAccountIdentity|requestStop|clearStop|setPowerSaver|reclaimIdleMemory|getPartyStatus|getRepeatableQuestStages|getFavoriteQuestStages|getDeckOverview|getRingOverview|getScoreAttackOverview|getRaidBossCatalog|getWeaponQuestOverview|exportMasterTextById|installI18nPatch|runDiagnosticsProbe|detectCapabilities|scanUnreadStories|drainGachaRecords|previewEventExchange)\b/;
 
 class DispatchStoppedError extends Error {}
 
@@ -4738,7 +4738,30 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
     : {};
   const opts = { ...getSlotProfile(slotId).options, ...eventOverrides };
   const maxStages = Math.max(1, Math.min(100, Number(opts.pushMaxStages) || 15));
-  const isRepeatMode = ['repeat_stage', 'event_repeat', 'weapon_repeat'].includes(opts.pushTarget);
+  if (!weapon && !fromEventHub && opts.pushTarget === 'favorite_repeat' && opts.repeatStageSource === 'event_raid') {
+    const favStageId = Number(opts.repeatStageId) || 0;
+    if (!favStageId) {
+      addLog('warn', '请先点击「刷新关卡」并选择要连刷的收藏活动 RAID 自开本', slotId);
+      pushState();
+      return;
+    }
+    return executeRaidFlow(slotId, {
+      favoriteRaidOverrides: {
+        raidCategory: 'event',
+        raidMode: 'host',
+        raidTargetStageId: favStageId,
+        raidMaxBattles: maxStages,
+        raidDeckStrategy: opts.pushDeckStrategy || 'last',
+        raidDeckId: Number(opts.pushDeckId) || 0,
+        raidFriendAttr: Number(opts.pushFriendAttr) || 0,
+        raidUseApPotion: Boolean(opts.pushUseApPotion),
+        raidApLimitedOnly: opts.pushApLimitedOnly !== false,
+        raidMaxApPotions: Math.max(0, Math.floor(Number(opts.pushMaxApPotions ?? 5) || 0)),
+        apReserve: Math.max(0, Math.floor(Number(opts.apReserve) || 0)),
+      },
+    });
+  }
+  const isRepeatMode = ['repeat_stage', 'event_repeat', 'weapon_repeat', 'favorite_repeat'].includes(opts.pushTarget);
   const modeLabel = weapon
     ? (weapon.mode === 'battle' ? '武器碎片普通打关' : '武器关首通')
     : opts.pushTarget === 'main_hard'
@@ -4747,11 +4770,13 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         ? '当前活动关卡'
         : opts.pushTarget === 'repeat_stage'
           ? '指定关卡 4/6 倍连战'
-          : opts.pushTarget === 'event_repeat'
-            ? '活动关卡 4/6 倍连战'
-            : opts.pushTarget === 'weapon_repeat'
-              ? '武器碎片关 4/6 倍连战'
-              : '主线 NORMAL';
+          : opts.pushTarget === 'favorite_repeat'
+            ? '收藏副本 4/6 倍连战'
+            : opts.pushTarget === 'event_repeat'
+              ? '活动关卡 4/6 倍连战'
+              : opts.pushTarget === 'weapon_repeat'
+                ? '武器碎片关 4/6 倍连战'
+                : '主线 NORMAL';
 
   const runToken = beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
 
@@ -4990,7 +5015,17 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ...(scopedMaxBattles ? { raidMaxBattles: scopedMaxBattles } : {}),
       }
     : {};
-  const opts = { ...getSlotProfile(slotId).options, ...guardOverrides, ...relayOverrides, ...eventOverrides };
+  const favoriteRaidOverrides =
+    extra && extra.favoriteRaidOverrides && typeof extra.favoriteRaidOverrides === 'object'
+      ? extra.favoriteRaidOverrides
+      : {};
+  const opts = {
+    ...getSlotProfile(slotId).options,
+    ...guardOverrides,
+    ...relayOverrides,
+    ...eventOverrides,
+    ...favoriteRaidOverrides,
+  };
   const maxBattles = Math.max(1, Math.min(200, Number(opts.raidMaxBattles) || 20));
   const catLabel =
     opts.raidCategory === 'regular'
@@ -6892,6 +6927,68 @@ ipcMain.handle('helper:scan-repeat-stages', async (_event, slotId) => {
     return await execInEngine(target, 'window.__CS_HELPER__.getRepeatableQuestStages()');
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err), stages: [] };
+  }
+});
+
+ipcMain.handle('helper:scan-favorite-stages', async (_event, slotId) => {
+  const target = normalizeSlotId(slotId || (config && config.activeSlot) || 1);
+  try {
+    return await execInEngine(target, 'window.__CS_HELPER__.getFavoriteQuestStages()');
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err), stages: [] };
+  }
+});
+
+ipcMain.handle('helper:skip-favorite-stages', async (_event, payload = {}, slotId) => {
+  const target = normalizeSlotId(slotId || (config && config.activeSlot) || 1);
+  const busy = getSlotBusyBlockReason(target, '扫荡收藏副本');
+  if (busy) {
+    addLog('warn', busy, target);
+    return { ok: false, blocked: true, error: busy };
+  }
+  const opts = getSlotProfile(target).options || {};
+  const scope = payload && payload.scope === 'all' ? 'all' : 'selected';
+  const stageId = Number(payload && payload.stageId) || Number(opts.repeatStageId) || 0;
+  const source = String((payload && payload.source) || opts.repeatStageSource || '');
+  const maxCount = Math.max(1, Math.min(50, Math.floor(Number((payload && payload.maxCount) || opts.pushMaxStages || 10))));
+  const deckId = opts.pushDeckStrategy === 'fixed' ? (Number(opts.pushDeckId) || 0) : 0;
+  const budget = createDailyAwareRunBudget(target, opts, 'push');
+  const ticketCap = budget.dailyExhausted?.skipTickets ? 0 : budget.effectiveCap('skipTickets', Math.max(0, Math.floor(Number(opts.runMaxSkipTickets) || 0)));
+  if (budget.dailyExhausted?.skipTickets) {
+    const msg = '今日扫荡券消耗已触及红线上限，已阻止收藏扫荡';
+    addLog('warn', msg, target);
+    return { ok: false, error: msg };
+  }
+  const runToken = beginSlotRun(target, 'favoriteSkip', scope === 'all' ? '正在一键扫荡全部可扫荡收藏副本…' : '正在扫荡当前选中的收藏副本…');
+  try {
+    const res = await execInEngine(
+      target,
+      `window.__CS_HELPER__.skipFavoriteQuests(${JSON.stringify({
+        scope,
+        stageId,
+        source,
+        maxCount,
+        deckId,
+        apReserve: Math.max(0, Math.floor(Number(opts.apReserve) || 0)),
+        runMaxSkipTickets: ticketCap,
+      })})`
+    );
+    if (res && res.ok) {
+      if (Number(res.ticketsSpent) > 0) {
+        recordSlotResourceUsage(target, { skipTickets: Number(res.ticketsSpent) }, '收藏副本扫荡');
+      }
+      addLog(res.skippedTotal > 0 ? 'success' : 'info', res.summary || '收藏扫荡完成', target);
+    } else {
+      addLog('warn', (res && res.summary) || '收藏扫荡未执行', target);
+    }
+    return res || { ok: false, error: '未收到扫荡结果' };
+  } catch (err) {
+    const msg = (err && err.message) || String(err);
+    addLog('error', `收藏副本扫荡异常：${msg}`, target);
+    return { ok: false, error: msg };
+  } finally {
+    await finishSlotRun(target, runToken);
+    pushState();
   }
 });
 

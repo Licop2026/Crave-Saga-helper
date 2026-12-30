@@ -2462,7 +2462,8 @@ function renderState(state) {
 
   // Sync Push inputs
   const pTarget = opts.pushTarget || 'main_normal';
-  const isRepeatTarget = ['repeat_stage', 'event_repeat', 'weapon_repeat'].includes(pTarget);
+  const isRepeatTarget = ['repeat_stage', 'event_repeat', 'weapon_repeat', 'favorite_repeat'].includes(pTarget);
+  const isFavRaidSelected = pTarget === 'favorite_repeat' && opts.repeatStageSource === 'event_raid';
   syncRepeatSelection(opts, firstLoad || accountChanged);
   setValIfIdle('opt-pushTarget', pTarget);
   if ($('opt-pushApBoostMult')) setValIfIdle('opt-pushApBoostMult', opts.pushApBoostMult ?? 6);
@@ -2473,8 +2474,17 @@ function renderState(state) {
   $('opt-pushUseApPotion').checked = Boolean(opts.pushUseApPotion);
   if ($('opt-pushApLimitedOnly')) $('opt-pushApLimitedOnly').checked = opts.pushApLimitedOnly !== false;
   $('wrap-pushEventId').hidden = pTarget !== 'event' && pTarget !== 'event_repeat';
-  if ($('wrap-pushApBoostMult')) $('wrap-pushApBoostMult').hidden = !isRepeatTarget;
-  if ($('wrap-repeatStage')) $('wrap-repeatStage').hidden = pTarget !== 'repeat_stage';
+  if ($('wrap-pushApBoostMult')) $('wrap-pushApBoostMult').hidden = !isRepeatTarget || isFavRaidSelected;
+  if ($('wrap-repeatStage')) $('wrap-repeatStage').hidden = pTarget !== 'repeat_stage' && pTarget !== 'favorite_repeat';
+  if ($('repeat-stage-label')) {
+    $('repeat-stage-label').textContent =
+      pTarget === 'favorite_repeat'
+        ? '游戏内收藏副本（活动 / 活动RAID自开 / 常驻）'
+        : '指定已通关关卡（活动 / 武器碎片 / 主线）';
+  }
+  if ($('wrap-favorite-skip-ops')) $('wrap-favorite-skip-ops').hidden = pTarget !== 'favorite_repeat';
+  if ($('btn-skip-fav-selected')) $('btn-skip-fav-selected').disabled = busy || !opts.repeatStageId;
+  if ($('btn-skip-fav-all')) $('btn-skip-fav-all').disabled = busy;
   $('wrap-pushDeckId').hidden = (opts.pushDeckStrategy || 'counter') !== 'fixed';
 
   // Sync RAID inputs
@@ -4237,7 +4247,7 @@ const OPTION_PATCH_READERS = {
     const raw = String($('opt-repeatStage').value || '');
     const [src, idStr] = raw.split(':');
     return {
-      repeatStageSource: src === 'event' ? 'event' : 'regular',
+      repeatStageSource: src === 'event' ? 'event' : src === 'event_raid' ? 'event_raid' : 'regular',
       repeatStageId: Number(idStr) || 0,
     };
   },
@@ -5138,14 +5148,19 @@ if ($('btn-cn-correct')) {
 let repeatScanSeq = 0;
 let repeatScanBusy = false;
 let repeatSelected = '';
+let repeatModeKey = '';
 
-function repeatStageOwner() {
+function repeatStageOwner(mode = '') {
   const { slotId, edition, accountKey } = captureActiveDeckTargetContext();
-  return JSON.stringify([slotId, edition, accountKey]);
+  return JSON.stringify([slotId, edition, accountKey, mode || ($('opt-pushTarget') && $('opt-pushTarget').value) || '']);
+}
+
+function normalizeRepeatSource(src) {
+  return src === 'event' ? 'event' : src === 'event_raid' ? 'event_raid' : 'regular';
 }
 
 function repeatValue(opts) {
-  return opts?.repeatStageId ? `${opts.repeatStageSource === 'event' ? 'event' : 'regular'}:${opts.repeatStageId}` : '';
+  return opts?.repeatStageId ? `${normalizeRepeatSource(opts.repeatStageSource)}:${opts.repeatStageId}` : '';
 }
 
 function syncRepeatSelection(opts, accountChanged) {
@@ -5153,19 +5168,25 @@ function syncRepeatSelection(opts, accountChanged) {
   const btn = $('btn-scan-repeat-stages');
   if (!sel || !btn) return;
   const value = repeatValue(opts);
-  if (!accountChanged && value === repeatSelected) return;
+  const mode = (opts && opts.pushTarget) || 'main_normal';
+  const modeChanged = mode !== repeatModeKey && (mode === 'favorite_repeat' || repeatModeKey === 'favorite_repeat');
+  if (!accountChanged && !modeChanged && value === repeatSelected) return;
   repeatSelected = value;
+  repeatModeKey = mode;
   repeatScanSeq++;
   repeatScanBusy = false;
   btn.disabled = false;
   btn.textContent = '刷新关卡';
-  if (!accountChanged && value && Array.from(sel.options).some(o => o.value === value)) {
+  if (!accountChanged && !modeChanged && value && Array.from(sel.options).some(o => o.value === value)) {
     sel.value = value;
     return;
   }
+  const srcLabel = opts?.repeatStageSource === 'event' ? '活动' : opts?.repeatStageSource === 'event_raid' ? '活动RAID自开' : '普通';
   const label = value
-    ? `${opts.repeatStageSource === 'event' ? '活动' : '普通'}关卡 #${opts.repeatStageId}（刷新查看名称）`
-    : '点击「刷新关卡」加载已通关关卡…';
+    ? `${srcLabel}关卡 #${opts.repeatStageId}（刷新查看名称）`
+    : mode === 'favorite_repeat'
+      ? '点击「刷新关卡」读取游戏内收藏副本…'
+      : '点击「刷新关卡」加载已通关关卡…';
   sel.replaceChildren(new Option(label, value));
 }
 
@@ -5173,27 +5194,46 @@ function syncRepeatSelection(opts, accountChanged) {
   const btn = $('btn-scan-repeat-stages');
   const sel = $('opt-repeatStage');
   const targetSel = $('opt-pushTarget');
+  const skipSelBtn = $('btn-skip-fav-selected');
+  const skipAllBtn = $('btn-skip-fav-all');
+  const favHint = $('fav-skip-hint');
   if (!btn || !sel) return;
 
   async function refreshRepeatStages() {
+    const mode = (targetSel && targetSel.value) || 'repeat_stage';
+    const isFav = mode === 'favorite_repeat';
     const seq = ++repeatScanSeq;
-    const owner = repeatStageOwner();
-    const current = () => seq === repeatScanSeq && owner === repeatStageOwner();
+    const owner = repeatStageOwner(mode);
+    const current = () => seq === repeatScanSeq && owner === repeatStageOwner(mode);
     repeatScanBusy = true;
     btn.disabled = true;
     const prevText = btn.textContent;
     btn.textContent = '读取中…';
     try {
       const slot = latestState && latestState.config && latestState.config.activeSlot;
-      const res = await window.helperApi.scanRepeatStages(slot);
+      const res = isFav
+        ? await window.helperApi.scanFavoriteStages(slot)
+        : await window.helperApi.scanRepeatStages(slot);
       if (!current()) return;
       const stages = (res && Array.isArray(res.stages) ? res.stages : []);
       const curOpts = (latestState && latestState.config && latestState.config.options) || {};
       const curVal = repeatValue(curOpts);
+      if (favHint && isFav) {
+        const skippableCnt = stages.filter((s) => s.canSkip).length;
+        favHint.textContent = stages.length
+          ? `共 ${stages.length} 个收藏（可扫荡 ${skippableCnt} 个 · 扫荡券 ${res.skipTickets ?? '--'} 张）`
+          : '游戏内暂无收藏副本（可在游戏关卡右上角点星标收藏）';
+      }
 
       sel.replaceChildren();
       if (!stages.length) {
-        sel.add(new Option((res && res.error) || '暂无可连战的已通关关卡（请先进入游戏主页）', ''));
+        sel.add(
+          new Option(
+            (res && res.error) ||
+              (isFav ? '暂无游戏内收藏副本（请在游戏内点星标收藏）' : '暂无可连战的已通关关卡（请先进入游戏主页）'),
+            ''
+          )
+        );
       } else {
         const byGroup = new Map();
         for (const st of stages) {
@@ -5205,14 +5245,29 @@ function syncRepeatSelection(opts, accountChanged) {
           const og = document.createElement('optgroup');
           og.label = groupName;
           for (const st of list) {
-            const boostTag = st.canApBoost ? `最高×${st.maxMult}` : '仅×1';
-            og.append(new Option(`${st.name}（${st.unitAp} AP · ${boostTag}）`, `${st.source}:${st.stageId}`));
+            let optText = '';
+            if (isFav) {
+              const parts = [];
+              if (st.unitAp > 0) parts.push(`${st.unitAp} AP`);
+              if (st.source === 'event_raid' && st.costItemCount > 0) {
+                parts.push(`门票${st.costItemCount}/${st.costItemOwned}`);
+              } else if (st.canApBoost) {
+                parts.push(`最高×${st.maxMult}`);
+              }
+              if (st.skipRemain > 0) parts.push(`剩${st.skipRemain}次`);
+              if (st.canSkip) parts.push('可扫荡');
+              optText = `${st.name}（${parts.join(' · ') || st.kindLabel}）`;
+            } else {
+              const boostTag = st.canApBoost ? `最高×${st.maxMult}` : '仅×1';
+              optText = `${st.name}（${st.unitAp} AP · ${boostTag}）`;
+            }
+            og.append(new Option(optText, `${st.source}:${st.stageId}`));
           }
           sel.append(og);
         }
         const hasPrev = curVal && Array.from(sel.options).some((o) => o.value === curVal);
         // A read must never replace a saved stage or submit a different account's selection.
-        if (!hasPrev) sel.prepend(new Option(curVal ? '原关卡不可用，请重新选择' : '请选择连战关卡', ''));
+        if (!hasPrev) sel.prepend(new Option(curVal ? '原关卡不可用，请重新选择' : isFav ? '请选择收藏副本' : '请选择连战关卡', ''));
         sel.value = hasPrev ? curVal : '';
       }
     } catch (err) {
@@ -5226,12 +5281,50 @@ function syncRepeatSelection(opts, accountChanged) {
     }
   }
 
+  async function runFavoriteSkip(scope) {
+    const slot = latestState && latestState.config && latestState.config.activeSlot;
+    const raw = String(sel.value || '');
+    const [src, idStr] = raw.split(':');
+    const stageId = Number(idStr) || 0;
+    if (scope === 'selected' && !stageId) {
+      if (favHint) favHint.textContent = '请先刷新并选择一个收藏副本';
+      return;
+    }
+    const maxCount = Math.max(1, Math.min(50, Math.floor(Number($('opt-pushMaxStages')?.value) || 10)));
+    const targetBtn = scope === 'all' ? skipAllBtn : skipSelBtn;
+    if (targetBtn) targetBtn.disabled = true;
+    try {
+      const res = await window.helperApi.skipFavoriteStages(
+        { scope, stageId, source: src || '', maxCount },
+        slot
+      );
+      if (favHint && res) {
+        favHint.textContent = res.summary || res.error || '';
+      }
+      if (res && res.ok) {
+        void refreshRepeatStages();
+      }
+    } finally {
+      if (targetBtn) targetBtn.disabled = false;
+    }
+  }
+
   btn.addEventListener('click', () => {
     void refreshRepeatStages();
   });
+  if (skipSelBtn) {
+    skipSelBtn.addEventListener('click', () => {
+      void runFavoriteSkip('selected');
+    });
+  }
+  if (skipAllBtn) {
+    skipAllBtn.addEventListener('click', () => {
+      void runFavoriteSkip('all');
+    });
+  }
   if (targetSel) {
     targetSel.addEventListener('change', () => {
-      if (targetSel.value === 'repeat_stage' && sel.options.length <= 1 && !sel.value) {
+      if (targetSel.value === 'repeat_stage' || targetSel.value === 'favorite_repeat') {
         void refreshRepeatStages();
       }
     });

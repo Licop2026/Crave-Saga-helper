@@ -107,7 +107,7 @@ function renderStatus(res) {
   // Render speed order strip
   const order = Array.isArray(res.speedOrder) ? res.speedOrder : [];
   speedBar.hidden = order.length === 0;
-  $('speed-note').textContent = res.source === 'battle' ? '战斗实时数值' : '含武器+神器面板';
+  $('speed-note').textContent = res.source === 'battle' ? '战斗实时数值' : '含武器+词条+被动面板';
   const orderNodes = [];
   order.forEach((item, idx) => {
     if (idx > 0) {

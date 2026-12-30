@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-29T17:42:36.042Z",
+  "publishedAt": "2026-12-30T03:17:15.775Z",
   "notes": [
-    "清理百科左侧导航与账号首页杂乱图标及全部彩色 emoji，保持界面清爽统一",
-    "仅保留导师名片区来自游戏的代表魂友头像，避免道具图标错配与重复"
+    "新增「收藏副本」重复连战与一键扫荡功能：支持游戏内已收藏的活动关、活动 RAID 自开本（无限池自开 BOSS 本）及常驻关",
+    "修复「队伍属性监控（排速）」错误叠加神器裸面板导致数值虚高的问题，改用游戏官方真实面板接口（含武器、专武、词条与被动）",
+    "修复百科武器种类名称错位（3=特殊剑、4=武具），并在武器图鉴与魂友图鉴新增「武器种类」下拉筛选（含魂友主/副得意武器）"
   ],
   "files": {
     "package.json": {
-      "sha256": "05d3174fdbf5fe5a7f94a2c432c53b9d9e83303ae39e73c23a62644e79068929",
+      "sha256": "85fae8f083fb3aba1f2618b0bbf29e0ad1348a4a1c7f6b31830aac48fac0db74",
       "size": 282
     },
     "src/asset-cache.js": {
@@ -26,8 +27,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "cbace9ff56cd5b46ed60d3058239c633d5d259e46daabf28c4c6c023940b1dde",
-      "size": 800154
+      "sha256": "c2ffa54b9bf4e0ea5784cb9cb40e56d6ada69b15de36bd67ab531d463aad28e8",
+      "size": 818852
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -38,16 +39,16 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "ef60f689b3f6c4f059054e95c2429524d3e2eeaebc79d35e0677cfe785ef1972",
-      "size": 378529
+      "sha256": "efce1db9ee29361ff83534ae5d7e172a67dc98f9d8ce05306591034d19a56fcb",
+      "size": 382801
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "9d1d531cdc57143dce92a2264f3bf7a891af21efa50e398d6e5d4944996f1862",
-      "size": 8872
+      "sha256": "da8f0d8ab8dd271e91db0707e474e2c8995e5f95c89b37fb17a7943307663193",
+      "size": 9076
     },
     "src/reconnect.js": {
       "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
@@ -58,12 +59,12 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "6d59649c7fef1d18430472be87e22687f06070ff57003b16bb095840a82ceeaa",
-      "size": 221924
+      "sha256": "1a1ca613ec7f5aedcc65fa403d5c8287e4d8e5f9880f9beb66e035a408ec9f0e",
+      "size": 226121
     },
     "src/renderer/index.html": {
-      "sha256": "ff76c24ea5d44cdd812e7a4f24ada9721d161ac98158260932ab1d9014953afb",
-      "size": 131073
+      "sha256": "ce43ec5033ebb46c2941af728477fba6860f65004b98ac1ee23a3f4a306537d1",
+      "size": 131915
     },
     "src/renderer/logs.html": {
       "sha256": "f649f43b98cb4b8cd1a274031149fc7f7bd701bd1aab4a1ecc2fe6fb5f3203fe",
@@ -78,8 +79,8 @@
       "size": 8661
     },
     "src/renderer/party-status.js": {
-      "sha256": "e4ab5afad98a62133b10843234790429534d4e3d49fb1d7d375b1ef686888b2c",
-      "size": 10421
+      "sha256": "2f04e8e3e0a97ec5e7eb395db1c8d2d9cb96ad89a1a9cabc3c784e74ac760870",
+      "size": 10428
     },
     "src/renderer/styles.css": {
       "sha256": "c061f2383d96b44fb10ba0f1e6bf479d1b98e345d7c5b14a5cc0c2c7c9a0924a",
@@ -90,12 +91,12 @@
       "size": 40310
     },
     "src/renderer/wiki.html": {
-      "sha256": "479b521219ead3eb1924f4beb40b0fd8df326f739863021cc36951d0874e106b",
-      "size": 9109
+      "sha256": "eb60727c29d173fb8838d2260b5833875ae796bc75534ef9b6d6a1b087260580",
+      "size": 9640
     },
     "src/renderer/wiki.js": {
-      "sha256": "f56b6325d0579639529d873d9f9fd8ff09f4db0b5a0fc1441fe7c5fbe3ab7760",
-      "size": 218190
+      "sha256": "5344dd552c0483cb903efb27237080900a005f6165e7455b6a78913260c5844f",
+      "size": 218866
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",

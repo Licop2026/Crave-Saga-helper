@@ -895,6 +895,7 @@ function renderListSection() {
   const kw = ($('wiki-search').value || '').trim();
   const attr = Number($('wiki-filter-attr').value || 0);
   const statusType = Number(($('wiki-filter-status-type') && $('wiki-filter-status-type').value) || 0);
+  const weaponType = Number(($('wiki-filter-weapon-type') && $('wiki-filter-weapon-type').value) || 0);
   const rarity = Number($('wiki-filter-rarity').value || 0);
   const ownedMode = $('wiki-filter-owned').value || 'all';
 
@@ -904,6 +905,12 @@ function renderListSection() {
     const filtered = raw.filter((item) => {
       if (attr > 0 && item.attrCode !== attr) return false;
       if (currentSection === 'characters' && statusType > 0 && item.statusType !== statusType) return false;
+      if (weaponType > 0 && (currentSection === 'equipments' || currentSection === 'characters')) {
+        const wList = Array.isArray(item.weaponTypes) && item.weaponTypes.length
+          ? item.weaponTypes
+          : (item.weaponType ? [item.weaponType] : []);
+        if (!wList.includes(weaponType)) return false;
+      }
       if (rarity > 0 && item.rarity !== rarity) return false;
       if (ownedMode === 'owned' && item.owned !== true) return false;
       if (ownedMode === 'unowned' && item.owned !== false) return false;
@@ -1760,6 +1767,7 @@ function renderCurrentSection() {
   $('wiki-toolbar').hidden = !showToolbar;
   $('wiki-filter-attr').hidden = ['rings', 'items', 'pieces'].includes(currentSection);
   if ($('wiki-filter-status-type')) $('wiki-filter-status-type').hidden = currentSection !== 'characters';
+  if ($('wiki-filter-weapon-type')) $('wiki-filter-weapon-type').hidden = !['characters', 'equipments'].includes(currentSection);
   $('wiki-filter-rarity').hidden = ['items', 'pieces', 'weaponPieces'].includes(currentSection);
   $('wiki-weapon-status').hidden = currentSection !== 'weaponPieces';
   $('wiki-filter-owned').hidden = currentSection === 'pieces';
@@ -4354,6 +4362,7 @@ $('btn-wiki-translate-page').addEventListener('click', translateCurrentPage);
 $('wiki-search').addEventListener('input', renderCurrentSection);
 $('wiki-filter-attr').addEventListener('change', renderCurrentSection);
 if ($('wiki-filter-status-type')) $('wiki-filter-status-type').addEventListener('change', renderCurrentSection);
+if ($('wiki-filter-weapon-type')) $('wiki-filter-weapon-type').addEventListener('change', renderCurrentSection);
 $('wiki-filter-rarity').addEventListener('change', renderCurrentSection);
 $('wiki-filter-owned').addEventListener('change', renderCurrentSection);
 $('wiki-weapon-status').addEventListener('change', renderCurrentSection);
