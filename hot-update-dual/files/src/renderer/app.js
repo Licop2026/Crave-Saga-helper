@@ -5299,7 +5299,7 @@ function syncRepeatSelection(opts, accountChanged) {
         slot
       );
       if (favHint && res) {
-        favHint.textContent = res.summary || res.error || '';
+        favHint.textContent = res.ok ? (res.summary || '') : (res.error || res.summary || '收藏扫荡失败');
       }
       if (res && res.ok) {
         void refreshRepeatStages();

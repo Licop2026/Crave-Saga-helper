@@ -3134,7 +3134,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.fav1")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.fav6")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -4745,7 +4745,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       pushState();
       return;
     }
-    return executeRaidFlow(slotId, {
+    return executeRaidFarmFlow(slotId, false, {
       favoriteRaidOverrides: {
         raidCategory: 'event',
         raidMode: 'host',
@@ -5120,10 +5120,13 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       pushState();
 
       const liveOpts = getSlotProfile(slotId).options || {};
-      const rawApCap = Math.min(
-        Math.max(0, Math.floor(Number(opts.raidMaxApPotions ?? 3) || 0)),
-        Math.max(0, Math.floor(Number(liveOpts.raidMaxApPotions ?? 3) || 0))
-      );
+      const hasFavRaid = Boolean(favoriteRaidOverrides && Number(favoriteRaidOverrides.raidTargetStageId) > 0);
+      const rawApCap = hasFavRaid
+        ? Math.max(0, Math.floor(Number(favoriteRaidOverrides.raidMaxApPotions ?? 5) || 0))
+        : Math.min(
+            Math.max(0, Math.floor(Number(opts.raidMaxApPotions ?? 3) || 0)),
+            Math.max(0, Math.floor(Number(liveOpts.raidMaxApPotions ?? 3) || 0))
+          );
       const rawBpCap = Math.min(
         Math.max(0, Math.floor(Number(opts.raidMaxBpPotions ?? 5) || 0)),
         Math.max(0, Math.floor(Number(liveOpts.raidMaxBpPotions ?? 5) || 0))
@@ -5142,13 +5145,18 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ...guardOverrides,
         ...relayOverrides,
         ...eventOverrides,
+        ...favoriteRaidOverrides,
         recoverRead: config.raidReconnect === true,
         raidMode: opts.raidMode,
-        raidRelayMode: fromEventHub ? 'off' : effectiveRelayMode,
-        raidRelayTargets: fromEventHub ? [] : relayTargets,
-        raidApLimitedOnly: Boolean(opts.raidApLimitedOnly || liveOpts.raidApLimitedOnly),
+        raidRelayMode: fromEventHub || hasFavRaid ? 'off' : effectiveRelayMode,
+        raidRelayTargets: fromEventHub || hasFavRaid ? [] : relayTargets,
+        raidApLimitedOnly: hasFavRaid
+          ? Boolean(favoriteRaidOverrides.raidApLimitedOnly)
+          : Boolean(opts.raidApLimitedOnly || liveOpts.raidApLimitedOnly),
         raidBpLimitedOnly: Boolean(opts.raidBpLimitedOnly || liveOpts.raidBpLimitedOnly),
-        raidUseApPotion: Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
+        raidUseApPotion: hasFavRaid
+          ? Boolean(favoriteRaidOverrides.raidUseApPotion)
+          : Boolean(opts.raidUseApPotion !== false && liveOpts.raidUseApPotion !== false),
         raidUseBpPotion: Boolean(opts.raidUseBpPotion !== false && liveOpts.raidUseBpPotion !== false),
         raidMaxApPotions: runBudget.dailyExhausted?.apPotions ? 0 : (runBudget.caps.apPotions > 0 ? Math.min(rawApCap, runBudget.caps.apPotions) : rawApCap),
         raidMaxBpPotions: runBudget.dailyExhausted?.bpPotions ? 0 : (runBudget.caps.bpPotions > 0 ? Math.min(rawBpCap, runBudget.caps.bpPotions) : rawBpCap),
@@ -6973,13 +6981,22 @@ ipcMain.handle('helper:skip-favorite-stages', async (_event, payload = {}, slotI
         runMaxSkipTickets: ticketCap,
       })})`
     );
-    if (res && res.ok) {
-      if (Number(res.ticketsSpent) > 0) {
-        recordSlotResourceUsage(target, { skipTickets: Number(res.ticketsSpent) }, '收藏副本扫荡');
+    let ledgerPersisted = true;
+    if (res && Number(res.ticketsSpent) > 0) {
+      const commitRes = budget.commitStep({ skipTickets: Number(res.ticketsSpent) }, { note: '收藏副本扫荡' });
+      if (!commitRes || !commitRes.persisted) {
+        ledgerPersisted = false;
       }
+    }
+    if (!ledgerPersisted) {
+      const errMsg = '每日账本保存失败，已停止后续扫荡，请核对扫荡券消耗记录';
+      addLog('error', `🛑 ${errMsg}`, target);
+      return { ...(res || {}), ok: false, ledgerError: true, error: errMsg, summary: errMsg };
+    }
+    if (res && res.ok) {
       addLog(res.skippedTotal > 0 ? 'success' : 'info', res.summary || '收藏扫荡完成', target);
     } else {
-      addLog('warn', (res && res.summary) || '收藏扫荡未执行', target);
+      addLog('warn', (res && (res.summary || res.error)) || '收藏扫荡未执行', target);
     }
     return res || { ok: false, error: '未收到扫荡结果' };
   } catch (err) {

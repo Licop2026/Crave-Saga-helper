@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.fav1') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.fav6') {
     return true;
   }
 
@@ -175,7 +175,7 @@
     if (typeof reply === 'object') {
       if (reply.ok === false || reply.success === false || reply.result === false) return false;
       if (reply.error || reply.err) return false;
-      if (typeof reply.errorCode === 'number' && reply.errorCode !== 0) return false;
+      if (reply.errorCode != null && String(reply.errorCode).trim() !== '' && Number(reply.errorCode) !== 0) return false;
     }
     return true;
   }
@@ -186,7 +186,7 @@
       if (reply.ok === false || reply.success === false || reply.result === false) return true;
       if (reply.error || reply.err) return true;
       if (reply.errStatus != null && Number(reply.errStatus) !== 0) return true;
-      if (typeof reply.errorCode === 'number' && reply.errorCode !== 0) return true;
+      if (reply.errorCode != null && String(reply.errorCode).trim() !== '' && Number(reply.errorCode) !== 0) return true;
     }
     return false;
   }
@@ -1558,7 +1558,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.fav1',
+      bridgeVersion: '3.0.0-tw.14.fav6',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -4567,7 +4567,25 @@
       options.exitRoot && SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME[options.exitRoot]
         ? SceneConst.ROOT_NAME[options.exitRoot]
         : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
-    sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
+    // Prefer BattleEndResult's native _transitionRoot so _finishCallback,
+    // ResourceUtils.autoReleaseResourceCache(), cleanup() and destroy() all run cleanly.
+    const resultComp = exit.resultComp;
+    let transitionedViaResult = false;
+    if (resultComp && typeof resultComp._transitionRoot === 'function') {
+      try {
+        resultComp._transitionRoot(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
+        transitionedViaResult = true;
+      } catch {}
+    }
+    if (!transitionedViaResult) {
+      try {
+        const ResourceUtils = req('ResourceUtils');
+        if (ResourceUtils && typeof ResourceUtils.autoReleaseResourceCache === 'function') {
+          ResourceUtils.autoReleaseResourceCache();
+        }
+      } catch {}
+      sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
+    }
     await waitNotTransitioning();
     // The destination owns its loading mask until the scene is ready.
     const liveCore = getCore();
@@ -5709,7 +5727,6 @@
         typeof st.isPassSkipCondition === 'function'
           ? Boolean(st.isPassSkipCondition(uq))
           : clearCount > 0;
-      const canSkip = clearCount > 0 && unlockOk && canSkipFlag && passCond;
       let skipRemain = -1; // -1 = unlimited
       if (typeof st.getSkipRemainPlayCount === 'function') {
         const rem = Number(st.getSkipRemainPlayCount(uq));
@@ -5718,11 +5735,43 @@
         const rem = Number(questModel.getRemainPlayCount(st.getStageId()));
         if (Number.isFinite(rem) && rem >= 0) skipRemain = rem;
       }
+      const canSkip = clearCount > 0 && unlockOk && canSkipFlag && passCond && skipRemain !== 0;
       const skipTicketCost = Math.max(
         0,
         Number(typeof st.getSkipTicketCount === 'function' ? st.getSkipTicketCount() : 1) || 0
       );
       return { cleared: clearCount > 0, canSkip, skipRemain, skipTicketCost };
+    };
+
+    const readCostItem = (st, isRaid = false) => {
+      const count = Math.max(
+        0,
+        Number(
+          isRaid
+            ? safeCall(st, 'getAppearCostItemCount', 0)
+            : safeCall(st, 'getCostItemCount', 0) || safeCall(st, 'getPlayCostItemCount', 0) || safeCall(st, 'getNeedItemCount', 0)
+        ) || 0
+      );
+      if (count <= 0) {
+        return { costItemCount: 0, costItemOwned: 0, costItemKey: '' };
+      }
+      const itemType =
+        (isRaid
+          ? safeCall(st, 'getAppearCostItemType', 0)
+          : safeCall(st, 'getCostItemType', 0) || safeCall(st, 'getPlayCostItemType', 0) || safeCall(st, 'getNeedItemType', 0)) || 0;
+      const itemId =
+        (isRaid
+          ? safeCall(st, 'getAppearCostItemId', 0)
+          : safeCall(st, 'getCostItemId', 0) || safeCall(st, 'getPlayCostItemId', 0) || safeCall(st, 'getNeedItemId', 0)) || 0;
+      const owned =
+        ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function'
+          ? Number(ItemUtils.getItemCountByTypeAndId(itemType, itemId)) || 0
+          : 0;
+      return {
+        costItemCount: count,
+        costItemOwned: owned,
+        costItemKey: `${itemType}:${itemId}`,
+      };
     };
 
     // 1) Favorite Event Quests
@@ -5762,6 +5811,8 @@
             safeCall(st, 'getClearBoostType', 0) === AP_BOOST ||
             safeCall(st, 'getCompleteBoostType', 0) === AP_BOOST;
           const skip = calcSkipInfo(st, uq, eqModel);
+          const costInfo = readCostItem(st, false);
+          const costOk = costInfo.costItemCount === 0 || costInfo.costItemOwned >= costInfo.costItemCount;
           out.push({
             stageId: sid,
             source: 'event',
@@ -5772,13 +5823,14 @@
             unitAp: Math.ceil(Number(safeCall(st, 'getStamina', 0)) || 0),
             canApBoost: canBoost,
             maxMult: canBoost ? maxMultGlobal : 1,
-            playable,
+            playable: playable && costOk,
             cleared: skip.cleared,
-            canSkip: skip.canSkip && playable,
+            canSkip: skip.canSkip && playable && costOk,
             skipRemain: skip.skipRemain,
             skipTicketCost: skip.skipTicketCost,
-            costItemCount: 0,
-            costItemOwned: 0,
+            costItemCount: costInfo.costItemCount,
+            costItemOwned: costInfo.costItemOwned,
+            costItemKey: costInfo.costItemKey,
           });
         }
       }
@@ -5812,13 +5864,9 @@
           const diffTag = diffLabels[diff] || (diff ? `D${diff}` : '');
           const baseName = (typeof sm.getName === 'function' && sm.getName()) || `活动RAID #${sid}`;
           const apCost = Math.ceil(Number(safeCall(sm, 'getStamina', 0) || safeCall(sm, 'getAppearStamina', 0)) || 0);
-          const costItemCount = Math.max(0, Number(safeCall(sm, 'getAppearCostItemCount', 0)) || 0);
-          const costItemType = safeCall(sm, 'getAppearCostItemType', 0);
-          const costItemId = safeCall(sm, 'getAppearCostItemId', 0);
-          const costItemOwned =
-            costItemCount > 0 && ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function'
-              ? Number(ItemUtils.getItemCountByTypeAndId(costItemType, costItemId)) || 0
-              : 0;
+          const costInfo = readCostItem(sm, true);
+          const costItemCount = costInfo.costItemCount;
+          const costItemOwned = costInfo.costItemOwned;
           const maxCount = Math.max(0, Number(safeCall(sm, 'getMaxBattleCount', 0)) || 0);
           const bonus =
             CampaignUtils && typeof CampaignUtils.getMaxValueByStageAndCampaignTypeForRaid === 'function'
@@ -5856,6 +5904,7 @@
             skipTicketCost,
             costItemCount,
             costItemOwned,
+            costItemKey: costInfo.costItemKey,
           });
         }
       }
@@ -5889,6 +5938,8 @@
             safeCall(st, 'getClearBoostType', 0) === AP_BOOST ||
             safeCall(st, 'getCompleteBoostType', 0) === AP_BOOST;
           const skip = calcSkipInfo(st, uq, qModel);
+          const costInfo = readCostItem(st, false);
+          const costOk = costInfo.costItemCount === 0 || costInfo.costItemOwned >= costInfo.costItemCount;
           out.push({
             stageId: sid,
             source: 'regular',
@@ -5899,20 +5950,39 @@
             unitAp: Math.ceil((Number(safeCall(st, 'getStamina', 0)) || 0) * (rate !== undefined ? rate : 1)),
             canApBoost: canBoost,
             maxMult: canBoost ? maxMultGlobal : 1,
-            playable,
+            playable: playable && costOk,
             cleared: skip.cleared,
-            canSkip: skip.canSkip && playable,
+            canSkip: skip.canSkip && playable && costOk,
             skipRemain: skip.skipRemain,
             skipTicketCost: skip.skipTicketCost,
-            costItemCount: 0,
-            costItemOwned: 0,
+            costItemCount: costInfo.costItemCount,
+            costItemOwned: costInfo.costItemOwned,
+            costItemKey: costInfo.costItemKey,
           });
         }
       }
     } catch {}
 
-    const skipTickets = Number(safeCall(core.ItemUtils, 'getSkipTicketCount', 0) || safeCall(core.basic, 'getSkipTicketCount', 0)) || 0;
-    const ap = Number(safeCall(core.basic, 'getStamina', 0)) || 0;
+    let skipTickets = 0;
+    try {
+      if (ItemUtils && GameConst.ITEM_TYPE && GameConst.ITEM_ID) {
+        if (typeof ItemUtils.getUserItemByTypeAndId === 'function') {
+          const skipItem = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP);
+          if (skipItem && typeof skipItem.getCount === 'function') {
+            skipTickets = Number(skipItem.getCount()) || 0;
+          }
+        }
+        if (!skipTickets && typeof ItemUtils.getItemCountByTypeAndId === 'function') {
+          skipTickets = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.SKIP, GameConst.ITEM_ID.QUEST_SKIP)) || 0;
+        }
+      }
+      if (!skipTickets) {
+        skipTickets = Number(safeCall(ItemUtils, 'getSkipTicketCount', 0) || safeCall(core.basic, 'getSkipTicketCount', 0)) || 0;
+      }
+    } catch {}
+    const ap = Number(safeCall(core.basic, 'getCurrentStamina', NaN)) >= 0
+      ? Number(safeCall(core.basic, 'getCurrentStamina', 0))
+      : (Number(safeCall(core.basic, 'getStamina', 0)) || 0);
     const maxAp = Number(safeCall(core.basic, 'getMaxStamina', 0)) || 0;
     return { ok: true, stages: out, skipTickets, ap, maxAp };
   }
@@ -5965,17 +6035,22 @@
 
     let remainTickets = Number(listRes.skipTickets) || 0;
     if (ticketCap > 0) remainTickets = Math.min(remainTickets, ticketCap);
-    let remainAp = Math.max(0, (Number(safeCall(core.basic, 'getStamina', 0)) || 0) - apReserve);
+    const curAp = Number(safeCall(core.basic, 'getCurrentStamina', NaN)) >= 0
+      ? Number(safeCall(core.basic, 'getCurrentStamina', 0))
+      : (Number(safeCall(core.basic, 'getStamina', 0)) || 0);
+    let remainAp = Math.max(0, curAp - apReserve);
     let skippedTotal = 0;
     let ticketsSpent = 0;
     let apSpent = 0;
     const details = [];
     const skippedReasons = [];
 
+    let abortedError = '';
+    const remainCostItems = new Map();
     for (const item of targets) {
       if (stopRequested) break;
-      if (!item.canSkip) {
-        skippedReasons.push(`${item.name}（暂不可扫荡）`);
+      if (!item.canSkip || item.skipRemain === 0) {
+        skippedReasons.push(`${item.name}（${item.skipRemain === 0 ? '今日剩余次数为 0' : '暂不可扫荡'}）`);
         continue;
       }
       let count = item.skipRemain > 0 ? Math.min(item.skipRemain, maxCountPerStage) : maxCountPerStage;
@@ -5987,8 +6062,10 @@
         const byTicket = Math.floor(remainTickets / item.skipTicketCost);
         count = Math.min(count, byTicket);
       }
-      if (item.source === 'event_raid' && item.costItemCount > 0) {
-        const byCost = Math.floor(item.costItemOwned / item.costItemCount);
+      const costKey = item.costItemCount > 0 ? (item.costItemKey || `${item.source}:${item.stageId}`) : '';
+      if (item.costItemCount > 0) {
+        const curCostOwned = remainCostItems.has(costKey) ? remainCostItems.get(costKey) : Number(item.costItemOwned) || 0;
+        const byCost = Math.floor(curCostOwned / item.costItemCount);
         count = Math.min(count, byCost);
       }
       if (count <= 0) {
@@ -6007,19 +6084,38 @@
         continue;
       }
 
-      const res = await withTimeout(
-        new Promise((resolve, reject) => {
-          try {
-            svc.skipBattle(item.stageId, deckId, count, (payload) => resolve(payload));
-          } catch (err) {
-            reject(err);
-          }
-        }),
-        15000,
-        `扫荡收藏副本 ${item.name}`
-      );
-      if (!res) {
-        skippedReasons.push(`${item.name}（服务器未返回结果，已安全停止）`);
+      let res = null;
+      try {
+        res = await withTimeout(
+          new Promise((resolve, reject) => {
+            try {
+              svc.skipBattle(item.stageId, deckId, count, (payload) => resolve(payload));
+            } catch (err) {
+              reject(err);
+            }
+          }),
+          15000,
+          `扫荡收藏副本 ${item.name}`
+        );
+      } catch (err) {
+        abortedError = (err && err.message) || String(err);
+        skippedReasons.push(`${item.name}（${abortedError}，已安全停止）`);
+        break;
+      }
+      const failed =
+        !res ||
+        typeof res !== 'object' ||
+        !isServiceReplyOk(res) ||
+        (res.errStatus != null && Number(res.errStatus) !== 0) ||
+        res.status === 'error' ||
+        res.status === 'fail' ||
+        (Number.isFinite(Number(res.code)) && Number(res.code) >= 400);
+      if (failed) {
+        const reason =
+          (res && (res.error || res.err || res.message || (res.errorCode != null ? `错误码 ${res.errorCode}` : '') || (res.errStatus != null ? `错误状态 ${res.errStatus}` : ''))) ||
+          '服务器返回失败或未确认';
+        abortedError = String(reason);
+        skippedReasons.push(`${item.name}（${abortedError}，已安全停止）`);
         break;
       }
 
@@ -6027,6 +6123,10 @@
       const usedTickets = item.skipTicketCost * count;
       remainAp = Math.max(0, remainAp - usedAp);
       remainTickets = Math.max(0, remainTickets - usedTickets);
+      if (item.costItemCount > 0 && costKey) {
+        const prevCostOwned = remainCostItems.has(costKey) ? remainCostItems.get(costKey) : Number(item.costItemOwned) || 0;
+        remainCostItems.set(costKey, Math.max(0, prevCostOwned - item.costItemCount * count));
+      }
       skippedTotal += count;
       apSpent += usedAp;
       ticketsSpent += usedTickets;
@@ -6047,11 +6147,16 @@
 
     const doneText = details.map((d) => `${d.name} ×${d.count}`).join('、');
     const summary =
-      skippedTotal > 0
-        ? `收藏扫荡完成：共扫荡 ${skippedTotal} 次（${doneText}），消耗 ${apSpent} AP / ${ticketsSpent} 扫荡券`
-        : `未执行收藏扫荡：${skippedReasons.slice(0, 3).join('；') || '无可扫荡项'}`;
+      abortedError
+        ? skippedTotal > 0
+          ? `收藏扫荡中途停止（${abortedError}）：已成功扫荡 ${skippedTotal} 次（${doneText}），消耗 ${apSpent} AP / ${ticketsSpent} 扫荡券`
+          : `收藏扫荡失败：${skippedReasons.slice(0, 3).join('；') || abortedError}`
+        : skippedTotal > 0
+          ? `收藏扫荡完成：共扫荡 ${skippedTotal} 次（${doneText}），消耗 ${apSpent} AP / ${ticketsSpent} 扫荡券`
+          : `未执行收藏扫荡：${skippedReasons.slice(0, 3).join('；') || '无可扫荡项'}`;
     return {
-      ok: true,
+      ok: !abortedError,
+      error: abortedError || '',
       skippedTotal,
       ticketsSpent,
       apSpent,
@@ -6330,6 +6435,7 @@
       questExit = null;
       questExitFor(battlePollId, stageId);
 
+      const needForceRoot = core.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
       core.sceneMgr.transition(
         SceneConst.ROOT_NAME.BATTLE,
         SceneConst.WINDOW_NO.TOP,
@@ -6340,7 +6446,7 @@
           guestId,
         }),
         undefined,
-        true
+        needForceRoot
       );
 
       return {
@@ -12841,9 +12947,7 @@
         attrCode,
         attr: ATTR_NAMES[attrCode] || '无',
         weaponType,
-        weaponType2,
-        weaponTypes,
-        weaponLabel: weaponTypes.map((w) => WEAPON_TYPE_LABELS[w]).filter(Boolean).join(' / '),
+        weaponLabel: WEAPON_TYPE_LABELS[weaponType] || '',
         isAwake: GameConst.EQUIPMENT_TYPE && eqType === GameConst.EQUIPMENT_TYPE.AWAKE,
         owned: hasUserEquipments ? rawOwnedCount > 0 : null,
         ownedCount,
@@ -18130,7 +18234,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.fav1',
+      version: '3.0.0-tw.14.fav6',
     getSnapshot,
     requestStop,
     clearStop,
