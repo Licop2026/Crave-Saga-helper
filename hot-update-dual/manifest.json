@@ -1,17 +1,16 @@
 {
   "region": "dual",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T04:49:48.428Z",
+  "publishedAt": "2026-12-31T05:49:51.008Z",
   "notes": [
-    "修复连刷关卡间隙后台内存回收误调 releaseUnusedAssets() 导致下把进战斗黑屏的问题（任务运行中禁止软回收，改用游戏原生资源释放）",
-    "移除进战前强关 LoadingUtils 遮罩并捕获转场异常",
-    "加载停滞超时日志自动附带脱敏现场诊断快照，便于精准定位极端真机黑屏"
+    "百科全书角色/神器详情页新增专武信息直接展开查看（含满级面板、武器说明与全部技能，支持一键译成中文且不折叠），并支持与武器独立页双向跳转",
+    "修复未持有专武误显示「解锁未知」与碎片计数兼容问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "dbfd56384eb59540fddc4bc4af0d94ee7da1f0a84d7c96e39bebb64295c0efd7",
+      "sha256": "9c89640d34ac2ddb71dfde9fc53161b76ff03121369e896b62aa2c333fec78ce",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -27,8 +26,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "6b9bea5015411825cd512c113d4a5915d36d2945ff4b23f981e09920cc5bf17d",
-      "size": 879823
+      "sha256": "1755db0e09d344fa11cf86f564d424276e9a4dd2c2bff636d6f780ad3b195f51",
+      "size": 879932
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -99,16 +98,16 @@
       "size": 68839
     },
     "src/renderer/wiki.css": {
-      "sha256": "6f99df393d951a012421933a50caf35e63873143e496c78f25254800ba1118b4",
-      "size": 40310
+      "sha256": "d2ce72339d385a7680dc8ad6893ae87490917a0db6cbe9d5ffefec26c80f5889",
+      "size": 41017
     },
     "src/renderer/wiki.html": {
       "sha256": "eb60727c29d173fb8838d2260b5833875ae796bc75534ef9b6d6a1b087260580",
       "size": 9640
     },
     "src/renderer/wiki.js": {
-      "sha256": "5344dd552c0483cb903efb27237080900a005f6165e7455b6a78913260c5844f",
-      "size": 218866
+      "sha256": "2fb37de37d699ac8979951951600e258ba61438f050d4aa644eec7fa2050e7ab",
+      "size": 225125
     },
     "src/ring-matcher.js": {
       "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",

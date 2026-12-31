@@ -16287,7 +16287,9 @@
       const detail = group && attempt(() => pieces?.getPieceExchangeDetailMasterByUnit(types.EQUIPMENT ?? 3, group));
       const pieceId = safeCall(detail, 'getCostPieceId', 0) || group;
       const balance = pieceId && (attempt(() => pieces?.getUserPiece(pieceId)) || pieceById.get(pieceId));
-      const raw = balance ? safeCall(balance, 'getCount', null) : (pieceId && Array.isArray(dao.UserPieces) ? 0 : null);
+      const raw = balance != null
+        ? (Number.isSafeInteger(balance) ? balance : safeCall(balance, 'getCount', Number.isSafeInteger(balance.count) ? balance.count : null))
+        : (pieceId && dao.UserPieces != null ? 0 : null);
       const count = Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
       let exchanged = null;
       if (detail && typeof pieces?.getUserPieceExchangeHistory === 'function') {
@@ -16296,8 +16298,8 @@
       if (exchanged === null && areaId) exchanged = attempt(() => pieces?.isCompletePieceExchangeArea(areaId)) ?? null;
       const ownedCount = equipmentId ? attempt(() => inventory?.getGroupEquipmentPossessionCount(equipmentId)) : null;
       const hasWeapon = Number.isFinite(ownedCount) ? ownedCount > 0 :
-        (group && Array.isArray(dao.UserEquipments) ? equippedGroups.has(group) : null);
-      const unlocked = exchanged === true || hasWeapon === true ? true : (exchanged === false && hasWeapon !== true ? false : null);
+        (group && dao.UserEquipments != null ? equippedGroups.has(group) : null);
+      const unlocked = exchanged === true || hasWeapon === true ? true : (exchanged === false || hasWeapon === false ? false : null);
       const attrCode = Number(safeCall(unit, 'getAttribute', 0) || safeCall(em, 'getAttribute', 0));
       rows.push({
         areaId, kind:table?.kind, unitId, equipmentId, pieceId, count, exchanged, unlocked,

@@ -1,15 +1,15 @@
 {
   "region": "dual-android",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T04:49:48.593Z",
+  "publishedAt": "2026-12-31T05:49:51.186Z",
   "notes": [
-    "修复连刷关卡资源释放导致的进战斗黑屏隐患，移除进战前强关遮罩并同步脱敏现场诊断快照"
+    "修复专武列表未持有状态误显「解锁未知」并优化专武碎片计数读取"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "6b9bea5015411825cd512c113d4a5915d36d2945ff4b23f981e09920cc5bf17d",
-      "size": 879823
+      "sha256": "1755db0e09d344fa11cf86f564d424276e9a4dd2c2bff636d6f780ad3b195f51",
+      "size": 879932
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",

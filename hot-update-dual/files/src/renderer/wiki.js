@@ -4138,11 +4138,37 @@ function renderDetailPanel(d) {
 
   const blocks = [];
   const weaponRows = (wikiData?.weaponPieces || []).filter(w => (d.kind === w.kind && d.id === w.unitId) || (d.kind === 'equipment' && d.id === w.equipmentId));
-  for (const w of weaponRows) {
+  weaponRows.forEach((w, idx) => {
+    const eqId = Number(w.equipmentId) || 0;
+    const eqEntry = eqId > 0 ? (wikiData?.equipments || []).find((e) => Number(e.id) === eqId) : null;
+    const isUnlocked = w.unlocked != null ? Boolean(w.unlocked) : (eqEntry ? Boolean(eqEntry.owned) : null);
     const name = trLocal(w.weaponName).replaceAll('&','&amp;').replaceAll('<','&lt;');
-    const lock = w.unlocked == null ? '解锁未知' : w.unlocked ? '已解锁' : '未解锁';
-    blocks.push(`<div class="wp-detail">${thumbHtml(w.weaponIcon,'武')}<span>${name} · ${lock}<br>专武碎片 ${w.count ?? '?'} / 100</span></div>`);
-  }
+    const lock = isUnlocked == null ? '解锁未知' : isUnlocked ? '已解锁' : '未解锁';
+    if (d.kind === 'equipment') {
+      const unitName = trLocal(w.unitName || w.name || '').replaceAll('&','&amp;').replaceAll('<','&lt;');
+      const unitBtn = w.kind && w.unitId
+        ? `<button type="button" class="cmp-mini-btn wp-jump-btn" data-jump-kind="${w.kind}" data-jump-id="${w.unitId}">查看所属角色 →</button>`
+        : '';
+      blocks.push(
+        `<div class="wp-detail-card">` +
+          `<div class="wp-detail">${thumbHtml(w.weaponIcon,'武')}<span class="wp-detail-meta"><strong>${name}</strong> · ${lock}<br>专武碎片 ${w.count ?? '?'} / 100${unitName ? ` · 所属：${unitName}` : ''}</span>${unitBtn}</div>` +
+        `</div>`
+      );
+    } else {
+      const actions = eqId > 0
+        ? `<div class="wp-detail-actions">` +
+            `<button type="button" class="cmp-mini-btn wp-toggle-btn" data-eq-id="${eqId}" data-wp-idx="${idx}" aria-expanded="false">查看武器详情 ▾</button>` +
+            `<button type="button" class="cmp-mini-btn wp-jump-btn" data-jump-kind="equipment" data-jump-id="${eqId}" title="跳转到独立武器详情页">独立页 →</button>` +
+          `</div>`
+        : '';
+      blocks.push(
+        `<div class="wp-detail-card" data-eq-id="${eqId}" data-wp-idx="${idx}">` +
+          `<div class="wp-detail${eqId > 0 ? ' is-clickable' : ''}" data-wp-toggle="${idx}">${thumbHtml(w.weaponIcon,'武')}<span class="wp-detail-meta"><strong>${name}</strong> · ${lock}<br>专武碎片 ${w.count ?? '?'} / 100</span>${actions}</div>` +
+          `<div class="wp-inline-body" id="wp-inline-body-${idx}" hidden></div>` +
+        `</div>`
+      );
+    }
+  });
   let portraitHtml = '';
   const portraits = Array.isArray(d.portraits) ? d.portraits.filter((p) => p && p.url) : [];
   if (portraits.length > 0) {
@@ -4207,6 +4233,81 @@ function renderDetailPanel(d) {
     ? portraitHtml + '<div class="detail-info">' + blocks.join('') + '</div>'
     : blocks.join('') || '<div class="empty-state">暂无更多详情数据</div>';
   for (const el of $('detail-body').querySelectorAll('[data-icon-url]')) void hydrateIconContainer(el);
+
+  const renderInlineWeaponDetail = (wd) => {
+    const tags = [];
+    if (wd.rarityLabel) tags.push(`<span class="tag ${wd.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${wd.rarityLabel}</span>`);
+    if (wd.attr) tags.push(`<span class="tag">${wd.attr}属性</span>`);
+    if (wd.weaponLabel) tags.push(`<span class="tag">${trLocal(wd.weaponLabel)}</span>`);
+    tags.push(`<span class="tag ${wd.owned ? 'tag-owned' : ''}">${wd.owned ? '已持有' : '未持有'}</span>`);
+    const parts = [`<div class="wp-inline-tags">${tags.join('')}</div>`, weaponTable(wd)];
+    if (wd.description) {
+      parts.push(`<div class="skill-box"><div class="skill-box-head">武器说明</div><p>${trLocal(wd.description)}</p></div>`);
+    }
+    for (const sk of wd.skills || []) {
+      parts.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${sk.kind}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description) || '（无详细文本）'}</p></div>`);
+    }
+    return parts.join('');
+  };
+
+  for (const jumpBtn of $('detail-body').querySelectorAll('.wp-jump-btn')) {
+    jumpBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const jKind = jumpBtn.dataset.jumpKind;
+      const jId = Number(jumpBtn.dataset.jumpId) || 0;
+      if (jKind && jId > 0) void openDetail(jKind, jId);
+    });
+  }
+
+  for (const card of $('detail-body').querySelectorAll('.wp-detail-card[data-eq-id]')) {
+    const eqId = Number(card.dataset.eqId) || 0;
+    const idx = card.dataset.wpIdx;
+    if (!eqId) continue;
+    const toggleBtn = card.querySelector('.wp-toggle-btn');
+    const headerRow = card.querySelector(`[data-wp-toggle="${idx}"]`);
+    const bodyEl = $(`wp-inline-body-${idx}`);
+    if (!toggleBtn || !bodyEl) continue;
+
+    const handleToggle = async () => {
+      const opening = bodyEl.hidden;
+      if (!opening) {
+        bodyEl.hidden = true;
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.textContent = '查看武器详情 ▾';
+        return;
+      }
+      bodyEl.hidden = false;
+      toggleBtn.setAttribute('aria-expanded', 'true');
+      toggleBtn.textContent = '收起武器详情 ▴';
+      const cacheKey = `${currentSlot}:equipment:${eqId}`;
+      if (detailCache.has(cacheKey)) {
+        bodyEl.innerHTML = renderInlineWeaponDetail(detailCache.get(cacheKey));
+        return;
+      }
+      bodyEl.innerHTML = '<div class="wp-inline-loading">正在读取武器面板与技能…</div>';
+      const seq = detailSeq;
+      const slot = currentSlot;
+      const res = await window.wikiApi.getDetail(slot, 'equipment', eqId).catch(() => null);
+      if (seq !== detailSeq || slot !== currentSlot || !bodyEl.isConnected) return;
+      if (!res || !res.ok || !res.detail) {
+        bodyEl.innerHTML = `<div class="wp-inline-loading">${(res && res.error) || '读取武器详情失败，请刷新后重试'}</div>`;
+        return;
+      }
+      const wd = { ...res.detail, kind: 'equipment', id: eqId };
+      detailCache.set(cacheKey, wd);
+      bodyEl.innerHTML = renderInlineWeaponDetail(wd);
+    };
+
+    toggleBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      void handleToggle();
+    });
+    if (headerRow) {
+      headerRow.addEventListener('click', () => {
+        void handleToggle();
+      });
+    }
+  }
 
   if (portraits.length > 0) {
     let activePortraitIdx = 0;
@@ -4300,6 +4401,13 @@ async function translateCurrentDetail() {
   btn.disabled = true;
   btn.textContent = '翻译中…';
   try {
+    const expandedEqIds = new Set();
+    for (const card of $('detail-body').querySelectorAll('.wp-detail-card[data-eq-id]')) {
+      const idx = card.dataset.wpIdx;
+      const bodyEl = $(`wp-inline-body-${idx}`);
+      const eqId = Number(card.dataset.eqId) || 0;
+      if (eqId > 0 && bodyEl && !bodyEl.hidden) expandedEqIds.add(eqId);
+    }
     const texts = [currentDetail.name, currentDetail.description];
     for (const sk of currentDetail.skills || []) {
       texts.push(sk.name, sk.description);
@@ -4307,11 +4415,30 @@ async function translateCurrentDetail() {
     for (const pf of currentDetail.profiles || []) {
       texts.push(pf.text);
     }
+    const weaponRows = (wikiData?.weaponPieces || []).filter(
+      (w) => (currentDetail.kind === w.kind && currentDetail.id === w.unitId) || (currentDetail.kind === 'equipment' && currentDetail.id === w.equipmentId)
+    );
+    for (const w of weaponRows) {
+      if (w.weaponName) texts.push(w.weaponName);
+      if (w.unitName) texts.push(w.unitName);
+      const eqId = Number(w.equipmentId) || 0;
+      const wd = eqId > 0 ? detailCache.get(`${reqSlot}:equipment:${eqId}`) : null;
+      if (wd) {
+        texts.push(wd.name, wd.description, wd.weaponLabel);
+        for (const sk of wd.skills || []) {
+          texts.push(sk.name, sk.description);
+        }
+      }
+    }
     const res = await window.wikiApi.translateTexts(texts.filter(Boolean));
     if (seq !== detailSeq || loadSeq !== wikiLoadSeq || reqSlot !== currentSlot) return;
     if (res && res.map) {
       Object.assign(meta.cache, res.map);
       renderDetailPanel(currentDetail);
+      for (const eqId of expandedEqIds) {
+        const toggleBtn = $('detail-body').querySelector(`.wp-toggle-btn[data-eq-id="${eqId}"]`);
+        if (toggleBtn) toggleBtn.click();
+      }
     }
     if (res && res.ok === false && res.error) {
       btn.textContent = res.error.includes('仅离线') ? '当前为离线模式' : '翻译失败';
