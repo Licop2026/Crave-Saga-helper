@@ -7399,12 +7399,17 @@ function launchFromPanel(kind) {
         }
         Object.assign(scope, { mode, levels: [...new Set(levels)], source, help, maxBattles: max });
       } else {
-        const { strategy, deckId, maxStages } = settings;
+        const { strategy, deckId, maxStages, eventDailyBattle } = settings;
         if (!['counter', 'last', 'fixed'].includes(strategy) || !inRange(maxStages, 1, 100) ||
             (strategy === 'fixed' && !slots[target].engine.decks?.some(d => d.id === deckId && d.hasCharacters))) {
           return { ok: false, error: '请检查推图队伍和关数上限' };
         }
-        Object.assign(scope, { strategy, deckId: strategy === 'fixed' ? deckId : 0, maxStages });
+        Object.assign(scope, {
+          strategy,
+          deckId: strategy === 'fixed' ? deckId : 0,
+          maxStages,
+          ...(eventDailyBattle === true || extra?.eventDailyBattle === true ? { eventDailyBattle: true } : {}),
+        });
       }
     }
     const execute = kind === 'raid' ? executeRaidFarmFlow : executeQuestPushFlow;

@@ -1,15 +1,15 @@
 {
   "region": "dual",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T15:01:54.580Z",
+  "publishedAt": "2026-12-31T16:12:05.646Z",
   "notes": [
-    "新增「活动耗体每日限次关免扫荡券直接打（省券）」：可在「活动」页一键点击直打，或在「推图」页目标中选择，自动 FULL AUTO 打完需要体力的活动每日限次关（0 扫荡券消耗）"
+    "修复「活动」页点击「免扫荡券直接打耗体限次关（省券）」误报「活动或 AP 预留无效，请刷新」及未透传限次直打模式的问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "d5e70953d7aadbff694a7a850f7b03fa657f68ebedfa010b45de9ae4a9736860",
+      "sha256": "a6ef8be021337f5d10651f05f4db5f6db22da66ddabaf2c2b7ffa66c61bae1c1",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -37,8 +37,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "95171a59e3e9e4b9a61e21e5ff647a966c8a70206cbf33ee9f234616851aa884",
-      "size": 398431
+      "sha256": "041180f2fda522710d24f7794977c27211b89a8dd5a66544459a81fa7402d166",
+      "size": 398600
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -57,8 +57,8 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "06519de82cfcb59957dcf49e8ba656d9c8fda3c33ab5388849910285a6a2409b",
-      "size": 229856
+      "sha256": "cc8e4f53a46be8f7d647bb9b479db84c92862c7b3a2a314e42e57c9385d5d6eb",
+      "size": 230113
     },
     "src/renderer/index.html": {
       "sha256": "92e808b0e13063bc8f4c1cc61790a423010c6a8cd59b017e00574ca4e163ed21",

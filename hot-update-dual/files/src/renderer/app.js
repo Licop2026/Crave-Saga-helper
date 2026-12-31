@@ -3215,16 +3215,20 @@ $('btn-ev-daily-battle')?.addEventListener('click', () => {
     'events',
     {
       plan: JSON.stringify(plan),
-      eventDailyBattle: true,
       eventId,
-      maxStages: Number(planSt?.dailyMax) || 15,
-      apReserve: Number(planSt?.apReserve) || 0,
-      strategy: sweepDeck > 0 ? 'fixed' : 'last',
-      deckId: sweepDeck,
+      eventDailyBattle: true,
+      eventPush: {
+        strategy: sweepDeck > 0 ? 'fixed' : 'last',
+        deckId: sweepDeck,
+        maxStages: Math.max(1, Math.min(100, Math.floor(Number(planSt?.dailyMax) || 15))),
+        apReserve: Math.max(0, Math.min(9999, Math.floor(Number(planSt?.apReserve) || 0))),
+        eventDailyBattle: true,
+      },
     },
     ctx.accountKey || undefined
   ).then((res) => {
     if (res && res.ok === false) showToast(res.error || '活动限次关直打未启动', 'warn');
+    else if (res && res.ok) showToast('已启动活动每日限次关直打（免扫荡券）', 'success');
   });
 });
 $('btn-ev-raid')?.addEventListener('click', () => launchTask('raid', true));
