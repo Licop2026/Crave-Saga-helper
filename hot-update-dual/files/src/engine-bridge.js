@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.sd1') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest3') {
     return true;
   }
 
@@ -978,6 +978,7 @@
 
   function requestStop() {
     stopEpoch++;
+    if (questExit) questExit.launch = null;
     stopRequested = true;
     return true;
   }
@@ -1667,7 +1668,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.sd1',
+      bridgeVersion: '3.0.0-tw.14.quest3',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -4531,10 +4532,15 @@
     return (place && place.key) || '';
   }
 
+  function hasQuestRewardPopup(core) {
+    return !!core.scene && walkSceneComponents(core.scene, (name, comp, node) =>
+      node.activeInHierarchy !== false && comp.enabled !== false && raidRewardPopup.test(name)).length > 0;
+  }
+
   // Transition data can describe a future root before the new scene exists.
   function questSceneReady(core, place, requireHome = false) {
     if (!core.ready || !core.scene || !core.sceneMgr || !place.inGame ||
-        core.sceneMgr.isDuringTransition() || isClientLoading() || hasResumableBattleSession(core)) return false;
+        core.sceneMgr.isDuringTransition() || isClientLoading() || !raidSessionReleased(core) || hasQuestRewardPopup(core)) return false;
     const current = core.sceneMgr._currentRootName;
     if (current === 'BATTLE' || place.key === 'BATTLE') return false;
     if (!requireHome) return true;
@@ -4708,9 +4714,7 @@
       };
     }
     if (!questSceneReady(liveCore, afterPlace, options.exitRoot === 'HOME') ||
-        findActiveQuestResults(liveCore).length > 0 ||
-        walkSceneComponents(liveCore.scene, (name, comp, node) =>
-          node.activeInHierarchy !== false && comp.enabled !== false && raidRewardPopup.test(name)).length > 0) {
+        findActiveQuestResults(liveCore).length > 0) {
       return waiting;
     }
 
@@ -4819,19 +4823,26 @@
     return { state: 'settling' };
   }
 
-  const battleDiagState = { lastErr: '', lastErrAt: 0, webglLost: false, hooked: false };
-  function recordDiagError(prefix, err) {
+  const battleDiagState = { scope: null, webglLost: false, hooked: false };
+  function beginBattleDiag(key) {
+    ensureBattleDiagHooks();
+    battleDiagState.scope = { key, startedAt: Date.now(), lastErr: '', site: '', lastErrAt: 0 };
+    return battleDiagState.scope;
+  }
+
+  function recordDiagError(prefix, err, scope = battleDiagState.scope) {
+    if (!scope || scope !== battleDiagState.scope) return;
     try {
-      const raw = (err && (err.message || err.reason?.message || err.reason || err)) || '';
-      const cleaned = String(raw)
-        .replace(/https?:\/\/\S+/gi, '<url>')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 120);
-      if (cleaned) {
-        battleDiagState.lastErr = `${prefix}:${cleaned}`;
-        battleDiagState.lastErrAt = Date.now();
-      }
+      // Never copy arbitrary page messages, URLs, query strings or native payloads into logs.
+      const msg = String(err?.message || err || '');
+      const property = msg.match(/Cannot read properties of (null|undefined) \(reading ['"]([a-zA-Z_$][\w$]{0,31})['"]\)/);
+      const label = property ? property[0] : /^(?:TypeError|Error|ReferenceError|RangeError|SyntaxError)$/.test(err?.name)
+        ? err.name : 'client_error';
+      const sites = String(err?.stack || '').split('\n').slice(1, 6)
+        .map(line => line.match(/:(\d{1,8}:\d{1,8})\)?\s*$/)?.[1]).filter(Boolean);
+      scope.lastErr = prefix + ':' + label;
+      scope.site = sites.slice(0, 3).join('>');
+      scope.lastErrAt = Date.now();
     } catch {}
   }
   function ensureBattleDiagHooks() {
@@ -4850,7 +4861,7 @@
     } catch {}
   }
   function collectBattleStallDiag(core, place, state, hasLoader, hasSys) {
-    const errFresh = battleDiagState.lastErr && (Date.now() - battleDiagState.lastErrAt < 180000);
+    const scope = battleDiagState.scope;
     return {
       state,
       scene: (core && core.sceneName) || '',
@@ -4862,102 +4873,148 @@
       bSys: hasSys ? 1 : 0,
       session: hasResumableBattleSession(core) ? 1 : 0,
       webglLost: battleDiagState.webglLost ? 1 : 0,
-      lastErr: errFresh ? battleDiagState.lastErr : '',
+      lastErr: scope?.lastErr || '',
+      site: scope?.site || '',
+      errMs: scope?.lastErr ? scope.lastErrAt - scope.startedAt : null,
     };
   }
 
+  function startQuestBattle(service, args) {
+    // Preserve callback boundaries. A single array is not a successful multi-argument callback.
+    return submitNative(resolve => service.startBattle(...args, (...values) => {
+      if (values.length === 1) return resolve(values[0]);
+      if (values[0] === 0 && (values.length === 2 ||
+          (values.length === 4 && Array.isArray(values[2]) && Array.isArray(values[3])))) {
+        return resolve(values[1]);
+      }
+      resolve(null);
+    }));
+  }
+
+  function questBattleReplyProblem(model, stageId, types) {
+    if (!model || typeof model !== 'object' || Array.isArray(model)) return '回执格式异常';
+    if (!isServiceReplyOk(model) || (model.errStatus != null && Number(model.errStatus) !== 0)) return '服务返回错误';
+    const ids = [model.stageId, safeCall(model, 'getStageId', null)].filter(id => id != null);
+    if (!ids.length || ids.some(id => String(id) !== String(stageId))) return '关卡编号缺失或不一致';
+    const type = model.battleType ?? safeCall(model, 'getBattleType', null);
+    if (type != null && (type === types.RAID || type === types.EVENT_RAID)) return '战斗类型不符';
+    if ('user' in model && model.user === null) return '回执的 user 为空';
+    return '';
+  }
+
+  // A child may still be inactive while the client is constructing the battle.
+  // Only use a singleton attached to this scene and matching this exact quest.
+  function questLoaderProbe(core, expectedStageId) {
+    const found = walkSceneComponents(core.scene, name => name === 'BattleLoader');
+    const active = found.find(({node,comp}) => node.activeInHierarchy !== false && comp.enabled !== false && comp.isValid !== false);
+    if (active) return { loader: active.comp, pending: true };
+    if (found.length) return { loader: null, pending: true };
+    const module = req('BattleLoader');
+    if (!module?.getInstance) return { loader: null, pending: false };
+    try {
+      const instance = module.getInstance();
+      if (!instance || instance.isValid === false || instance.node?.isValid === false) return { loader: null, pending: false };
+      const pending = { loader: null, pending: true };
+      if (instance.enabled === false || !instance.node || expectedStageId == null) return pending;
+      let node = instance.node;
+      while (node && node !== core.scene) {
+        if (node.active === false || node.activeInHierarchy === false) return pending;
+        node = node.parent;
+      }
+      if (!node) return pending;
+      const model = instance.getStageModel?.();
+      if (questBattleReplyProblem(model, expectedStageId, core.GameConst.BATTLE_TYPE)) return pending;
+      return { loader: instance, pending: true };
+    } catch { return { loader: null, pending: true }; }
+  }
+
+  function transitionQuestScene(core, params, force, scope) {
+    const { SceneConst, sceneMgr } = core;
+    const pending = sceneMgr.transition(SceneConst.ROOT_NAME.BATTLE, SceneConst.WINDOW_NO.TOP,
+      false, getFullAutoBattleParams(params), undefined, force);
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch(err => recordDiagError('trans', err, scope));
+    }
+  }
+
+  // Recreate only the client scene. No service call, AP use, network retry or result acknowledgement.
+  function tryRebuildQuestScene(core, options, exit, diag) {
+    const launch = exit?.launch;
+    if (!launch || launch.retried || exit.fighting || exit.outcome || exit.leaving || exit.id !== options.questPollId ||
+        String(exit.expectedStageId) !== String(options.expectedStageId)) return false;
+    const now = Date.now();
+    const session = core.dao?.BattleSession;
+    if (stopRequested || stopEpoch !== launch.epoch || !launch.fp || launch.fp !== computeAccountFingerprint(core.basic) ||
+        launch.dao !== core.dao || launch.manager !== core.sceneMgr || !session || session !== launch.session ||
+        !diag.session || diag.webglLost || now - launch.scope.startedAt > 120000 ||
+        questBattleReplyProblem(launch.params.stageModel, exit.expectedStageId, core.GameConst.BATTLE_TYPE)) {
+      exit.launch = null;
+      return false;
+    }
+    const stage = session.stageId ?? safeCall(session, 'getStageId', null);
+    const type = session.battleType ?? safeCall(session, 'getBattleType', null);
+    if (String(stage) !== String(exit.expectedStageId) || type == null || type !== launch.type ||
+        type === core.GameConst.BATTLE_TYPE.RAID || type === core.GameConst.BATTLE_TYPE.EVENT_RAID) {
+      exit.launch = null;
+      return false;
+    }
+    if (operation || pendingWrite || diag.inTrans || diag.clientLoading || diag.root !== 'BATTLE' ||
+        countOpenPopups(core).some(({node,comp}) => node.activeInHierarchy !== false && comp.enabled !== false)) {
+      launch.missingSince = null;
+      return false;
+    }
+    launch.missingSince ??= now;
+    if (now - launch.missingSince < 30000) return false;
+    // Active-only scene traversal cannot rule out a partially constructed inactive loader.
+    if (core.scene.getComponentsInChildren?.('BattleLoader')?.length) return false;
+    launch.retried = true;
+    try {
+      transitionQuestScene(core, launch.params, true, launch.scope);
+    } catch (err) {
+      recordDiagError('rebuild', err, launch.scope);
+      throw new Error('原战斗画面恢复失败，请刷新后继续或结算原战斗，勿重复出击');
+    }
+    return true;
+  }
+
   async function pollActiveBattle(options = {}) {
-    ensureBattleDiagHooks();
+    const diagKey = options.questPollId ?? (options.exitRoot === 'RAID' ? 'raid:' + options.raidPollId : 'other:' + options.expectedStageId);
+    if (options.questPollId != null && (!questExit || questExit.id !== String(options.questPollId) ||
+        String(questExit.expectedStageId) !== String(options.expectedStageId))) {
+      return { state: 'desync_title', reason: '原战斗监控已失效，已停止操作' };
+    }
+    if (battleDiagState.scope?.key !== diagKey) beginBattleDiag(diagKey);
     const core = getCore();
     const place = getCurrentPlace(core);
     if (!core.ready || !core.scene || place.key === 'BOOT') {
+      if (options.questPollId != null && questExit?.launch) questExit.launch.missingSince = null;
       const leavingQuest = options.exitRoot !== 'RAID' && questExit?.leaving &&
         options.questPollId != null && String(options.questPollId) === questExit.id;
       const st = leavingQuest ? 'settling' : 'loading';
       return { state: st, diag: collectBattleStallDiag(core, place, st, false, false) };
     }
+    if (options.questPollId != null && (stopRequested || questExit.epoch !== stopEpoch ||
+        (questExit.fp && questExit.fp !== computeAccountFingerprint(core.basic)))) {
+      questExit.launch = null;
+      return { state: 'desync_title', reason: '战斗期间任务已停止或原账号无法核实' };
+    }
     if (options.exitRoot === 'RAID' && options.room && hasResumableBattleSession(core)) {
       const currentRoom = roomKey(core.dao.BattleSession.getRaidCd?.());
       if (currentRoom && currentRoom !== options.room) throw new Error('RAID 战斗房间已变化，停止监控');
     }
-    const issue = connectionIssue(core, true);
+    // Before a quest has actually started, a retry prompt may replay the entry request.
+    const issue = connectionIssue(core, options.questPollId == null || !!questExit?.fighting);
     if (issue) return {
       state: issue.status === 'disconnected' ? 'disconnected' : 'desync_title',
       recoverable: issue.status === 'title', reason: issue.reason,
     };
-    const netRetry = tryHandleBattleNetworkRetryPopup(core, options.raidPollId ?? options.expectedStageId ?? options.exitRoot);
+    const netRetry = tryHandleBattleNetworkRetryPopup(core, options.questPollId ?? options.raidPollId ?? options.expectedStageId ?? options.exitRoot);
     if (netRetry) {
       return netRetry;
     }
-    const BattleEndResultConst = req('BattleEndResultConst');
     const BattleConst = req('BattleConst');
     const BattleMenuAction = req('BattleMenuAction');
     const BattleServiceLogic = req('BattleServiceLogic');
-    const ButtonUtils = req('ButtonUtils');
-
-    const nudgeQuestResultNext = (resEntry) => {
-      const resName = (resEntry && resEntry.name) || '';
-      const resComp = resEntry && resEntry.comp;
-      const resNode = (resEntry && resEntry.node) || core.scene;
-      const methodOrder =
-        options.exitRoot === 'RAID' || /Raid/i.test(resName)
-          ? ['_onTapRaidButton', '_onTapNextButton', '_onTapNextButton1', '_onTapNextButton2', '_onTapNext', '_onClickNext', '_onTapCloseButton', '_onTapOkButton', '_finishCallback']
-          : ['_onTapNextButton', '_onTapNextButton1', '_onTapNextButton2', '_onTapNext', '_onClickNext', '_onTapCloseButton', '_onTapOkButton', '_finishCallback'];
-      if (resComp) {
-        for (const key of methodOrder) {
-          if (typeof resComp[key] === 'function') {
-            try {
-              resComp[key]();
-              return true;
-            } catch {}
-          }
-        }
-      }
-      // Fallback: locate an active visible "次へ / NEXT / 下一步 / OK" cc.Button on the result UI and fire its click handler
-      if (!resNode) return false;
-      const NEXT_BTN_TEXT_RE = /^(?:次へ|次へ進む|NEXT|下一步|继续|繼續|閉じる|OK|確認|确认|完了|完成|戻る|返回)$/i;
-      const NEXT_BTN_NODE_RE = /(?:^|[_-])(?:next|btn_?next|next_?btn|btn_?ok|ok_?btn|btn_?close)(?:$|[_-])/i;
-      const readNodeText = (root) => {
-        const texts = [];
-        const scan = (n) => {
-          if (!n || n.active === false) return;
-          for (const c of n._components || []) {
-            const cn = getCompClassName(c);
-            if ((cn === 'cc.Label' || cn === 'cc.RichText' || typeof c.string === 'string') && c.string) {
-              const t = String(c.string).replace(/<[^>]+>/g, '').trim();
-              if (t) texts.push(t);
-            }
-          }
-          for (const ch of n.children || []) scan(ch);
-        };
-        scan(root);
-        return texts.join('');
-      };
-      const buttons = walkSceneComponents(
-        resNode,
-        (cname, comp, node) =>
-          (cname === 'cc.Button' || (comp && Array.isArray(comp.clickEvents))) &&
-          node.activeInHierarchy !== false &&
-          comp.enabled !== false &&
-          comp.interactable !== false
-      );
-      const target =
-        buttons.find(({ node }) => NEXT_BTN_TEXT_RE.test(readNodeText(node))) ||
-        buttons.find(({ node }) => NEXT_BTN_NODE_RE.test(String(node.name || '')));
-      if (target && target.comp) {
-        try {
-          if (window.cc && cc.Component && cc.Component.EventHandler && Array.isArray(target.comp.clickEvents) && target.comp.clickEvents.length > 0) {
-            cc.Component.EventHandler.emitEvents(target.comp.clickEvents, { target: target.node, currentTarget: target.node });
-            return true;
-          }
-          if (target.node && typeof target.node.emit === 'function') {
-            target.node.emit('click', target.comp);
-            return true;
-          }
-        } catch {}
-      }
-      return false;
-    };
 
     const raid = options.exitRoot === 'RAID' ? raidExitFor(options.raidPollId) : null;
     if (raid) {
@@ -4966,7 +5023,11 @@
     } else {
       const qExit = questExitFor(options.questPollId, options.expectedStageId ?? null);
       const outcome = await pollQuestExit(core, place, options, qExit);
-      if (outcome) return outcome;
+      if (outcome) {
+        qExit.launch = null;
+        return outcome;
+      }
+      if (qExit.launch && place.key !== 'BATTLE') qExit.launch.missingSince = null;
     }
 
     if (place.key !== 'BATTLE') {
@@ -4976,16 +5037,39 @@
       return { state: 'not_in_battle', place: place.key };
     }
 
-    const loaders = core.scene ? walkSceneComponents(core.scene, (cname) => cname === 'BattleLoader') : [];
-    const loader = loaders[0] && loaders[0].comp;
-    const bSys = loader && typeof loader.getBattleSystem === 'function' ? loader.getBattleSystem() : null;
-    if (!bSys || !bSys.getBattleFsm || !bSys.getBattleFsm()) {
-      return { state: 'loading_battle', diag: collectBattleStallDiag(core, place, 'loading_battle', Boolean(loader), Boolean(bSys)) };
+    const quest = options.exitRoot !== 'RAID' && options.questPollId != null ? questExit : null;
+    const probe = quest ? questLoaderProbe(core, options.expectedStageId) : null;
+    const loader = probe ? probe.loader : walkSceneComponents(core.scene, name => name === 'BattleLoader')[0]?.comp;
+    if (quest && probe.pending) quest.launch = null;
+    // Some loaders become visible before their system or stage is readable.
+    let bSys, fsm, stageModel, fsmState;
+    try {
+      bSys = loader?.getBattleSystem?.();
+      fsm = bSys?.getBattleFsm?.();
+      if (typeof fsm?.getCurrentState === 'function') {
+        fsmState = fsm.getCurrentState();
+        stageModel = loader.getStageModel?.();
+      }
+    } catch (err) {
+      if (!quest) throw err;
+      recordDiagError('loader', err);
+      return { state: 'loading_battle', diag: collectBattleStallDiag(core, place, 'loading_battle', !!loader, !!bSys) };
     }
-
-    const fsmState = bSys.getBattleFsm().getCurrentState();
-    const stageModel = loader.getStageModel();
-    const battleType = stageModel ? stageModel.battleType : 0;
+    if (typeof fsm?.getCurrentState !== 'function' || (quest && (fsmState == null || !stageModel))) {
+      const diag = collectBattleStallDiag(core, place, 'loading_battle', Boolean(loader), Boolean(bSys));
+      const sceneRetried = !!quest && tryRebuildQuestScene(core, options, quest, diag);
+      if (quest?.launch?.retried) diag.rebuilt = 1;
+      return { state: 'loading_battle', diag, sceneRetried };
+    }
+    const battleType = stageModel?.battleType ?? safeCall(stageModel, 'getBattleType', 0);
+    if (quest) {
+      const currentId = stageModel.stageId ?? safeCall(stageModel, 'getStageId', null);
+      if ((currentId != null && String(currentId) !== String(options.expectedStageId)) ||
+          battleType === core.GameConst.BATTLE_TYPE.RAID || battleType === core.GameConst.BATTLE_TYPE.EVENT_RAID) {
+        return { state: 'desync_title', reason: '当前战斗与出击关卡不一致，已停止操作' };
+      }
+      quest.fighting = true;
+    }
     const isEventRaidBattle = battleType === core.GameConst.BATTLE_TYPE.EVENT_RAID;
     const isRaid = battleType === core.GameConst.BATTLE_TYPE.RAID || isEventRaidBattle;
 
@@ -5006,7 +5090,8 @@
         }
       } catch {}
     }
-    const continuePopups = raid ? [] : walkSceneComponents(core.scene, (cname) => /ContinueConfirmPopup|RaidBattleRescueRequestPopup/i.test(cname));
+    const continuePopups = raid ? [] : walkSceneComponents(core.scene, (cname, comp, node) =>
+      /ContinueConfirmPopup/i.test(cname) && comp.enabled !== false && node.activeInHierarchy !== false);
 
     if (raid && !stageModel) return { state: 'loading_battle' };
     if (raid && (!isRaid || (typeof options.isEventRaid === 'boolean' && options.isEventRaid !== isEventRaidBattle))) {
@@ -5100,9 +5185,7 @@
 
     const winStateKey = BattleConst?.BattleFsm?.State?.win ?? 'win';
     if (!raid && (fsmState === winStateKey || /^(?:win|victory|result|end|finish)$/i.test(String(fsmState || '')))) {
-      if (nudgeQuestResultNext(null)) {
-        return { state: 'settling', fsmState };
-      }
+      // Only pollQuestExit can confirm a result. Never click an unrelated OK/Next button.
       return { state: 'settling', fsmState };
     }
 
@@ -6433,9 +6516,25 @@
             stageMaster.getCostItemType(), stageMaster.getCostItemId()) >= stageMaster.getCostItemCount()))) {
         return {action:'blocked', apPotionsUsed, potionItems, summary:'关卡、门票或体力已变化，未发起战斗'};
       }
+      if (safeCall(stageModel, 'isBattleLimit', false)) {
+        const remBattle = safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel);
+        if (remBattle === null || !Number.isSafeInteger(Number(remBattle)) || Number(remBattle) <= 0) {
+          return {
+            action: 'blocked',
+            apPotionsUsed,
+            potionItems,
+            summary: `关卡「${stageName}」今日挑战次数已用完或无法核实`,
+          };
+        }
+      }
+
+      if (typeof service.startBattle !== 'function' || (service.startBattle.length > 0 && service.startBattle.length < 5)) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: '无法确认开战接口参数，未出击' };
+      }
+      const supportsLapsArg = service.startBattle.length !== 5;
       const deckChoice = pickDeckForBattle(core, stageModel, deckStrategy, fixedDeckId, false);
       if (deckStrategy === 'fixed' && fixedDeckId && deckChoice.deckId !== fixedDeckId) {
-        return { action: 'blocked', summary: '未能使用指定推图队，已停止' };
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: '未能使用指定推图队，已停止' };
       }
       const friendPool =
         (questModel && Array.isArray(questModel.friends) && questModel.friends.length > 0 && questModel.friends) ||
@@ -6469,7 +6568,7 @@
         userQuestModel,
         unitAp: apNeeded,
         apReserve,
-        desiredMult: isScoreAttack ? 1 : apBoostMultiplier,
+        desiredMult: isScoreAttack || !supportsLapsArg ? 1 : apBoostMultiplier,
         currentStamina: UserUtils.getUserBasicData().getCurrentStamina(),
         GameConst,
         CampaignUtils,
@@ -6507,22 +6606,6 @@
         });
       }
 
-      if (safeCall(stageModel, 'isBattleLimit', false)) {
-        const remBattle = safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel);
-        if (remBattle !== null && Number.isFinite(Number(remBattle)) && Number(remBattle) <= 0) {
-          return {
-            action: 'blocked',
-            apPotionsUsed,
-            potionItems,
-            summary: `关卡「${stageName}」今日剩余挑战次数已用完`,
-          };
-        }
-      }
-
-      const supportsLapsArg =
-        typeof service.startBattle !== 'function' ||
-        service.startBattle.length === 0 ||
-        service.startBattle.length >= 6;
       const laps = supportsLapsArg ? boostPlan.laps : 0;
       const totalApNeeded = apNeeded * (laps + 1);
       if (UserUtils.getUserBasicData().getCurrentStamina() < totalApNeeded + apReserve) {
@@ -6540,10 +6623,7 @@
         }
       }
 
-      const startArity = typeof service.startBattle === 'function' ? service.startBattle.length : 0;
-      const effectiveLaps = startArity > 0 && startArity <= 5 ? 0 : laps;
-      const effectiveMult = effectiveLaps + 1;
-      const effectiveApCost = apNeeded * effectiveMult;
+      const effectiveMult = laps + 1;
 
       // The scene may have changed during the asynchronous stage/party/AP checks (e.g. first-clear / level-up popups).
       if (!isScoreAttack) {
@@ -6551,13 +6631,7 @@
         while (!stopRequested && Date.now() < settleDeadline) {
           closeSafePopups(true);
           const liveChk = getCore();
-          const hasRewardPopup = Boolean(
-            liveChk.scene &&
-            walkSceneComponents(liveChk.scene, (name, comp, node) =>
-              node.activeInHierarchy !== false && comp.enabled !== false && raidRewardPopup.test(name)
-            ).length > 0
-          );
-          if (questSceneReady(liveChk, getCurrentPlace(liveChk)) && !findActiveQuestResults(liveChk).length && !hasRewardPopup) {
+          if (questSceneReady(liveChk, getCurrentPlace(liveChk)) && !findActiveQuestResults(liveChk).length) {
             break;
           }
           await sleep(300);
@@ -6567,68 +6641,86 @@
           return { action: 'blocked', apPotionsUsed, potionItems, summary: `${isEvent ? '活动' : '关卡'}场景尚未就绪或上一场结算弹窗未关闭，已安全停止出击` };
         }
       }
-      const battleStage = await withTimeout(
-        callCbCompat(service.startBattle, service, [
-          stageId,
-          deckChoice.deckId,
-          isScoreAttack ? '' : friendChoice.friendUserCd,
-          isScoreAttack ? '' : friendChoice.friendSummonCd,
-          effectiveLaps,
-        ]),
-        20000,
-        `进入关卡 ${stageName}`
-      );
-      const retStageId =
-        battleStage && typeof battleStage === 'object'
-          ? (safeCall(battleStage, 'getStageId', null) ?? (battleStage.stageId ?? null))
-          : null;
-      const validBattleReply =
-        Boolean(battleStage) &&
-        typeof battleStage === 'object' &&
-        isServiceReplyOk(battleStage) &&
-        !(battleStage.errStatus != null && Number(battleStage.errStatus) !== 0) &&
-        (retStageId === null || Number(retStageId) === Number(stageId));
-      if (!validBattleReply) {
-        throw new Error(`启动关卡「${stageName}」失败，服务器未返回有效战斗数据`);
+      const liveBeforeSubmit = getCore();
+      const remaining = safeCall(stageModel, 'isBattleLimit', false)
+        ? safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel) : laps + 1;
+      if (!(Number(remaining) >= laps + 1) || liveBeforeSubmit.sceneMgr !== core.sceneMgr || liveBeforeSubmit.dao !== core.dao ||
+          !(UserUtils.getUserBasicData().getCurrentStamina() >= totalApNeeded + apReserve) ||
+          (stageMaster.getCostItemCount?.() > 0 && !(core.ItemUtils.getItemCountByTypeAndId(
+            stageMaster.getCostItemType(), stageMaster.getCostItemId()) >= stageMaster.getCostItemCount() * (laps + 1)))) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: '出击前场景、次数、体力或门票发生变化，已停止' };
       }
-
-      if (stopRequested) {
-        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: effectiveApCost, apBoostMult: effectiveMult,
+      const epoch = stopEpoch;
+      const fp = computeAccountFingerprint(core.basic);
+      const battlePollId = `q_${++questPollSeq}_${stageId}`;
+      const scope = beginBattleDiag(battlePollId);
+      const unconfirmed = reason => ({
+        action: 'unconfirmed', stageId, stageName, apPotionsUsed, potionItems,
+        summary: `关卡「${stageName}」${reason}，已停止连战，请核对 AP 并在游戏内继续或结算原战斗，勿重复出击`,
+      });
+      let battleStage;
+      try {
+        battleStage = await withTimeout(
+          startQuestBattle(service, [
+            stageId, deckChoice.deckId, isScoreAttack ? '' : friendChoice.friendUserCd,
+            isScoreAttack ? '' : friendChoice.friendSummonCd, ...(supportsLapsArg ? [laps] : []),
+          ]), 20000, `进入关卡 ${stageName}`
+        );
+      } catch (err) {
+        recordDiagError('start', err, scope);
+        return unconfirmed('开战请求未确认');
+      }
+      try {
+        const problem = questBattleReplyProblem(battleStage, stageId, GameConst.BATTLE_TYPE);
+        if (problem) return unconfirmed(problem);
+      } catch {
+        return unconfirmed('开战回执不可读');
+      }
+      if (stopRequested || epoch !== stopEpoch) {
+        return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: totalApNeeded, apBoostMult: effectiveMult,
           apPotionsUsed, potionItems, summary: `关卡「${stageName}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
       }
-      ensureBattleDiagHooks();
-      const ButtonUtils = req('ButtonUtils');
-      if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
-        try { ButtonUtils.enableAllButtons(); } catch {}
-      }
-      await waitNotTransitioning();
-
-      // Mark any leftover result component from prior battles as stale before entering BATTLE
-      markCurrentSceneResultsStale(getCore());
-      const battlePollId = `q_${++questPollSeq}_${stageId}`;
-      questExit = null;
-      questExitFor(battlePollId, stageId);
-
-      const needForceRoot = core.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
       try {
-        const transRet = core.sceneMgr.transition(
-          SceneConst.ROOT_NAME.BATTLE,
-          SceneConst.WINDOW_NO.TOP,
-          false,
-          getFullAutoBattleParams({
-            stageModel: battleStage,
-            deckId: deckChoice.deckId,
-            guestId,
-          }),
-          undefined,
-          needForceRoot
-        );
-        if (transRet && typeof transRet.catch === 'function') {
-          transRet.catch((err) => recordDiagError('trans', err));
+        await waitNotTransitioning();
+        const live = getCore();
+        if (stopRequested || epoch !== stopEpoch || !live.ready || !live.scene || !live.basic ||
+            !getCurrentPlace(live).inGame || core.dao !== live.dao || core.sceneMgr !== live.sceneMgr ||
+            fp !== computeAccountFingerprint(live.basic) || connectionIssue(live) ||
+            findActiveQuestResults(live).length || hasQuestRewardPopup(live)) {
+          return unconfirmed('开战后账号、画面或结算状态变化');
+        }
+        const session = live.dao.BattleSession;
+        const sessionStage = session?.stageId ?? safeCall(session, 'getStageId', null);
+        const sessionType = session?.battleType ?? safeCall(session, 'getBattleType', null);
+        const type = battleStage.battleType ?? safeCall(battleStage, 'getBattleType', bType);
+        const types = GameConst.BATTLE_TYPE;
+        if (session && hasResumableBattleSession(live) && (
+            (sessionStage != null && String(sessionStage) !== String(stageId)) ||
+            (sessionType != null && (sessionType === types.RAID || sessionType === types.EVENT_RAID ||
+              (battleStage.battleType != null && sessionType !== type))))) {
+          return unconfirmed('开战后战斗会话与目标关卡不一致');
+        }
+        const params = { stageModel: battleStage, deckId: deckChoice.deckId, guestId };
+        const exit = questExitFor(battlePollId, stageId);
+        exit.fp = fp;
+        exit.epoch = epoch;
+        const alreadyEntered = live.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
+        if (alreadyEntered && (!hasResumableBattleSession(live) || String(sessionStage) !== String(stageId))) {
+          return unconfirmed('无法核实当前战斗会话');
+        }
+        if (!alreadyEntered) {
+          const ButtonUtils = req('ButtonUtils');
+          try { ButtonUtils?.enableAllButtons?.(); } catch {}
+          markCurrentSceneResultsStale(live);
+          transitionQuestScene(live, params, false, scope);
+          if (!isScoreAttack && fp && live.dao.BattleSession && !questLoaderProbe(live, stageId).pending) {
+            exit.launch = { epoch, fp, params, type, scope, session: live.dao.BattleSession,
+              dao: live.dao, manager: live.sceneMgr, missingSince: null, retried: false };
+          }
         }
       } catch (err) {
-        recordDiagError('transSync', err);
-        throw err;
+        recordDiagError('transSync', err, scope);
+        return unconfirmed('开战后无法确认场景切换');
       }
 
       return {
@@ -6637,8 +6729,8 @@
         stageId,
         stageName,
         isEvent: Boolean(isEvent),
-        apCost: effectiveApCost,
-        apBoostLaps: effectiveLaps,
+        apCost: totalApNeeded,
+        apBoostLaps: laps,
         apBoostMult: effectiveMult,
         apPotionsUsed,
         potionItems,
@@ -13801,10 +13893,10 @@
     9: '魔具',
   };
 
-  function safeCall(obj, fnName, fallback) {
+  function safeCall(obj, fnName, fallback, ...args) {
     try {
       if (obj && typeof obj[fnName] === 'function') {
-        const v = obj[fnName]();
+        const v = obj[fnName](...args);
         return v !== undefined && v !== null ? v : fallback;
       }
     } catch {}
@@ -19374,7 +19466,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.sd1',
+      version: '3.0.0-tw.14.quest3',
     getSnapshot,
     requestStop,
     clearStop,

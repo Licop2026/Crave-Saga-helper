@@ -986,6 +986,8 @@
     const maxBattleMs = 12 * 60 * 1000;
     const maxLoadingStuckMs = 65 * 1000;
     let loadingStuckSince = 0;
+    let incompleteSince = null;
+    let settlingSince = null;
     let lastReportTurn = 0;
     let lastPollErrAt = 0;
     let lastNetRetryCount = 0;
@@ -1013,6 +1015,10 @@
         continue;
       }
 
+      if (poll.sceneRetried) {
+        addLog('warn', '原战斗未加载，已尝试重建一次画面，没有再次出击' +
+          (poll.diag?.lastErr ? ' · ' + poll.diag.lastErr + (poll.diag.site ? ' @' + poll.diag.site : '') : ''));
+      }
       if (poll.state === 'retrying_network') {
         loadingStuckSince = 0;
         const rc = Number(poll.retryCount) || 1;
@@ -1030,6 +1036,11 @@
         return { outcome: 'fatal_title', reason: poll.reason || '游戏连接中断或已返回标题画面' };
       }
       if (poll.state === 'unconfirmed_result') {
+        incompleteSince ??= Date.now();
+        if (battleOptions?.verifyRepeatStage && Date.now() - incompleteSince < 5000) {
+          await interruptibleSleep(500);
+          continue;
+        }
         return { outcome: 'unconfirmed_result', reason: poll.reason || '战斗结算状态无法确认' };
       }
       if (poll.state === 'win') return { outcome: 'win', stageId: poll.stageId };
@@ -1046,18 +1057,25 @@
         if (Date.now() - loadingStuckSince >= maxLoadingStuckMs) {
           return {
             outcome: 'stuck',
-            reason: `关卡「${stageName}」战斗加载超过 45 秒仍未就绪（状态：${poll.state}），已安全停止并保留现场`,
+            reason: '战斗加载超过 ' + maxLoadingStuckMs / 1000 + ' 秒，已停止（' + poll.state +
+              (poll.diag?.lastErr ? ' · ' + poll.diag.lastErr + (poll.diag.site ? ' @' + poll.diag.site : '') : '') +
+              (poll.diag?.session ? '），请刷新并继续或结算原战斗，勿重复出击' : '）'),
           };
         }
       } else {
         loadingStuckSince = 0;
       }
       if (poll.state === 'settling') {
+        settlingSince ??= Date.now();
+        if (exitRoot !== 'RAID' && Date.now() - settlingSince >= 45000) {
+          return { outcome: 'stuck', reason: '结算超过 45 秒仍未完成，请核对原战斗' };
+        }
         running.progressText = `${stageName} · 结算退出中…`;
         pushRunning();
       }
 
       if (poll.state === 'fighting') {
+        settlingSince = null;
         const hpStr =
           poll.bossHpPct !== null && poll.bossHpPct !== undefined
             ? ` · 敌方HP ${poll.bossHpPct}%`
@@ -1689,7 +1707,7 @@
           const reason = step.summary || '补药或操作回执未确认，已安全停止推图，请在游戏内核对';
           addLog('warn', reason);
           postToast('warn', reason);
-          break;
+          return;
         }
         if (step.action === 'blocked') {
           addLog('warn', step.summary || '推图条件不足，已停止');
@@ -1719,6 +1737,7 @@
           const battleOutcome = await waitForActiveBattle(step.stageName, exitRoot, {
             expectedStageId: step.stageId || 0,
             questPollId: step.battlePollId || undefined,
+            verifyRepeatStage: isRepeatMode && !!step.isEvent,
           });
           pushSnapshot();
           if (checkGemCircuitBreaker(helper, gemSnap, `推图「${step.stageName}」`)) break;
@@ -1727,19 +1746,19 @@
           if (battleOutcome.outcome === 'fatal_title') {
             addLog('error', `自动推图异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
             postToast('error', battleOutcome.reason || '游戏已返回标题画面，已安全停止');
-            break;
+            return;
           }
           if (battleOutcome.outcome === 'unconfirmed_result') {
             const msg = battleOutcome.reason || `关卡「${step.stageName}」结算状态异常，未计入通关，已安全停止`;
             addLog('warn', msg);
             postToast('warn', msg);
-            break;
+            return;
           }
           if (battleOutcome.outcome === 'stuck') {
             const msg = battleOutcome.reason || `关卡「${step.stageName}」加载卡死，已安全停止`;
             addLog('error', msg);
             postToast('error', msg);
-            break;
+            return;
           }
           if (battleOutcome.outcome === 'stopped') {
             addLog('warn', `已按请求停止自动推图（当前关卡「${step.stageName}」已停止监控）`);
@@ -1751,7 +1770,12 @@
           }
           if (battleOutcome.outcome === 'not_in_battle') {
             addLog('warn', `关卡「${step.stageName}」战斗异常退出（可能断线或弹窗中断），已安全停止且未计入通关`);
-            break;
+            return;
+          }
+          if (battleOutcome.outcome !== 'win' || (isRepeatMode && step.isEvent && battleOutcome.stageId == null) ||
+              (battleOutcome.stageId != null && String(battleOutcome.stageId) !== String(step.stageId))) {
+            addLog('warn', '未确认目标关卡胜利，已停止连战，请核对原战斗');
+            return;
           }
           if (!isRepeatMode && step.stageId != null && !budgetState.cleared.includes(step.stageId)) {
             budgetState.cleared.push(step.stageId);

@@ -3155,7 +3155,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.sd1")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest3")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -4640,6 +4640,12 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
       if (rs.stopping && !ctx.rendererGone) return { outcome: 'stopped' };
       throw err;
     }
+    if (poll?.sceneRetried) {
+      addLog('warn', '原战斗未加载，已尝试重建一次画面，没有再次出击' +
+        (poll.diag?.lastErr ? ' · ' + poll.diag.lastErr + (poll.diag.site ? ' @' + poll.diag.site : '') : ''), slotId);
+      rs.progressText = stageName + ' · 正在恢复原战斗画面…';
+      pushState();
+    }
     const stalled = stall(poll, ctx.lastResponse);
     let issue = poll?.state === 'disconnected' || poll?.recoverable ? poll.reason : stalled;
     if (stalled && poll?.diag && issue === stalled) {
@@ -4653,11 +4659,16 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
         `ses=${d.session}`,
       ];
       if (d.webglLost) parts.push('webglLost=1');
-      if (d.lastErr) parts.push(`err=${d.lastErr}`);
+      if (d.rebuilt) parts.push('rebuilt=1');
+      if (d.lastErr) parts.push('err=' + d.lastErr, 't=' + d.errMs + 'ms');
+      if (d.site) parts.push('at=' + d.site);
       issue = `${stalled} [${parts.join(' ')}]`;
     }
     if (issue) {
       if (exitRoot !== 'RAID' || settlingSince !== null || !config.raidReconnect) {
+        if (exitRoot !== 'RAID' && poll?.diag?.session) {
+          issue += '，仍有战斗会话，请点顶栏「刷新」后继续或结算原战斗，勿重复出击';
+        }
         return {outcome:'desync_title',reason:issue};
       }
       const status = await reconnectRaid(slotId, issue, {
@@ -4686,6 +4697,10 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
       if (Date.now() - unconfirmedSince >= 5000) return { outcome: poll.state, reason: poll.reason };
       await interruptibleSleep(slotId, 500);
       continue;
+    }
+    if (poll.state === 'win' && battleOptions.verifyRepeatStage &&
+        (poll.stageId == null || String(poll.stageId) !== String(battleOptions.expectedStageId))) {
+      return { outcome: 'unconfirmed_result', reason: '结算关卡编号缺失或不符' };
     }
     if (poll.state === 'win') return { outcome: 'win', stageId: poll.stageId };
     if (poll.state === 'lose') return { outcome: 'lose', stageId: poll.stageId };
@@ -4915,7 +4930,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       if (step && step.action === 'unconfirmed') {
         pauseSlotGuard(slotId, step.summary || `${modeLabel}回执未确认，请核对库存后再继续`);
         addLog('warn', `⚠️ ${step.summary || `${modeLabel}补药回执未确认，已停止`}`, slotId);
-        break;
+        return;
       }
 
       if (!step || step.action === 'complete') {
@@ -4987,7 +5002,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           (battleOutcome.stageId != null && step.stageId != null && Number(battleOutcome.stageId) !== Number(step.stageId))
         ) {
           addLog('warn', `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.reason || battleOutcome.outcome || 'unknown'}），已暂停自动推图，请核对关卡进度`, slotId);
-          break;
+          return;
         }
 
         if (!isRepeatMode && step.stageId != null) budgetState.cleared.push(step.stageId);

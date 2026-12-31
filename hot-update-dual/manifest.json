@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T05:49:51.008Z",
+  "publishedAt": "2026-12-31T10:59:11.297Z",
   "notes": [
-    "百科全书角色/神器详情页新增专武信息直接展开查看（含满级面板、武器说明与全部技能，支持一键译成中文且不折叠），并支持与武器独立页双向跳转",
-    "修复未持有专武误显示「解锁未知」与碎片计数兼容问题"
+    "加强活动关卡 4/6 倍连战的开战回执、挑战次数和结算检查",
+    "战斗画面未加载时，核实原账号、关卡和会话后尝试恢复一次，不重复出击",
+    "分场记录加载异常，未确认战果时提示接管"
   ],
   "files": {
     "package.json": {
-      "sha256": "9c89640d34ac2ddb71dfde9fc53161b76ff03121369e896b62aa2c333fec78ce",
+      "sha256": "7c191264350f69f149b38cf7315acecaaf7af6019e38df89f4f8708a6a1d4881",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -26,8 +27,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "1755db0e09d344fa11cf86f564d424276e9a4dd2c2bff636d6f780ad3b195f51",
-      "size": 879932
+      "sha256": "a8ee5a2a5b952612f746891a29761caa2bced349beb4e84d16e1dfb6d12e15af",
+      "size": 887469
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -38,8 +39,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "dc635cce82bfadf73c39276761a1a5995a5fbd223c55d6175d1dbacb82aea22a",
-      "size": 394254
+      "sha256": "2d9af054ade84b10b99002812d6d82d5a5a987b79968b91221e8e953207eb101",
+      "size": 395169
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",

@@ -1,23 +1,25 @@
 {
   "region": "dual-android",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T05:49:51.186Z",
+  "publishedAt": "2026-12-31T10:59:11.458Z",
   "notes": [
-    "修复专武列表未持有状态误显「解锁未知」并优化专武碎片计数读取"
+    "加强活动关卡 4/6 倍连战的开战回执、挑战次数和结算检查",
+    "战斗画面未加载时，核实原账号、关卡和会话后尝试恢复一次，不重复出击",
+    "修正加载超时提示和战果核验"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "1755db0e09d344fa11cf86f564d424276e9a4dd2c2bff636d6f780ad3b195f51",
-      "size": 879932
+      "sha256": "a8ee5a2a5b952612f746891a29761caa2bced349beb4e84d16e1dfb6d12e15af",
+      "size": 887469
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "android-orchestrator.js": {
-      "sha256": "6b714e45b06c86094d684a353bc5814538c5dc73126de424eb6360c1a71050a7",
-      "size": 134125
+      "sha256": "82066359606c65b226e4fe01aa5e667a234ff295a61fcbe617bdd5a0325dce78",
+      "size": 135502
     },
     "panel.html": {
       "sha256": "d1a9f7f4b09f7c0169d45be3eb7103ad162729fb4a0d1d6682539eabd80686e9",
