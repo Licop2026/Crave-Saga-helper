@@ -1301,6 +1301,22 @@
               </select>
             </label>
 
+            <div class="wide raid-host-attr-box" id="wrap-raidHostAttr">
+              <label>
+                <span>常驻目标属性（自发召唤 / 救援筛选）</span>
+                <select id="opt-raidHostAttr">
+                  <option value="0">全部属性（不限）</option>
+                  <option value="1">火属性</option>
+                  <option value="2">水属性</option>
+                  <option value="3">风属性</option>
+                  <option value="4">土属性</option>
+                  <option value="5">光属性</option>
+                  <option value="6">暗属性</option>
+                </select>
+              </label>
+              <div class="field-hint-note" id="raid-host-attr-hint">想专刷指定属性常驻 Boss（如只自发暗属性），请在此选择对应属性并将「RAID 类别」设为「常驻属性 RAID」。</div>
+            </div>
+
             <div class="wide">
               <span class="field-caption">目标难度筛选（多选）</span>
               <div class="pill-toggle-group" id="raid-diff-group">
@@ -1349,6 +1365,7 @@
                 <strong>Boss 专属编队</strong>
                 <button type="button" id="btn-raid-boss-refresh" class="ghost-btn">刷新列表</button>
               </div>
+              <div class="field-hint-note" style="margin-top:-2px;margin-bottom:4px;">仅控制打对应 Boss 时优先切哪支队伍；指定自发召唤哪个属性请在上方「常驻目标属性」选择。</div>
               <div id="raid-boss-picker">
                 <div class="boss-tabs" role="group" aria-label="选择 Boss 来源">
                   <button type="button" id="raid-boss-event">活动</button>
@@ -1374,19 +1391,6 @@
             <label title="仅进入 Boss 剩余血量不低于此百分比的救援房（填 0 不限，例如填 50 只进 ≥50% 血量房）">
               <span>最低 Boss 血量（%）</span>
               <input id="opt-raidMinBossHpPct" type="number" min="0" max="100" value="0" placeholder="0=不限">
-            </label>
-
-            <label id="wrap-raidHostAttr">
-              <span>常驻属性筛选</span>
-              <select id="opt-raidHostAttr">
-                <option value="0">全部属性</option>
-                <option value="1">火属性</option>
-                <option value="2">水属性</option>
-                <option value="3">风属性</option>
-                <option value="4">土属性</option>
-                <option value="5">光属性</option>
-                <option value="6">暗属性</option>
-              </select>
             </label>
 
             <label>

@@ -679,16 +679,8 @@
               <option value="both">先自发后抢车</option>
             </select>
           </div>
-          <div class="field-row">
-            <span class="field-label">救援来源</span>
-            <select id="opt-raidRescueSource">
-              <option value="all">全部救援</option>
-              <option value="guild">仅公会救援</option>
-              <option value="friend">仅好友救援</option>
-            </select>
-          </div>
-          <div class="field-row">
-            <span class="field-label">自发 Boss 属性<span class="field-sub">仅自发常驻 RAID 时生效</span></span>
+          <div class="field-row" id="row-raidHostAttr">
+            <span class="field-label">常驻目标属性（自发 / 救援）<span class="field-sub" id="hint-raidHostAttr">常驻 RAID 自发/抢车按此属性筛选；专刷某属性请选「仅常驻 RAID」</span></span>
             <select id="opt-raidHostAttr">
               <option value="0">不限属性</option>
               <option value="1">火属性</option>
@@ -697,6 +689,14 @@
               <option value="4">土属性</option>
               <option value="5">光属性</option>
               <option value="6">暗属性</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <span class="field-label">救援来源</span>
+            <select id="opt-raidRescueSource">
+              <option value="all">全部救援</option>
+              <option value="guild">仅公会救援</option>
+              <option value="friend">仅好友救援</option>
             </select>
           </div>
           <div class="field-row">
@@ -2135,6 +2135,7 @@
       $('opt-raidMode').value = config.options.raidMode || 'rescue';
       $('opt-raidRescueSource').value = config.options.raidRescueSource || 'all';
       $('opt-raidHostAttr').value = String(config.options.raidHostAttr || 0);
+      updateAndroidRaidHostAttrHint();
       $('opt-raidFriendAttr').value = String(config.options.raidFriendAttr || 0);
       $('opt-raidFollowGameBossFilter').checked = config.options.raidFollowGameBossFilter !== false;
       const maxMembers = config.options.raidMaxEntryCount !== undefined ? config.options.raidMaxEntryCount : config.options.raidMaxMembers;
@@ -2993,10 +2994,38 @@
     $('opt-eventBoxAutoReset').addEventListener('change', (e) => { config.options.eventBoxAutoReset = e.target.checked; saveConfig(); });
     $('opt-claimEventMissions').addEventListener('change', (e) => { config.options.claimEventMissions = e.target.checked; saveConfig(); });
 
-    $('opt-raidCategory').addEventListener('change', (e) => { config.options.raidCategory = e.target.value; saveConfig(); });
-    $('opt-raidMode').addEventListener('change', (e) => { config.options.raidMode = e.target.value; saveConfig(); });
+    function updateAndroidRaidHostAttrHint() {
+      const row = $('row-raidHostAttr');
+      const hint = $('hint-raidHostAttr');
+      if (!row || !hint) return;
+      const cat = config.options.raidCategory || 'auto';
+      const mode = config.options.raidMode || 'rescue';
+      const attr = Number(config.options.raidHostAttr) || 0;
+      const labels = { 1: '火属性', 2: '水属性', 3: '风属性', 4: '土属性', 5: '光属性', 6: '暗属性' };
+      const isHost = mode === 'host' || mode === 'both';
+      row.style.opacity = cat === 'event' ? '0.45' : '1';
+      if (cat === 'event') {
+        hint.textContent = '当前为「仅活动 RAID」，常驻属性筛选不生效';
+        hint.style.color = '';
+      } else if (isHost && cat === 'auto' && attr > 0) {
+        hint.textContent = `已选${labels[attr]}；有活动时优先召唤活动，专刷常驻请将 RAID 分类改为「仅常驻 RAID」`;
+        hint.style.color = '#d97706';
+      } else if (isHost && attr > 0) {
+        hint.textContent = `仅自发（及筛选）常驻「${labels[attr]}」对应勾选难度的 Boss`;
+        hint.style.color = '';
+      } else if (isHost) {
+        hint.textContent = '不限属性时按难度从高到低召唤可开房常驻 Boss；想专刷暗/光等请在此选属性';
+        hint.style.color = '#d97706';
+      } else {
+        hint.textContent = '常驻 RAID 自发/抢车均按此属性筛选；专刷某属性请选「仅常驻 RAID」';
+        hint.style.color = '';
+      }
+    }
+
+    $('opt-raidCategory').addEventListener('change', (e) => { config.options.raidCategory = e.target.value; updateAndroidRaidHostAttrHint(); saveConfig(); });
+    $('opt-raidMode').addEventListener('change', (e) => { config.options.raidMode = e.target.value; updateAndroidRaidHostAttrHint(); saveConfig(); });
     $('opt-raidRescueSource').addEventListener('change', (e) => { config.options.raidRescueSource = e.target.value; saveConfig(); });
-    $('opt-raidHostAttr').addEventListener('change', (e) => { config.options.raidHostAttr = Number(e.target.value) || 0; saveConfig(); });
+    $('opt-raidHostAttr').addEventListener('change', (e) => { config.options.raidHostAttr = Number(e.target.value) || 0; updateAndroidRaidHostAttrHint(); saveConfig(); });
     $('opt-raidFriendAttr').addEventListener('change', (e) => { config.options.raidFriendAttr = Number(e.target.value) || 0; saveConfig(); });
     $('opt-raidFollowGameBossFilter').addEventListener('change', (e) => { config.options.raidFollowGameBossFilter = e.target.checked; saveConfig(); });
     $('opt-raidMaxMembers').addEventListener('change', (e) => {

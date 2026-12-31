@@ -1,16 +1,16 @@
 {
   "region": "dual",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T02:54:26.297Z",
+  "publishedAt": "2026-12-31T03:05:05.623Z",
   "notes": [
-    "修复 RAID 自动重连刷新后卡在启动「确认（音乐/Wi-Fi/18岁提示）」弹窗导致一直等待核实原账号的问题",
-    "保持未知确认框、异常与登录弹窗严格不误点"
+    "优化 RAID 面板：将「常驻目标属性（自发召唤 / 救援筛选）」上移至参战模式正下方并增加自发高亮与联动提示",
+    "在 Boss 专属编队补充用途说明，避免与自发目标混淆"
   ],
   "files": {
     "package.json": {
-      "sha256": "2f3aae08219a9105a76233935b221f9fc54e390c72565f9a4395b55f9fb0825d",
+      "sha256": "41c01cd5175bcb930af4f5d9458e7d15007811381bd1f34222bc5ec303c49bc3",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -58,12 +58,12 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "6c044eb7d86335c6338aa3f6ef1cdfc65f0aed5d9a918307b00fd7d7be652a96",
-      "size": 226610
+      "sha256": "0426c8efd3efe8acaac20f2c90965a7f7821357ffdc3aafea5b54532b962454c",
+      "size": 228319
     },
     "src/renderer/index.html": {
-      "sha256": "5b517a83df947900e1219da06592edf6f4d0673f2bca5034e3d77843583e9aac",
-      "size": 132658
+      "sha256": "e217f0ee963bc827dc9de6d5802a39e7b1eb281b781b240b15138a1faf338a0a",
+      "size": 133234
     },
     "src/renderer/logs.html": {
       "sha256": "f649f43b98cb4b8cd1a274031149fc7f7bd701bd1aab4a1ecc2fe6fb5f3203fe",
@@ -94,8 +94,8 @@
       "size": 60692
     },
     "src/renderer/styles.css": {
-      "sha256": "c061f2383d96b44fb10ba0f1e6bf479d1b98e345d7c5b14a5cc0c2c7c9a0924a",
-      "size": 68369
+      "sha256": "e1c076f40af7d5d10e7803fadf9f6254f59a062735f8f5674fc8dfaba0508121",
+      "size": 68839
     },
     "src/renderer/wiki.css": {
       "sha256": "6f99df393d951a012421933a50caf35e63873143e496c78f25254800ba1118b4",

@@ -2132,6 +2132,40 @@ async function requestRunStop(all = false) {
   }
 }
 
+const RAID_ATTR_LABELS = { 1: '火属性', 2: '水属性', 3: '风属性', 4: '土属性', 5: '光属性', 6: '暗属性' };
+
+function updateRaidHostAttrBox(raidCat, raidMode, raidHostAttr) {
+  const wrap = $('wrap-raidHostAttr');
+  const hint = $('raid-host-attr-hint');
+  if (!wrap) return;
+  const isHost = raidMode === 'host' || raidMode === 'both';
+  const attr = Number(raidHostAttr) || 0;
+  wrap.style.opacity = raidCat !== 'event' ? '1' : '0.45';
+  wrap.classList.toggle('is-host-focus', isHost && raidCat !== 'event');
+  if (!hint) return;
+  let msg = '';
+  let warn = false;
+  if (raidCat === 'event') {
+    msg = '当前为「当前活动 RAID」，仅针对活动 Boss（常驻属性筛选不生效）。';
+  } else if (isHost) {
+    if (raidCat === 'auto' && attr > 0) {
+      msg = `已选「${RAID_ATTR_LABELS[attr]}」；注意当前为「智能自动」，有活动时会优先召唤活动 Boss，想专刷常驻请将「RAID 类别」改为「常驻属性 RAID」。`;
+      warn = true;
+    } else if (attr > 0) {
+      msg = `将仅自发（及筛选）常驻「${RAID_ATTR_LABELS[attr]}」对应勾选难度的 Boss。`;
+    } else {
+      msg = '当前为「全部属性」，自发时将按难度从高到低依次召唤可开房的常驻 Boss（想专刷暗/光等指定属性请在此选择）。';
+      warn = true;
+    }
+  } else if (attr > 0) {
+    msg = `抢车时将仅进入常驻「${RAID_ATTR_LABELS[attr]}」救援房（活动 RAID 不受此限制）。`;
+  } else {
+    msg = '对常驻 RAID 自发召唤与抢救援车均生效；想专刷某属性常驻 Boss 请在此选择。';
+  }
+  hint.textContent = msg;
+  hint.classList.toggle('is-warn', warn);
+}
+
 function renderState(state) {
   renderStopFeedback(state);
   const firstLoad = !latestState;
@@ -2519,7 +2553,7 @@ function renderState(state) {
   $('opt-raidUseApPotion').checked = Boolean(opts.raidUseApPotion);
   if ($('opt-raidApLimitedOnly')) $('opt-raidApLimitedOnly').checked = opts.raidApLimitedOnly !== false;
   $('opt-raidAutoRescue').checked = opts.raidAutoRescue !== false;
-  $('wrap-raidHostAttr').style.opacity = raidCat !== 'event' ? '1' : '0.45';
+  updateRaidHostAttrBox(raidCat, opts.raidMode || 'rescue', Number(opts.raidHostAttr) || 0);
   $('opt-raidDeckId').disabled = (opts.raidDeckStrategy || 'last') !== 'fixed';
   syncVisualDeckPicker($('opt-raidDeckId'));
 

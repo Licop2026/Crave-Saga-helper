@@ -1,11 +1,10 @@
 {
   "region": "dual-android",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T02:54:26.626Z",
+  "publishedAt": "2026-12-31T03:05:05.964Z",
   "notes": [
-    "修复 RAID 自动重连刷新后卡在启动「确认（音乐/Wi-Fi/18岁提示）」弹窗导致一直等待核实原账号的问题",
-    "同步最新内核并保持未知弹窗零误点"
+    "优化 RAID 面板：将「常驻目标属性（自发 / 救援）」上移至参战模式正下方并增加自发联动提示，方便指定自发暗/光等常驻属性 Boss"
   ],
   "files": {
     "engine-bridge.js": {
@@ -21,8 +20,8 @@
       "size": 134125
     },
     "panel.html": {
-      "sha256": "a3f9d0e40967a108f29b0edfac558ecef94e3fc87e54e2854701b60ffe40bb73",
-      "size": 199203
+      "sha256": "d1a9f7f4b09f7c0169d45be3eb7103ad162729fb4a0d1d6682539eabd80686e9",
+      "size": 200985
     }
   }
 }
