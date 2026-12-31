@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest4') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest5') {
     return true;
   }
 
@@ -109,7 +109,7 @@
         lastErr = err;
         if (attempt >= maxAttempts || stopRequested) break;
         const issue = connectionIssue(getCore());
-        if (issue && (issue.status === 'blocked' || issue.status === 'title')) break;
+        if (issue) break;
         await sleep(900 * attempt);
       }
     }
@@ -426,12 +426,21 @@
     return null;
   }
 
+  const networkOverlayText = /发生(?:了)?网络错误|發生(?:了)?網(?:路|絡)錯誤|網路發生錯誤|网络发生错误|ネットワークエラーが発生|通信エラーが発生|请检查您的网络环境|請檢查您的網路環境|通信環境をご確認/;
+  function hasNetworkOverlay(core) {
+    if (!core?.scene) return false;
+    return walkSceneComponents(core.scene, (_, c, node) =>
+      c?.enabled !== false && node.activeInHierarchy !== false && typeof c?.string === 'string' &&
+      networkOverlayText.test(c.string.replace(/<[^>]*>|\s+/g, ''))).length > 0;
+  }
+
   // Read only active dialogs. A retry marker never overrides a terminal message.
   function connectionIssue(core, allowRetry = false) {
     const fatal = detectFatalTitlePopup(core);
     if (fatal) return { status: 'blocked', reason: fatal.text };
     if (getCurrentPlace(core).onTitle) return { status: 'title', reason: '游戏已返回标题画面' };
     const retry = req('ErrorHandlingType')?.RETRY ?? 3;
+    let retryAvailable = false;
     for (const {name, comp, node} of countOpenPopups(core)) {
       if (node.active === false || node.activeInHierarchy === false || comp.enabled === false) continue;
       const text = collectNodeText(node);
@@ -442,12 +451,18 @@
         if (/資料無效|资料无效|データが無効/.test(text)) {
           return {status:'blocked', reason:'游戏提示资料无效，已停止提交，请核对关卡与战况'};
         }
-        if (allowRetry && getErrorPopupHandlingType(comp) === Number(retry) && typeof comp._onTapButtonEvent === 'function') continue;
+        if (allowRetry && getErrorPopupHandlingType(comp) === Number(retry) && typeof comp._onTapButtonEvent === 'function') {
+          retryAvailable = true;
+          continue;
+        }
         return {status:'disconnected',reason:'错误弹窗无法安全重试'};
       }
       if (/網路發生錯誤|网络发生错误|通信エラー|ネットワークエラー/.test(text)) {
         return {status:'disconnected',reason:'网络错误，未找到可核实的重试按钮'};
       }
+    }
+    if (!retryAvailable && hasNetworkOverlay(core)) {
+      return {status:'disconnected', reason:'游戏显示网络错误，请只刷新当前账号的游戏窗口，回到主页后核对进度'};
     }
     return null;
   }
@@ -1668,7 +1683,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.quest4',
+      bridgeVersion: '3.0.0-tw.14.quest5',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -4549,7 +4564,7 @@
   }
 
   async function pollQuestExit(core, place, options, exit) {
-    const waiting = { state: 'settling' };
+    const waiting = { state: 'settling', phase: '等待结算结果', progress: 1 };
     const actualRoot = getActualSceneRootName(core, place);
     const settlementPopups = core.scene
       ? walkSceneComponents(
@@ -4566,6 +4581,10 @@
       return null;
     }
 
+    waiting.progress = exit.outcome ? 3 : results.length ? 2 : 1;
+    waiting.phase = exit.outcome ? (exit.returnFailed ? '已读到战果，等待游戏恢复返回画面' : '已读到战果，等待返回关卡页')
+      : settlementPopups.length ? '等待奖励弹窗关闭'
+      : hasResumableBattleSession(core) ? '等待战斗会话结束' : '等待结算数据就绪';
     // Never touch popups, result buttons, or scene transitions while Cocos is mid-transition or loading
     if (stopRequested || !core.sceneMgr || core.sceneMgr.isDuringTransition() || isClientLoading()) {
       return waiting;
@@ -4667,6 +4686,8 @@
       return waiting;
     }
     exit.leaving = true;
+    waiting.progress = 3;
+    waiting.phase = '已读到战果，等待返回关卡页';
 
     const { sceneMgr, SceneConst } = core;
     const ButtonUtils = req('ButtonUtils');
@@ -4682,27 +4703,17 @@
       options.exitRoot && SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME[options.exitRoot]
         ? SceneConst.ROOT_NAME[options.exitRoot]
         : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
-    // Prefer BattleEndResult's native _transitionRoot so _finishCallback,
-    // ResourceUtils.autoReleaseResourceCache(), cleanup() and destroy() all run cleanly.
+    // Dispatch once. The host's settlement deadline also covers the return transition.
+    // A native transition may have already started before throwing: never fall back to a second one.
     const resultComp = exit.resultComp;
-    let transitionedViaResult = false;
-    if (resultComp && typeof resultComp._transitionRoot === 'function') {
-      try {
-        resultComp._transitionRoot(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
-        transitionedViaResult = true;
-      } catch {}
+    try {
+      const pending = typeof resultComp?._transitionRoot === 'function'
+        ? resultComp._transitionRoot(exitRootKey, SceneConst.WINDOW_NO.TOP, false)
+        : sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
+      pending?.catch?.(() => { exit.returnFailed = true; });
+    } catch {
+      exit.returnFailed = true;
     }
-    if (!transitionedViaResult) {
-      try {
-        const ResourceUtils = req('ResourceUtils');
-        if (ResourceUtils && typeof ResourceUtils.autoReleaseResourceCache === 'function') {
-          ResourceUtils.autoReleaseResourceCache();
-        }
-      } catch {}
-      sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
-    }
-    await waitNotTransitioning();
-    // The destination owns its loading mask until the scene is ready.
     const liveCore = getCore();
     const afterPlace = getCurrentPlace(liveCore);
     const afterIssue = connectionIssue(liveCore, true);
@@ -4991,7 +5002,8 @@
       const leavingQuest = options.exitRoot !== 'RAID' && questExit?.leaving &&
         options.questPollId != null && String(options.questPollId) === questExit.id;
       const st = leavingQuest ? 'settling' : 'loading';
-      return { state: st, diag: collectBattleStallDiag(core, place, st, false, false) };
+      return { state: st, diag: collectBattleStallDiag(core, place, st, false, false),
+        ...(leavingQuest ? { progress: 3, phase: '已读到战果，等待返回画面加载' } : {}) };
     }
     if (options.questPollId != null && (stopRequested || questExit.epoch !== stopEpoch ||
         (questExit.fp && questExit.fp !== computeAccountFingerprint(core.basic)))) {
@@ -5186,7 +5198,7 @@
     const winStateKey = BattleConst?.BattleFsm?.State?.win ?? 'win';
     if (!raid && (fsmState === winStateKey || /^(?:win|victory|result|end|finish)$/i.test(String(fsmState || '')))) {
       // Only pollQuestExit can confirm a result. Never click an unrelated OK/Next button.
-      return { state: 'settling', fsmState };
+      return { state: 'settling', fsmState, progress: 0, phase: '战斗结束，等待结算画面' };
     }
 
     let bossHpPct = null;
@@ -5250,7 +5262,7 @@
 
     const core = getCore();
     const preIssue = connectionIssue(core);
-    if (preIssue && (preIssue.status === 'disconnected' || preIssue.status === 'title')) {
+    if (preIssue) {
       return { action: 'disconnected', summary: preIssue.reason || '检测到游戏连接中断或已返回标题画面' };
     }
     const { Singleton, SingletonConst, SceneConst, GameConst, UserUtils } = core;
@@ -5283,7 +5295,8 @@
     const clearedSet = new Set(Array.isArray(budgetState.cleared) ? budgetState.cleared : []);
     const readStorySet = new Set(Array.isArray(budgetState.readStoryIds) ? budgetState.readStoryIds : []);
 
-    if (storyService && typeof storyService.getUserData === 'function') {
+    const needsStory = !['weapon_first', 'weapon_repeat', 'repeat_stage', 'event_repeat', 'favorite_repeat'].includes(targetMode);
+    if (needsStory && storyService && typeof storyService.getUserData === 'function') {
       try {
         await requiredReadSyncRetry(() => callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
       } catch {
@@ -5305,10 +5318,7 @@
         if (!Array.isArray(options.targets) || options.targets.length === 0) {
           return blocked('武器碎片连战未指定具体角色，已安全停止（请先在「专武 / 武器碎片」页勾选目标角色后再启动）');
         }
-        const questModel = await requiredSync(callCb(service.getQuestData, service), 15000, '同步武器关卡数据');
-        if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
-        (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
-        await requiredSync(callCb(service.getUserData, service), 12000, '同步武器关卡记录');
+        const questModel = await syncWeaponProgress(core, service);
         if (stopRequested) return { action: 'stopped', summary: '已按请求停止连战' };
 
         const areas = discoverWeaponQuestAreas(core);
@@ -5490,10 +5500,7 @@
       const service = Singleton[SingletonConst.SERVICE_QUEST];
       const blocked = summary => ({ action: 'blocked', summary });
       if (!service || !options.targets?.length) return blocked('请扫描并选择首通角色');
-      const questModel = await requiredSync(callCb(service.getQuestData, service), 15000, '同步武器首通关卡');
-      if (stopRequested) return {action:'stopped'};
-      (Singleton[SingletonConst.QUEST_DATA] ||= {}).questModel = questModel;
-      await requiredSync(callCb(service.getUserData, service), 12000, '同步武器首通记录');
+      const questModel = await syncWeaponProgress(core, service);
       if (stopRequested) return {action:'stopped'};
       if (!questModel?.isClearStage || !questModel.isPlayableStage) return blocked('首通记录未就绪');
       const areas = discoverWeaponQuestAreas(core);
@@ -16449,6 +16456,44 @@
     return first || (row.count !== null && row.count < 100 && (options.includeExchanged === true || row.exchanged === false));
   }
 
+  // The same pair of read-only requests serves the overview, first clears, repeats and sweeps.
+  async function syncWeaponProgress(core, service) {
+    const fp = computeAccountFingerprint(core.basic);
+    const epoch = stopEpoch;
+    const check = () => {
+      const live = getCore();
+      if (epoch !== stopEpoch || (operation && stopRequested)) throw new Error('武器关卡读取已停止');
+      const issue = connectionIssue(live);
+      if (issue) throw new Error(issue.reason);
+      if (!live.ready || !live.basic || live.dao !== core.dao || live.sceneMgr !== core.sceneMgr ||
+          computeAccountFingerprint(live.basic) !== fp) throw new Error('武器关卡读取期间账号已变化，请重新扫描');
+      const block = getBlockedBattleStateReason(live);
+      if (block) throw new Error(block);
+      if (isClientLoading() || hasQuestRewardPopup(live) || findActiveQuestResults(live).length) {
+        throw new Error('游戏仍在加载或结算，请回到主页后刷新武器列表');
+      }
+    };
+    const read = async (method, ms, label) => {
+      check();
+      try {
+        return await requiredSync(callCb(method, service), ms, label);
+      } catch (err) {
+        const issue = connectionIssue(getCore());
+        if (issue) throw new Error(issue.reason);
+        if (/超时/.test(err?.message || '')) {
+          throw new Error(label + '超时，请检查当前账号的游戏画面。如有网络错误，请先刷新该账号游戏窗口');
+        }
+        throw err;
+      }
+    };
+    const model = await read(service.getQuestData, 15000, '同步武器关卡数据');
+    check();
+    (core.Singleton[core.SingletonConst.QUEST_DATA] ||= {}).questModel = model;
+    await read(service.getUserData, 12000, '同步武器关卡记录');
+    check();
+    return model;
+  }
+
   async function getWeaponQuestOverview() {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页，无法扫描武器关卡');
@@ -16459,13 +16504,7 @@
     const questService = Singleton[SingletonConst.SERVICE_QUEST];
     if (!questService) throw new Error('关卡服务未就绪');
 
-    const questModel = await requiredSync(callCb(questService.getQuestData, questService), 15000, '同步武器关卡数据');
-    if (Singleton[SingletonConst.QUEST_DATA]) {
-      Singleton[SingletonConst.QUEST_DATA].questModel = questModel;
-    } else {
-      Singleton[SingletonConst.QUEST_DATA] = { questModel };
-    }
-    await requiredSync(callCb(questService.getUserData, questService), 12000, '同步武器关卡记录');
+    const questModel = await syncWeaponProgress(core, questService);
 
     const areas = discoverWeaponQuestAreas(core);
     const userQuests = (QuestUtils && typeof QuestUtils.getUserQuests === 'function' ? QuestUtils.getUserQuests() : []) || [];
@@ -16570,13 +16609,7 @@
     const questService = Singleton[SingletonConst.SERVICE_QUEST];
     if (!questService) throw new Error('关卡服务未就绪');
 
-    const questModel = await requiredSync(callCb(questService.getQuestData, questService), 15000, '同步武器关卡数据');
-    if (Singleton[SingletonConst.QUEST_DATA]) {
-      Singleton[SingletonConst.QUEST_DATA].questModel = questModel;
-    } else {
-      Singleton[SingletonConst.QUEST_DATA] = { questModel };
-    }
-    await requiredSync(callCb(questService.getUserData, questService), 12000, '同步武器关卡记录');
+    const questModel = await syncWeaponProgress(core, questService);
     if (stopRequested) return { status: 'skipped', summary: '已按请求停止武器碎片扫荡' };
 
     const basic = UserUtils.getUserBasicData();
@@ -19462,7 +19495,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.quest4',
+      version: '3.0.0-tw.14.quest5',
     getSnapshot,
     requestStop,
     clearStop,

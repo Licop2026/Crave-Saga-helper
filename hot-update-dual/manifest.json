@@ -1,15 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T11:14:18.568Z",
+  "publishedAt": "2026-12-31T12:00:49.695Z",
   "notes": [
-    "紧急修复：移除主页空闲内存回收中误调用的 ResourceUtils.autoReleaseResourceCache()，彻底解决主页上下导航栏与看板娘贴图消失的问题"
+    "武器首通与连战不再每场请求无关剧情数据，断线/异常后停止武器扫描自动重扫并合并重复请求",
+    "取消结算内部 12 秒硬超时与 45 秒外层监控冲突，结算有进展时最长等待 90 秒（连续 45 秒无进展停止）",
+    "同一账号 2.5 秒内重复刷新防抖，并增强中日文网络错误识别"
   ],
   "files": {
     "package.json": {
-      "sha256": "3ca8c719198eba91512943221bbfe2b5ce56a004d73e13b3d1beee6ba470e70f",
+      "sha256": "30d8a7ae01c854f3c0419e0004ba77a6f5ee7de100d233378ecdba3c462f7587",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -25,8 +27,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "4cc31d0d7ec646f2f3e51e5e1d771c51ddb3d5d49bc6e7894bfc54bcba729aba",
-      "size": 887248
+      "sha256": "ed512d8c39b1a6436ae4c8a5de3eef794741fdc8acbd43ce8f48d33afa73c7a8",
+      "size": 888962
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -37,8 +39,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "28542a9a122c454e0b675f86a549b94cf613e59226f01319f96128b720557e27",
-      "size": 395169
+      "sha256": "73f04c81da31b353534df2947f21e30865f2ba522791cb9afaae3a42eac30fe2",
+      "size": 398140
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -57,8 +59,8 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "0426c8efd3efe8acaac20f2c90965a7f7821357ffdc3aafea5b54532b962454c",
-      "size": 228319
+      "sha256": "8828023cb6277cf005adbd2c653bce319e4c8d2daa4ee41457976d81fe98a3c5",
+      "size": 228426
     },
     "src/renderer/index.html": {
       "sha256": "e217f0ee963bc827dc9de6d5802a39e7b1eb281b781b240b15138a1faf338a0a",

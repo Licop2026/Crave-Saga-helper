@@ -2402,6 +2402,8 @@ function resetSlotModuleCaches(slotId) {
   ctx.deckOverview = null;
   ctx.scoreAttackOverview = null;
   ctx.weaponQuestOverview = null;
+  ctx.weaponScanError = '';
+  ctx.weaponScan = null;
   ctx.wikiAssetOrigin = '';
   smartDeckRosterCache.delete(String(slotId));
   ctx.powerSaverAppliedFrame = null;
@@ -2544,6 +2546,7 @@ function buildPublicState() {
     deckOverview: activeCtx.deckOverview,
     scoreAttackOverview: activeCtx.scoreAttackOverview,
     weaponQuestOverview: activeCtx.weaponQuestOverview || null,
+    weaponScanError: activeCtx.weaponScanError || '',
     i18nStats: {
       dictCount: Object.keys(EXACT_DICT).length + REGEX_RULES.length,
       officialDictCount: Object.keys(officialJpZhDict).length,
@@ -3155,7 +3158,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest4")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest5")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -4624,6 +4627,7 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
   let lastReportTurn = 0;
   let lastLoggedNetRetry = 0;
   let settlingSince = null;
+  let lastSettlementStep = -1, lastSettlementAt = 0;
   let unconfirmedSince = null;
 
   await interruptibleSleep(slotId, 1600);
@@ -4730,14 +4734,23 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
         if (Date.now() - settlingSince >= 45000) throw new Error('RAID 结算超过 45 秒仍未确认，请核实战况');
         rs.progressText = stageName + ' · 等待 RAID 结算和战斗会话结束…';
       } else {
-        if (Date.now() - settlingSince >= 45000) {
-          throw new Error(`关卡「${stageName}」结算超过 45 秒仍未完成，已安全停止并保留当前画面供人工核对`);
+        // Only forward progress counts. Repeated popup/loading states cannot extend the deadline.
+        const step = Number(poll.progress) || 0;
+        if (step > lastSettlementStep) {
+          lastSettlementStep = step;
+          lastSettlementAt = Date.now();
         }
-        rs.progressText = stageName + ' · 正在自动结算并切换下一关…';
+        const phase = poll.phase || '等待战斗结算';
+        if (Date.now() - lastSettlementAt >= 45000 || Date.now() - settlingSince >= 90000) {
+          const why = Date.now() - settlingSince >= 90000 ? '结算累计超过 90 秒' : '结算超过 45 秒无进展';
+          return { outcome: 'unconfirmed_result', reason: why + '，' + phase + '，请核对关卡进度再继续' };
+        }
+        rs.progressText = stageName + ' · ' + phase + '…';
       }
       pushState();
     } else if (poll.state === 'fighting') {
       settlingSince = null;
+      lastSettlementStep = -1;
       const hpStr = poll.bossHpPct !== null && poll.bossHpPct !== undefined ? ` · 敌方HP ${poll.bossHpPct}%` : '';
       rs.progressText = `${stageName} · Wave ${poll.wave} / Turn ${poll.turn}${hpStr}`;
       pushState();
@@ -4833,6 +4846,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
 
   const pushBudget = createDailyAwareRunBudget(slotId, opts, 'push');
   const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
+  let completed = false;
   let stagesCleared = 0;
   let storiesRead = 0;
   let storyGems = 0;
@@ -4933,7 +4947,13 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         return;
       }
 
-      if (!step || step.action === 'complete') {
+      if (!step || step.action === 'disconnected') {
+        const error = step?.summary || '未收到推图状态，已停止，请检查当前账号画面';
+        addLog('warn', error, slotId);
+        return {ok:false, error};
+      }
+      if (step.action === 'complete') {
+        completed = true;
         addLog('success', (step && step.summary) || `${modeLabel}已全部推进完成！`, slotId);
         break;
       }
@@ -4948,8 +4968,9 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       }
 
       if (step.action === 'blocked') {
-        addLog('warn', step.summary || '推图条件不足，已停止', slotId);
-        break;
+        const error = step.summary || '推图条件不足，已停止';
+        addLog('warn', error, slotId);
+        return {ok:false, error};
       }
 
       if (step.action === 'story') {
@@ -5002,7 +5023,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           (battleOutcome.stageId != null && step.stageId != null && Number(battleOutcome.stageId) !== Number(step.stageId))
         ) {
           addLog('warn', `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.reason || battleOutcome.outcome || 'unknown'}），已暂停自动推图，请核对关卡进度`, slotId);
-          return;
+          return {ok:false, error:battleOutcome.reason || '战果未确认，请核对进度'};
         }
 
         if (!isRepeatMode && step.stageId != null) budgetState.cleared.push(step.stageId);
@@ -5012,6 +5033,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       }
     }
 
+    if (!completed && stagesCleared < maxStages) return {ok:false, error:'推图已停止，请核对执行记录'};
     if (stagesCleared > 0 || storiesRead > 0) {
       const gemNote = storyGems > 0 ? `，剧情领石 +${storyGems}` : '';
       const msg = isRepeatMode
@@ -5020,10 +5042,12 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       addLog('success', `🏁 ${isRepeatMode ? '关卡连战' : '自动推图'}结束：${msg}`, slotId);
       sendDesktopNotice(isRepeatMode ? '关卡连战完成' : '自动推图完成', msg, slotId);
     }
+    return {ok:true};
   } catch (err) {
     const errMsg = (err && err.message) || String(err);
     checkFatalErrorAndPause(slotId, errMsg, '自动推图');
     addLog('error', `自动推图异常中止：${errMsg}`, slotId);
+    return {ok:false, error:errMsg};
   } finally {
     await finishSlotRun(slotId, runToken);
   }
@@ -6823,6 +6847,9 @@ function getSlotBusyBlockReason(slotId, actionLabel = '刷新画面') {
 
 ipcMain.handle('helper:reload-game', async (_event, slotId, bypassCache = false) => {
   const target = normalizeSlotId(slotId);
+  const ctx = slots[target];
+  if (ctx.lastManualReload && ctx.lastManualReload.view === ctx.view &&
+      ctx.lastManualReload.bypass === !!bypassCache && Date.now() - ctx.lastManualReload.at < 2500) return true;
   const busyReason = getSlotBusyBlockReason(target, '刷新游戏窗口');
   if (busyReason) {
     addLog('warn', busyReason, target);
@@ -6835,8 +6862,13 @@ ipcMain.handle('helper:reload-game', async (_event, slotId, bypassCache = false)
       if (getRegionProxyConfig(rg).mode === 'auto') {
         await applyProxyToSingleSession(gameSession(getSlotPartition(target)), rg, false);
       }
-      addLog('info', '正在刷新游戏窗口…', target);
       if (slots[target].view !== v || v.webContents.isDestroyed()) return false;
+      ctx.lastManualReload = {view:v, bypass:!!bypassCache, at:Date.now()};
+      ctx.weaponScan = null;
+      beginSlotModuleQuery(target, 'weaponQuestOverview');
+      ctx.weaponQuestOverview = null;
+      ctx.weaponScanError = '游戏窗口已刷新，请回到主页后刷新武器列表';
+      addLog('info', '正在刷新游戏窗口…', target);
       slots[target].bypassAssetsUntil = bypassCache ? Date.now() + 300000 : 0;
       if (bypassCache) {
         addLog('info', '当前账号将在 5 分钟内绕过资源缓存，普通刷新可提前恢复', target);
@@ -8250,9 +8282,33 @@ ipcMain.handle('helper:sync-official-i18n', async () => {
 });
 
 async function refreshWeaponOverview(target) {
+  const ctx = slots[target];
+  const owner = ctx.engine?.player?.accountFingerprint;
+  if (ctx.weaponScan && ctx.weaponScan.owner === owner) return ctx.weaponScan.promise;
   const token = beginSlotModuleQuery(target, 'weaponQuestOverview');
-  const overview = await execInEngine(target, 'window.__CS_HELPER__.getWeaponQuestOverview()');
-  if (!overview || !commitSlotModuleCache(token, overview)) return null;
+  const request = {owner};
+  ctx.weaponScan = request;
+  request.promise = readWeaponOverview(target, token, owner).finally(() => {
+    if (ctx.weaponScan === request) ctx.weaponScan = null;
+  });
+  return request.promise;
+}
+
+async function readWeaponOverview(target, token, owner) {
+  const ctx = slots[target];
+  let overview;
+  try {
+    overview = await execInEngine(target, 'window.__CS_HELPER__.getWeaponQuestOverview()');
+    if (!overview) throw new Error('武器列表未就绪，请回到游戏主页后刷新列表');
+  } catch (err) {
+    if (ctx.engine?.player?.accountFingerprint !== owner || !commitSlotModuleCache(token, null)) return null;
+    const msg = String(err?.message || err).split(/\s+at (?:<anonymous>|async |\w+ \()/)[0].replace(/^Error:\s*/, '');
+    ctx.weaponScanError = msg;
+    pushState();
+    throw new Error(msg);
+  }
+  if (ctx.engine?.player?.accountFingerprint !== owner || !commitSlotModuleCache(token, overview)) return null;
+  ctx.weaponScanError = '';
   if (getSlotRegion(target) === 'jp') {
     const names = wikiUnitNames({characters:overview.areas});
     for (const row of overview.areas || []) row.displayName = names[row.name] || translationCache[row.name] || row.name;
@@ -8378,6 +8434,7 @@ ipcMain.handle('helper:scan-weapon-quests', async (_event, slotId) => {
 
 ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) => {
   const target = normalizeSlotId(slotId);
+  if (slots[target].weaponScan) return {ok:false,error:'武器关卡正在同步，请稍候'};
   const first = payload.mode === 'first';
   const battle = payload.mode === 'battle';
   const targets = Array.isArray(payload.targets) ? payload.targets.map(t => ({
@@ -8410,14 +8467,15 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
     };
   const refresh = async () => {
     if (slots[target].runningState.running || slots[target].engine?.player?.accountFingerprint !== payload.owner) return;
-    await refreshWeaponOverview(target).catch(() => { slots[target].weaponQuestOverview = null; pushState(); });
+    await refreshWeaponOverview(target).catch(err => addLog('warn', err.message, target));
   };
   if (first || battle) {
-    await executeQuestPushFlow(target, false, null, {
+    const outcome = await executeQuestPushFlow(target, false, null, {
       ...runOpts,
       mode: battle ? 'battle' : 'first',
       pushApBoostMult: [1, 4, 6].includes(Number(payload.apBoostMult)) ? Number(payload.apBoostMult) : 6,
     });
+    if (!outcome?.ok) return outcome || {ok:false, error:'已停止，请核对原战斗和执行记录'};
     await refresh();
     return {ok:true};
   }
@@ -8477,7 +8535,7 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
       return {ok:false, error:msg};
     }
   });
-  await refresh();
+  if (result?.result?.status === 'done') await refresh();
   return result;
 
 });

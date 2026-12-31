@@ -1,23 +1,23 @@
 {
   "region": "dual-android",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T11:14:18.743Z",
+  "publishedAt": "2026-12-31T12:00:49.878Z",
   "notes": [
-    "紧急修复：移除主页空闲回收中误调的 ResourceUtils.autoReleaseResourceCache()，防止主页上下栏贴图被释放"
+    "武器首通与连战跳过无关剧情同步，优化结算切换超时与有进展延长等待，增强中日文网络错误识别"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "4cc31d0d7ec646f2f3e51e5e1d771c51ddb3d5d49bc6e7894bfc54bcba729aba",
-      "size": 887248
+      "sha256": "ed512d8c39b1a6436ae4c8a5de3eef794741fdc8acbd43ce8f48d33afa73c7a8",
+      "size": 888962
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "android-orchestrator.js": {
-      "sha256": "82066359606c65b226e4fe01aa5e667a234ff295a61fcbe617bdd5a0325dce78",
-      "size": 135502
+      "sha256": "a7f1e27c6d69770539d119bc711654834579441c00665e9c04d42580df945a36",
+      "size": 136182
     },
     "panel.html": {
       "sha256": "d1a9f7f4b09f7c0169d45be3eb7103ad162729fb4a0d1d6682539eabd80686e9",

@@ -988,6 +988,7 @@
     let loadingStuckSince = 0;
     let incompleteSince = null;
     let settlingSince = null;
+    let lastSettlementStep = -1, lastSettlementAt = 0;
     let lastReportTurn = 0;
     let lastPollErrAt = 0;
     let lastNetRetryCount = 0;
@@ -1067,8 +1068,15 @@
       }
       if (poll.state === 'settling') {
         settlingSince ??= Date.now();
-        if (exitRoot !== 'RAID' && Date.now() - settlingSince >= 45000) {
-          return { outcome: 'stuck', reason: '结算超过 45 秒仍未完成，请核对原战斗' };
+        if (exitRoot !== 'RAID') {
+          const step = Number(poll.progress) || 0;
+          if (step > lastSettlementStep) {
+            lastSettlementStep = step;
+            lastSettlementAt = Date.now();
+          }
+          if (Date.now() - lastSettlementAt >= 45000 || Date.now() - settlingSince >= 90000) {
+            return { outcome:'stuck', reason:'结算超时，' + (poll.phase || '未确认战果') + '，请核对原战斗' };
+          }
         }
         running.progressText = `${stageName} · 结算退出中…`;
         pushRunning();
@@ -1076,6 +1084,7 @@
 
       if (poll.state === 'fighting') {
         settlingSince = null;
+        lastSettlementStep = -1;
         const hpStr =
           poll.bossHpPct !== null && poll.bossHpPct !== undefined
             ? ` · 敌方HP ${poll.bossHpPct}%`
@@ -1656,6 +1665,7 @@
 
     const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
     const isRepeatMode = opts.pushTarget === 'repeat_stage' || opts.pushTarget === 'event_repeat' || opts.pushTarget === 'weapon_repeat' || opts.pushTarget === 'favorite_repeat';
+    let completed = false;
     let stagesCleared = 0;
     let storiesRead = 0;
     let storyGems = 0;
@@ -1684,7 +1694,9 @@
         pushRunning();
 
         const step = await helper.pushNextQuestStep(opts, budgetState);
-        if (!step || step.action === 'complete') {
+        if (!step) throw new Error('未收到推图状态，请核对当前账号画面');
+        if (step.action === 'complete') {
+          completed = true;
           addLog('success', (step && step.summary) || `${modeLabel}已全部推进完成！`);
           break;
         }
@@ -1789,10 +1801,12 @@
         break;
       }
 
+      if (!completed && stagesCleared < maxStages) return false;
       if (stagesCleared > 0 || storiesRead > 0) {
         const gemNote = storyGems > 0 ? `，剧情领石 +${storyGems}` : '';
         addLog('success', `推图结束：共通关 ${stagesCleared} 场战斗、完成 ${storiesRead} 篇剧情${gemNote}`);
       }
+      return true;
     } catch (err) {
       addLog('error', `自动推图异常中止：${err && err.message ? err.message : err}`);
     } finally {
@@ -1935,7 +1949,7 @@
         postToast('error', msg);
         return;
       }
-      await executeQuestPush({
+      const completed = await executeQuestPush({
         options: {
           dailyMaxApPotions: p.dailyMaxApPotions,
           expectedAccountKey,
@@ -1952,6 +1966,7 @@
           apReserve: Math.max(0, Number(p.apReserve) || 0),
         },
       });
+      if (!completed) return;
       try {
         if (typeof helper.getWeaponQuestOverview === 'function') {
           const refreshedOv = await Promise.resolve(helper.getWeaponQuestOverview());
@@ -2000,6 +2015,7 @@
         addLog(lvl, msg);
         postToast('warn', msg);
       }
+      if (res?.status !== 'done') return;
       try {
         if (typeof helper.getWeaponQuestOverview === 'function') {
           const refreshedOv = await Promise.resolve(helper.getWeaponQuestOverview());

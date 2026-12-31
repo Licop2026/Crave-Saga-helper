@@ -3663,7 +3663,7 @@ let weaponLoad = null;
 let weaponLoadError = '';
 
 function canLoadWeapons(state) {
-  return !!(state.engine?.connected && state.engine?.place?.inGame && !state.runningState?.running);
+  return !!(state.engine?.connected && state.engine?.place?.inGame && state.engine.place.key !== 'BATTLE' && !state.runningState?.running);
 }
 
 async function loadWeaponRoles() {
@@ -3677,7 +3677,7 @@ async function loadWeaponRoles() {
     const result = await window.helperApi.scanWeaponQuests(getActiveSlotFromConfig(latestState.config));
     if (!result?.ok) throw new Error(result?.error || '读取失败');
   } catch (err) {
-    if (weaponLoad === request) weaponLoadError = (err.message || '读取失败') + '，请点刷新重试';
+    if (weaponLoad === request) weaponLoadError = err.message || '读取失败，请回到游戏主页后刷新武器列表';
   } finally {
     if (weaponLoad === request) {
       weaponLoad = null;
@@ -3694,7 +3694,7 @@ function weaponControls(state) {
   const amount = weaponSelection.size;
   $('wq-selection-count').textContent = amount ? '已选 ' + amount + ' 位' : '点击头像或卡片，可多选';
   const status = $('wq-load-status');
-  status.textContent = weaponLoad ? '正在读取角色和碎片…' : weaponLoadError ||
+  status.textContent = weaponLoad ? '正在读取角色和碎片…' : state.weaponScanError || weaponLoadError ||
     (state.weaponQuestOverview ? '' : state.runningState?.running ? '当前任务结束后读取角色' : '进入游戏后自动读取角色');
   status.hidden = !status.textContent;
   const run = $('btn-run-weapon-quest');
@@ -3738,7 +3738,7 @@ function renderWeaponQuestPanel(state) {
   }
   const ov = state.weaponQuestOverview;
   const attr = Number($('wq-attr').value);
-  if (!ov && !weaponLoadError && !$('panel-push')?.hidden && !$('subpanel-weapon')?.hidden) {
+  if (!ov && !state.weaponScanError && !weaponLoadError && !$('panel-push')?.hidden && !$('subpanel-weapon')?.hidden) {
     void loadWeaponRoles();
   }
   const includeExchanged = $('wq-target').value === 'stock';
