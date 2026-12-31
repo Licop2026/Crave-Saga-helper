@@ -984,10 +984,11 @@
     const helper = getHelper();
     const startedAt = Date.now();
     const maxBattleMs = 12 * 60 * 1000;
-    const maxLoadingStuckMs = 45 * 1000;
+    const maxLoadingStuckMs = 65 * 1000;
     let loadingStuckSince = 0;
     let lastReportTurn = 0;
     let lastPollErrAt = 0;
+    let lastNetRetryCount = 0;
 
     await interruptibleSleep(1600);
 
@@ -1012,13 +1013,26 @@
         continue;
       }
 
+      if (poll.state === 'retrying_network') {
+        loadingStuckSince = 0;
+        const rc = Number(poll.retryCount) || 1;
+        const mr = Number(poll.maxRetries) || 3;
+        running.progressText = `${stageName} · 网络波动，自动重试 (${rc}/${mr})…`;
+        pushRunning();
+        if (rc !== lastNetRetryCount) {
+          lastNetRetryCount = rc;
+          addLog('warn', `检测到短暂网络波动，已自动点击重试（${rc}/${mr}）…`);
+        }
+        await interruptibleSleep(1250);
+        continue;
+      }
       if (poll.state === 'fatal_title' || poll.state === 'desync_title' || poll.state === 'disconnected') {
         return { outcome: 'fatal_title', reason: poll.reason || '游戏连接中断或已返回标题画面' };
       }
       if (poll.state === 'unconfirmed_result') {
         return { outcome: 'unconfirmed_result', reason: poll.reason || '战斗结算状态无法确认' };
       }
-      if (poll.state === 'win') return { outcome: 'win' };
+      if (poll.state === 'win') return { outcome: 'win', stageId: poll.stageId };
       if (poll.state === 'lose') return { outcome: 'lose' };
       if (poll.state === 'suspended_wipe') return { outcome: 'suspended_wipe', turn: poll.turn };
       if (poll.state === 'suspended_turn') {
@@ -1622,7 +1636,8 @@
     running.taskStatuses = {};
     pushRunning();
 
-    const budgetState = { apPotionsUsed: 0 };
+    const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
+    const isRepeatMode = opts.pushTarget === 'repeat_stage' || opts.pushTarget === 'event_repeat' || opts.pushTarget === 'weapon_repeat' || opts.pushTarget === 'favorite_repeat';
     let stagesCleared = 0;
     let storiesRead = 0;
     let storyGems = 0;
@@ -1681,12 +1696,15 @@
           break;
         }
         if (step.action === 'story') {
+          if (step.storyId != null && !budgetState.readStoryIds.includes(step.storyId)) {
+            budgetState.readStoryIds.push(step.storyId);
+          }
           storiesRead++;
           storyGems += step.gemsEarned || 0;
           const gemStr = step.gemsEarned ? `（+${step.gemsEarned} 神绊石）` : '';
           addLog('success', `自动完成剧情：「${step.title}」${gemStr}`);
           pushSnapshot();
-          await humanizedSleep(500, 1200);
+          await humanizedSleep(650, 1350);
           continue;
         }
         if (step.action === 'battle_started') {
@@ -1735,9 +1753,12 @@
             addLog('warn', `关卡「${step.stageName}」战斗异常退出（可能断线或弹窗中断），已安全停止且未计入通关`);
             break;
           }
+          if (!isRepeatMode && step.stageId != null && !budgetState.cleared.includes(step.stageId)) {
+            budgetState.cleared.push(step.stageId);
+          }
           stagesCleared++;
           addLog('success', `通关「${step.stageName}」（${stagesCleared}/${maxStages}）`);
-          await humanizedSleep(600, 1400);
+          await humanizedSleep(900, 1700);
           continue;
         }
         addLog('warn', `推图收到未知步骤状态（${step.action || 'empty'}），已安全停止以防死循环`);
@@ -3137,10 +3158,11 @@
     if (autoReclaimMemoryEnabled && !running.active) {
       performMemoryReclaim(false);
     }
-    // Lightweight watchdog: if game frame is stuck in loading > 150s while autoReconnect enabled
+    // Lightweight watchdog: if foreground game frame is stuck in loading > 150s while autoReconnect enabled
     try {
+      const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
       const h = getHelper();
-      if (autoReconnectEnabled && h && typeof h.getSnapshot === 'function') {
+      if (isVisible && autoReconnectEnabled && h && typeof h.getSnapshot === 'function') {
         const s = h.getSnapshot();
         const isStuck = !s || (!s.ready && s.place && (s.place.key === 'LOADING' || s.place.key === 'BOOT'));
         if (isStuck) {
@@ -3152,6 +3174,8 @@
         } else {
           reconnectState.stalledSince = 0;
         }
+      } else {
+        reconnectState.stalledSince = 0;
       }
     } catch {}
   }, 15000);

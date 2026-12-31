@@ -1,25 +1,26 @@
 {
   "region": "dual-android",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-30T05:13:57.568Z",
+  "publishedAt": "2026-12-31T02:37:28.425Z",
   "notes": [
-    "安卓双服版 2.0.4",
-    "修复每日用药和扫荡券限额、预设归属及升级消耗预览",
-    "切号时清理收藏和百科缓存，适配小屏标题栏"
+    "修复主线NORMAL首通未去重已读剧情/已通关节点导致的连接异常",
+    "扩展主线出击前场景就绪与首通弹窗清理等待",
+    "推图只读同步接口支持弱网自动重试与战斗重试提示",
+    "切后台防Watchdog误重载并同步最新内核"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "61f3d920245999f716f7ca88e1fae61952c84e8e28c5075a8beeba81c286a840",
-      "size": 824023
+      "sha256": "b2149b3b358fcf97e79ca2dfe39f43bfcba5ea09c09f9d6a3661a0bec1d67843",
+      "size": 872969
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "android-orchestrator.js": {
-      "sha256": "0a9bc16f472b409ae1d0c2764cf8de3d2fdfa1fc0a9044ec68a05d02b9e0d642",
-      "size": 132813
+      "sha256": "6b714e45b06c86094d684a353bc5814538c5dc73126de424eb6360c1a71050a7",
+      "size": 134125
     },
     "panel.html": {
       "sha256": "a3f9d0e40967a108f29b0edfac558ecef94e3fc87e54e2854701b60ffe40bb73",

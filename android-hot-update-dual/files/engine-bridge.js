@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.fav6') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.sd1') {
     return true;
   }
 
@@ -97,6 +97,23 @@
     const reply = await withTimeout(promise, ms, label);
     if (!isServiceReplyOk(reply) || reply.errStatus) throw new Error(label + '未收到有效回执');
     return reply;
+  }
+
+  async function requiredReadSyncRetry(makePromise, ms, label, maxAttempts = 2) {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (stopRequested) throw new Error('已停止');
+      try {
+        return await requiredSync(makePromise(), ms, label);
+      } catch (err) {
+        lastErr = err;
+        if (attempt >= maxAttempts || stopRequested) break;
+        const issue = connectionIssue(getCore());
+        if (issue && (issue.status === 'blocked' || issue.status === 'title')) break;
+        await sleep(900 * attempt);
+      }
+    }
+    throw lastErr || new Error(label + '失败');
   }
 
   // Serialize helper operations within the frame. Keep a timed-out write locked
@@ -1558,7 +1575,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.fav6',
+      bridgeVersion: '3.0.0-tw.14.sd1',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -5008,6 +5025,10 @@
     closeSafePopups(true);
 
     const core = getCore();
+    const preIssue = connectionIssue(core);
+    if (preIssue && (preIssue.status === 'disconnected' || preIssue.status === 'title')) {
+      return { action: 'disconnected', summary: preIssue.reason || '检测到游戏连接中断或已返回标题画面' };
+    }
     const { Singleton, SingletonConst, SceneConst, GameConst, UserUtils } = core;
     const CampaignUtils = req('CampaignUtils');
     const StoryMasterUtils = req('StoryMasterUtils');
@@ -5040,7 +5061,7 @@
 
     if (storyService && typeof storyService.getUserData === 'function') {
       try {
-        await requiredSync(callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
+        await requiredReadSyncRetry(() => callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
       } catch {
         return { action: 'blocked', summary: '同步关卡剧情记录失败，已停止以防漏读或重复领取' };
       }
@@ -5279,12 +5300,12 @@
       const questService = Singleton[SingletonConst.SERVICE_QUEST];
       if (!questService) throw new Error('主线关卡服务未就绪');
 
-      const questModel = await requiredSync(callCb(questService.getQuestData, questService), 15000, '同步主线进度');
+      const questModel = await requiredReadSyncRetry(() => callCb(questService.getQuestData, questService), 15000, '同步主线进度');
       if (stopRequested) {
         return { action: 'stopped', summary: '已按请求停止自动推图' };
       }
       Singleton[SingletonConst.QUEST_DATA] = { questModel };
-      await requiredSync(callCb(questService.getUserData, questService), 12000, '同步主线通关次数');
+      await requiredReadSyncRetry(() => callCb(questService.getUserData, questService), 12000, '同步主线通关次数');
       if (stopRequested) {
         return { action: 'stopped', summary: '已按请求停止自动推图' };
       }
@@ -6262,7 +6283,7 @@
         return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
       }
 
-      const stageModel = await withTimeout(callCb(service.getStageData, service, stageId), 15000, `读取关卡详情 ${stageName}`);
+      const stageModel = await requiredReadSyncRetry(() => callCb(service.getStageData, service, stageId), 15000, `读取关卡详情 ${stageName}`);
       if (stopRequested) {
         return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
       }
@@ -6383,11 +6404,26 @@
       const effectiveMult = effectiveLaps + 1;
       const effectiveApCost = apNeeded * effectiveMult;
 
-      // The scene may have changed during the asynchronous stage/party/AP checks.
-      if (isEvent && !isScoreAttack) {
+      // The scene may have changed during the asynchronous stage/party/AP checks (e.g. first-clear / level-up popups).
+      if (!isScoreAttack) {
+        const settleDeadline = Date.now() + 3000;
+        while (!stopRequested && Date.now() < settleDeadline) {
+          closeSafePopups(true);
+          const liveChk = getCore();
+          const hasRewardPopup = Boolean(
+            liveChk.scene &&
+            walkSceneComponents(liveChk.scene, (name, comp, node) =>
+              node.activeInHierarchy !== false && comp.enabled !== false && raidRewardPopup.test(name)
+            ).length > 0
+          );
+          if (questSceneReady(liveChk, getCurrentPlace(liveChk)) && !findActiveQuestResults(liveChk).length && !hasRewardPopup) {
+            break;
+          }
+          await sleep(300);
+        }
         const live = getCore();
         if (stopRequested || !questSceneReady(live, getCurrentPlace(live)) || findActiveQuestResults(live).length) {
-          return { action: 'blocked', apPotionsUsed, potionItems, summary: '活动场景尚未就绪或上一场结算未关闭，已停止出击' };
+          return { action: 'blocked', apPotionsUsed, potionItems, summary: `${isEvent ? '活动' : '关卡'}场景尚未就绪或上一场结算弹窗未关闭，已安全停止出击` };
         }
       }
       const battleStage = await withTimeout(
@@ -8494,8 +8530,64 @@
   }
 
   // ==================== PARTY STATUS MONITOR (SPEED TUNING) ====================
+  function normalizeCritPercent(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return null;
+    if (n === 0) return 0;
+    if (n > 0 && n < 1) return Math.round(n * 1000) / 10; // 小数 0.15 -> 15%
+    if (n > 250) return Math.round((n / 100) * 10) / 10; // 万分比 1500 -> 15%
+    return Math.round(n * 10) / 10;
+  }
+
+  function extractCritRateFromText(text, requireTeam = false) {
+    if (!text) return 0;
+    const str = String(text);
+    const clauses = str.split(/[。、\n，,]/).map((s) => s.trim()).filter(Boolean);
+    const isWholeTeam = /味方全体|味方全體|我方全体|我方全體|全队|全隊|味方全員|全体の味方|属性の味方|屬性的我方|己方全体|己方全體/i.test(str);
+    let best = 0;
+    for (const cl of clauses) {
+      // 严防把「クリティカルダメージ / 暴击伤害 / 爆伤」误算成暴击率！
+      if (/クリティカル(?:ダメージ|威力)|暴[击擊]伤[害]|暴[击擊]傷[害]|爆[伤傷]/i.test(cl) &&
+          !/クリティカル(?:発生)?率|暴[击擊]率|会心率|會心率|CRT率/i.test(cl)) {
+        continue;
+      }
+      if (!/(?:クリティカル(?:発生)?率|暴[击擊]率|会心率|會心率|(?<![A-Z])CRT(?:率)?(?![A-Z]))/i.test(cl)) {
+        continue;
+      }
+      if (/DOWN|ダウン|低下|下降|降低|減少|减少/i.test(cl) && !/UP|アップ|上昇|提升|増加|增加|\+/i.test(cl)) {
+        continue;
+      }
+      const clTeam = isWholeTeam || /味方全体|味方全體|我方全体|我方全體|全队|全隊|味方全員|属性の味方|屬性的我方/i.test(cl);
+      if (requireTeam && !clTeam) continue;
+      if (!requireTeam && clTeam) continue;
+      const m = cl.match(/(?:クリティカル(?:発生)?率|暴[击擊]率|会心率|會心率|(?<![A-Z])CRT(?:率)?(?![A-Z]))[^。、\d]{0,12}(\d{1,3}(?:\.\d+)?)\s*[%％]?/i) ||
+        cl.match(/(\d{1,3}(?:\.\d+)?)\s*[%％]\s*(?:UP|アップ|上昇|提升|增加)?/i);
+      if (m && m[1]) {
+        const val = Number(m[1]);
+        if (Number.isFinite(val) && val > 0 && val <= 150) {
+          best = Math.max(best, val);
+        }
+      }
+    }
+    return best;
+  }
+
+  function readModelCritPercent(obj, methods) {
+    if (!obj) return null;
+    for (const fn of methods) {
+      if (typeof obj[fn] === 'function') {
+        try {
+          const val = normalizeCritPercent(obj[fn]());
+          if (val !== null) return val;
+        } catch {}
+      }
+    }
+    return null;
+  }
+
   function readUnitStatBundle(model) {
-    if (!model) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0 };
+    if (!model) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, crit: 0 };
+    const crit = readModelCritPercent(model, ['getCriticalRate', 'getCritical', 'getCrit']) ?? 0;
     return {
       hp: Math.round(Number(safeCall(model, 'getHp', 0)) || 0),
       atk: Math.round(Number(safeCall(model, 'getAtkPhysics', 0)) || 0),
@@ -8504,6 +8596,7 @@
       mdef: Math.round(Number(safeCall(model, 'getDefMagic', 0)) || 0),
       spd: Math.round(Number(safeCall(model, 'getSpd', 0)) || 0),
       mind: Math.round(Number(safeCall(model, 'getMind', 0)) || 0),
+      crit,
     };
   }
 
@@ -8516,11 +8609,12 @@
       mdef: (a.mdef || 0) + (b.mdef || 0),
       spd: (a.spd || 0) + (b.spd || 0),
       mind: (a.mind || 0) + (b.mind || 0),
+      crit: Math.round(((a.crit || 0) + (b.crit || 0)) * 10) / 10,
     };
   }
 
   function readDeckCharacterStats(c) {
-    if (!c) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0 };
+    if (!c) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, crit: 0 };
     const pick = (...methods) => {
       for (const fn of methods) {
         if (typeof c[fn] === 'function') {
@@ -8532,6 +8626,12 @@
       }
       return 0;
     };
+    const crit = readModelCritPercent(c, [
+      'getCriticalRateWithPassive', 'getCriticalWithPassive', 'getCritWithPassive',
+      'getCriticalRateWithEquipAndRingAbility', 'getCriticalWithEquipAndRingAbility',
+      'getCriticalRateWithEquip', 'getCriticalWithEquip',
+      'getCriticalRate', 'getCritical', 'getCrit',
+    ]) ?? 0;
     return {
       hp: pick('getHpWithPassive', 'getHpWithEquipAndRingAbility', 'getHpWithEquip', 'getHp'),
       atk: pick('getAtkPhysicsWithPassive', 'getAtkPhysicsWithEquipAndRingAbility', 'getAtkPhysicsWithEquip', 'getAtkPhysics'),
@@ -8540,6 +8640,7 @@
       mdef: pick('getDefMagicWithPassive', 'getDefMagicWithEquipAndRingAbility', 'getDefMagicWithEquip', 'getDefMagic'),
       spd: pick('getSpdWithPassive', 'getSpdWithEquipAndRingAbility', 'getSpdWithEquip', 'getSpd'),
       mind: pick('getMindWithPassive', 'getMindWithEquipAndRingAbility', 'getMindWithEquip', 'getMind'),
+      crit,
     };
   }
 
@@ -8598,6 +8699,11 @@
         const mind = Math.round(Number(
           safeCall(u, 'getMind', 0) || safeCall(st, 'getMind', 0) || st.mind || 0
         ));
+        const rawBattleCrit =
+          readModelCritPercent(u, ['getCriticalRate', 'getCritical', 'getCrit']) ??
+          readModelCritPercent(st, ['getCriticalRate', 'getCritical', 'getCrit']) ??
+          normalizeCritPercent(st.criticalRate ?? st.critical ?? st.crit ?? u.criticalRate ?? u.critical ?? null);
+        const crit = rawBattleCrit !== null ? rawBattleCrit : 0;
         if (hp <= 0 && atk <= 0 && matk <= 0 && spd <= 0) return;
 
         const charId = Number(
@@ -8621,7 +8727,12 @@
           level: Number(safeCall(u, 'getLevel', 0) || safeCall(u.unitModel && u.unitModel.userData, 'getLevel', 0) || 0),
           equipCount: 0,
           iconUrl: iconResolver && charId > 0 ? iconResolver.charIcon(charId) : '',
-          stats: { hp, atk, matk, def, mdef, spd, mind },
+          stats: { hp, atk, matk, def, mdef, spd, mind, crit },
+          critDetail: {
+            total: crit,
+            source: 'battle',
+            tooltip: `战斗中实时暴击率：${crit}%`,
+          },
         });
       });
       if (!members.length) return null;
@@ -8697,8 +8808,114 @@
       sourceLabel = `G${grp} · #${deckId} · ${deckName}`;
 
       const rawChars = (typeof dm.getCharacters === 'function' ? dm.getCharacters() : []).filter(Boolean);
+      const rawSummons = (typeof dm.getSummons === 'function' ? dm.getSummons() : []).filter(Boolean);
+      const AbilityMasterUtils = req('AbilityMasterUtils');
+      const RingMasterUtils = req('RingMasterUtils');
+      const RingUtils = req('RingUtils');
+
+      const fmtPassiveText = (pm) => {
+        if (!pm) return '';
+        let desc = String(safeCall(pm, 'getDescription', '') || safeCall(pm.effectMaster, 'getDescription', '') || safeCall(pm.mainMaster, 'getDescription', '') || '');
+        if (desc.includes('{') && AbilityMasterUtils && typeof AbilityMasterUtils.getTextFormatValueMap === 'function' && pm.effectMaster) {
+          try {
+            const map = AbilityMasterUtils.getTextFormatValueMap(desc, pm.effectMaster, 1);
+            if (map && typeof map === 'object') {
+              for (const [k, v] of Object.entries(map)) {
+                if (v !== undefined && v !== null) desc = desc.split(`{${k}}`).join(String(v));
+              }
+            }
+          } catch {}
+        }
+        return desc;
+      };
+
+      const extractAttrScopedTeamCrit = (txt) => {
+        const val = extractCritRateFromText(txt, true);
+        if (val <= 0) return { val: 0, attrMask: 0 };
+        // 若文本明确限定了单一属性（如「光属性の味方」「火屬性我方」），仅对该属性生效；否则全属性生效 (attrMask=0)
+        const attrChecks = [
+          [1, /火(?:属性|屬性)/],
+          [2, /水(?:属性|屬性)/],
+          [3, /[風风](?:属性|屬性)/],
+          [4, /土(?:属性|屬性)/],
+          [5, /光(?:属性|屬性)/],
+          [6, /[闇暗](?:属性|屬性)/],
+        ];
+        const hits = attrChecks.filter(([, re]) => re.test(txt)).map(([code]) => code);
+        return { val, attrMask: hits.length === 1 ? hits[0] : 0 };
+      };
+
+      const readUnitPassiveCrit = (unitModel) => {
+        let selfCrit = 0;
+        const teamEntries = [];
+        try {
+          for (const pm of (unitModel && unitModel.passiveModels) || []) {
+            const txt = fmtPassiveText(pm);
+            if (!txt) continue;
+            selfCrit += extractCritRateFromText(txt, false);
+            const tEntry = extractAttrScopedTeamCrit(txt);
+            if (tEntry.val > 0) teamEntries.push(tEntry);
+          }
+        } catch {}
+        return { selfCrit: Math.round(selfCrit * 10) / 10, teamEntries };
+      };
+
+      const readEquipPassiveCrit = (eq) => {
+        let total = 0;
+        try {
+          const am = eq && eq.abilityModel;
+          if (am) {
+            const txt = fmtPassiveText(am);
+            if (txt && !/敵単体|敵全体|敌单体|敌全体/.test(txt)) {
+              total += extractCritRateFromText(txt, false);
+            }
+          }
+        } catch {}
+        return Math.round(total * 10) / 10;
+      };
+
+      const readCharRingCrit = (mm, ud) => {
+        let total = 0;
+        try {
+          if (!RingMasterUtils || !RingUtils || !mm || !ud || typeof mm.getRingInitId !== 'function') return 0;
+          const initMaster = RingMasterUtils.getInitMaster(mm.getRingInitId());
+          const slotMax = initMaster && initMaster.getSlotMax ? Number(initMaster.getSlotMax() || 0) : 0;
+          const ringSlot = ud.getRingSlot ? ud.getRingSlot() : null;
+          const ringAbility = ud.getRingAbility ? ud.getRingAbility() : null;
+          const validType = core.GameConst && core.GameConst.ITEM_TYPE && core.GameConst.ITEM_TYPE.CHARACTER_RING_ABILITY;
+          for (let s = 1; s <= slotMax; s++) {
+            if (!isUnitSlotUnlocked(RingUtils, initMaster, ringSlot, s)) continue;
+            const eid = ringAbility ? Number(RingUtils.getRingAbilityId(ringAbility, s) || 0) : 0;
+            if (!eid) continue;
+            const em = getRingEffectMasterForUnit(core, RingMasterUtils, eid, validType);
+            const eName = formatRingEffectName(RingUtils, core.GameConst, em, eid);
+            total += extractCritRateFromText(eName, false);
+          }
+        } catch {}
+        return Math.round(total * 10) / 10;
+      };
+
+      // 预扫全队魂友光环 & 主副神器被动暴击率（按属性精准匹配，不把光属性暴击光环加给暗属性队友）
+      const teamAuraEntries = [];
+      const charPassiveByIdx = rawChars.map((c) => {
+        const res = readUnitPassiveCrit(c);
+        teamAuraEntries.push(...res.teamEntries);
+        return res;
+      });
+      const summonAuraEntries = [];
+      rawSummons.forEach((s, sIdx) => {
+        const sr = readUnitPassiveCrit(s);
+        summonAuraEntries.push(...sr.teamEntries);
+        if (sIdx === 0 && sr.selfCrit > 0) {
+          const sAttr = Number(safeCall(s && s.mainMaster, 'getAttribute', 0)) || 0;
+          summonAuraEntries.push({ val: sr.selfCrit, attrMask: sAttr });
+        }
+      });
+      const sumEntriesForAttr = (entries, attrCode) =>
+        Math.round(entries.filter((e) => !e.attrMask || e.attrMask === attrCode).reduce((a, b) => a + b.val, 0) * 10) / 10;
+
       members = rawChars
-        .map((c) => {
+        .map((c, idx) => {
           const ud = c.userData;
           const mm = c.mainMaster;
           const characterId = Number(safeCall(ud, 'getCharacterId', 0)) || 0;
@@ -8712,21 +8929,67 @@
             }
           } catch {}
           const base = readUnitStatBundle(c);
-          let equipSum = { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0 };
+          let equipSum = { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, crit: 0 };
+          let equipPassiveCrit = 0;
           for (const eq of equips) {
             if (!eq) continue;
             equipSum = addStatBundles(equipSum, readUnitStatBundle(eq));
+            equipPassiveCrit += readEquipPassiveCrit(eq);
           }
-          // Prefer DeckCharacterModel's official WithPassive methods (includes weapons,
-          // awakening weapon, ring abilities, summon passives & character passives — exact
-          // formula used by the game's battle speed order). Never add raw summon stats directly!
+          equipPassiveCrit = Math.round(equipPassiveCrit * 10) / 10;
+          const deckTeamAuraCrit = sumEntriesForAttr(teamAuraEntries, attrCode);
+          const summonAuraCrit = sumEntriesForAttr(summonAuraEntries, attrCode);
+
+          // 读取天生暴击率（主表 + 模型）与官方含被动暴击率，并补齐游戏面板不显示的自身/全队/神器/洗练/武器被动暴击率
+          const innateCrit =
+            readModelCritPercent(c, ['getCriticalRate', 'getCritical', 'getCrit']) ??
+            readModelCritPercent(mm, ['getCriticalRate', 'getCritical', 'getCrit']) ??
+            normalizeCritPercent(mm && mm._data ? (mm._data.criticalRate ?? mm._data.critical ?? mm._data.crit) : null) ??
+            0;
+          const officialPassiveCrit = readModelCritPercent(c, [
+            'getCriticalRateWithPassive', 'getCriticalWithPassive', 'getCritWithPassive',
+          ]);
+          const officialEquipRingCrit = readModelCritPercent(c, [
+            'getCriticalRateWithEquipAndRingAbility', 'getCriticalWithEquipAndRingAbility',
+            'getCriticalRateWithEquip', 'getCriticalWithEquip',
+          ]);
+
+          const selfPassiveCrit = (charPassiveByIdx[idx] && charPassiveByIdx[idx].selfCrit) || 0;
+          const ringCrit = readCharRingCrit(mm, ud);
+          const equipCrit = Math.round(((equipSum.crit || 0) + equipPassiveCrit) * 10) / 10;
+
+          let finalCrit = 0;
+          let critSource = 'computed';
+          const parts = [];
+          if (officialPassiveCrit !== null && officialPassiveCrit > innateCrit + equipCrit + 0.1) {
+            // 官方 WithPassive 已含被动与词条，仅做展示拆解；若明显低于含光环推算值则标明差异
+            const passiveDiff = Math.round((officialPassiveCrit - innateCrit - equipCrit) * 10) / 10;
+            finalCrit = officialPassiveCrit;
+            critSource = 'official_passive';
+            parts.push(`天生 ${innateCrit}%`);
+            if (equipCrit > 0) parts.push(`武器 +${equipCrit}%`);
+            if (passiveDiff > 0) parts.push(`官方含被动/词条 +${passiveDiff}%`);
+          } else {
+            const basePlusEquip = officialEquipRingCrit !== null ? officialEquipRingCrit : Math.round((innateCrit + equipCrit) * 10) / 10;
+            const ringDiff = officialEquipRingCrit !== null
+              ? Math.max(0, Math.round((officialEquipRingCrit - innateCrit - equipCrit) * 10) / 10)
+              : ringCrit;
+            finalCrit = Math.round((basePlusEquip + (officialEquipRingCrit !== null ? 0 : ringCrit) + selfPassiveCrit + deckTeamAuraCrit + summonAuraCrit) * 10) / 10;
+            parts.push(`天生 ${innateCrit}%`);
+            if (equipCrit > 0) parts.push(`武器 +${equipCrit}%`);
+            if (ringDiff > 0) parts.push(`洗练 +${ringDiff}%`);
+            if (selfPassiveCrit > 0) parts.push(`自身被动 +${selfPassiveCrit}%`);
+            if (deckTeamAuraCrit > 0) parts.push(`全队被动 +${deckTeamAuraCrit}%`);
+            if (summonAuraCrit > 0) parts.push(`神器被动 +${summonAuraCrit}%`);
+          }
+
           const hasOfficialPassiveApi =
             typeof c.getSpdWithPassive === 'function' ||
             typeof c.getHpWithPassive === 'function' ||
             typeof c.getAtkPhysicsWithPassive === 'function';
           const stats = hasOfficialPassiveApi
-            ? readDeckCharacterStats(c)
-            : addStatBundles(base, equipSum);
+            ? { ...readDeckCharacterStats(c), crit: finalCrit }
+            : { ...addStatBundles(base, equipSum), crit: finalCrit };
           return {
             position: Number(safeCall(c, 'getPosition', 0)) || 0,
             characterId,
@@ -8737,6 +9000,17 @@
             equipCount: modelEquipCount,
             iconUrl: iconResolver && characterId > 0 ? iconResolver.charIcon(characterId) : '',
             stats,
+            critDetail: {
+              total: finalCrit,
+              innate: innateCrit,
+              equip: equipCrit,
+              ring: ringCrit,
+              selfPassive: selfPassiveCrit,
+              teamAura: deckTeamAuraCrit,
+              summonAura: summonAuraCrit,
+              source: critSource,
+              tooltip: `暴击率 ${finalCrit}%（${parts.join(' + ') || '仅基础值'}）`,
+            },
             breakdown: { base, equip: equipSum },
           };
         })
@@ -10487,6 +10761,721 @@
     return {
       status: 'done',
       summary: `已将${strictSnapshot ? '快照' : '预设'}「${preset.name}」应用到编队（上阵魂友 ${deckCharacters.length}、神器 ${deckSummons.length}、武器 ${deckEquipments.length}）${missHint}`,
+    };
+  }
+
+  /**
+   * 采集当前账号的完整阵容素材包（魂友 + 神器 + 武器 + 技能数值描述 + 实装/限定信号 + 编队列表），
+   * 供主进程本地智能配队工作台（smart-deck-engine.js）进行多方案推荐、沙盒模拟与 Boss 排轴。
+   */
+  async function collectSmartDeckRoster(options = {}) {
+    const core = getCore();
+    if (!core.ready || !core.basic) {
+      throw new Error('游戏尚未进入主页，无法读取阵容数据');
+    }
+    const dao = core.dao || {};
+    const DeckUtils = req('DeckUtils');
+    const CharacterUtils = req('CharacterUtils');
+    const SummonUtils = req('SummonUtils');
+    const EquipmentUtils = req('EquipmentUtils');
+    const CharacterMasterUtils = req('CharacterMasterUtils');
+    const SummonMasterUtils = req('SummonMasterUtils');
+    const EquipmentMasterUtils = req('EquipmentMasterUtils');
+    const AbilityMasterUtils = req('AbilityMasterUtils');
+    const EventMasterUtils = req('EventMasterUtils');
+    const RingMasterUtils = req('RingMasterUtils');
+    const RingUtils = req('RingUtils');
+    const GameConst = req('GameConst') || {};
+    try { await ensureRingMasterData(core); } catch {}
+    const readUnitRingSlots = (mm, ud, isSummon) => {
+      try {
+        if (!RingMasterUtils || !RingUtils || !mm || !ud || typeof mm.getRingInitId !== 'function') return [];
+        const initMaster = RingMasterUtils.getInitMaster(mm.getRingInitId());
+        const slotMax = initMaster && initMaster.getSlotMax ? Number(initMaster.getSlotMax() || 0) : 0;
+        if (slotMax <= 0) return [];
+        const ringSlot = ud.getRingSlot ? ud.getRingSlot() : null;
+        const ringAbility = ud.getRingAbility ? ud.getRingAbility() : null;
+        const validAbilityItemType = isSummon
+          ? (GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.SUMMON_RING_ABILITY)
+          : (GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.CHARACTER_RING_ABILITY);
+        const out = [];
+        for (let s = 1; s <= slotMax; s++) {
+          const unlocked = isUnitSlotUnlocked(RingUtils, initMaster, ringSlot, s);
+          const effectId = ringAbility ? Number(RingUtils.getRingAbilityId(ringAbility, s) || 0) : 0;
+          const effectMaster = effectId ? getRingEffectMasterForUnit(core, RingMasterUtils, effectId, validAbilityItemType) : null;
+          out.push({
+            slotNum: s,
+            unlocked,
+            effectId,
+            effectName: effectId ? formatRingEffectName(RingUtils, GameConst, effectMaster, effectId) : '',
+            effectRank: effectMaster && effectMaster.getRingRank ? Number(effectMaster.getRingRank() || 0) : 0,
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    };
+    const Singleton = req('Singleton') || {};
+    const SingletonConst = req('SingletonConst') || {};
+    const ResourceConstants = req('ResourceConstants') || {};
+
+    // 资源头像 URL 解析器（与百科完全一致）
+    let assetHostUrl = '';
+    let webLoader = null;
+    try {
+      const loader = Singleton[SingletonConst.ASSET_LOADER] || Singleton.assetLoader || Singleton['AssetLoader'];
+      if (loader && typeof loader.getHostUrl === 'function') assetHostUrl = String(loader.getHostUrl() || '');
+      else if (loader && loader._hostUrl) assetHostUrl = String(loader._hostUrl);
+      if (assetHostUrl && !assetHostUrl.endsWith('/')) assetHostUrl += '/';
+      webLoader = (loader && loader._loader) || loader || null;
+    } catch {}
+    const ICON_CONST = (ResourceConstants && ResourceConstants.ICON) || {};
+    const charIconPrefix = ICON_CONST.CHARACTER || 'image/character/icon/';
+    const summonIconPrefix = ICON_CONST.SUMMON || 'image/summon/icon/';
+    const equipIconPrefix = ICON_CONST.EQUIPMENT || 'image/equipment/icon/';
+    const resolveIconUrl = (relPath) => {
+      if (!assetHostUrl || !relPath) return '';
+      const cleanRel = String(relPath).replace(/^\/+/, '');
+      try {
+        if (webLoader && typeof webLoader._convertToMD5Path === 'function' && typeof webLoader._makeRemoteUrl === 'function') {
+          const md5Path = webLoader._convertToMD5Path(assetHostUrl + cleanRel);
+          const finalUrl = webLoader._makeRemoteUrl(md5Path);
+          if (finalUrl && /^https?:\/\//i.test(finalUrl)) return finalUrl;
+        }
+      } catch {}
+      return assetHostUrl + cleanRel;
+    };
+
+    // 构建技能文本索引与格式化函数
+    const abilityMainById = new Map();
+    for (const a of dao.AbilityMainMasters || []) {
+      const id = safeCall(a, 'getAbilityId', 0);
+      if (id) abilityMainById.set(id, a);
+    }
+    const abilityTopEffById = new Map();
+    for (const e of dao.AbilityEffectMasters || []) {
+      const id = safeCall(e, 'getAbilityId', 0);
+      if (!id) continue;
+      const prev = abilityTopEffById.get(id);
+      if (!prev || Number(safeCall(e, 'getLevel', 0)) > Number(safeCall(prev, 'getLevel', 0))) {
+        abilityTopEffById.set(id, e);
+      }
+    }
+    const skillMainById = new Map();
+    for (const s of dao.SkillMainMasters || []) {
+      const id = safeCall(s, 'getSkillId', 0);
+      if (id) skillMainById.set(id, s);
+    }
+    const skillTopEffById = new Map();
+    for (const e of dao.SkillEffectMasters || []) {
+      const id = safeCall(e, 'getSkillId', 0);
+      if (!id) continue;
+      const prev = skillTopEffById.get(id);
+      if (!prev || Number(safeCall(e, 'getLevel', 0)) > Number(safeCall(prev, 'getLevel', 0))) {
+        skillTopEffById.set(id, e);
+      }
+    }
+    const fieldTopById = new Map();
+    for (const f of dao.SummonFieldEffectMasters || []) {
+      const id = safeCall(f, 'getFieldEffectId', 0);
+      if (!id) continue;
+      const prev = fieldTopById.get(id);
+      if (!prev || Number(safeCall(f, 'getLevel', 0)) > Number(safeCall(prev, 'getLevel', 0))) {
+        fieldTopById.set(id, f);
+      }
+    }
+    const eqAbGroupById = new Map();
+    for (const g of dao.EquipmentAbilityGroupMasters || []) {
+      const gid = safeCall(g, 'getAbilityGroupId', 0);
+      if (!gid) continue;
+      if (!eqAbGroupById.has(gid)) eqAbGroupById.set(gid, []);
+      eqAbGroupById.get(gid).push(g);
+    }
+
+    const fmtDesc = (rawDesc, effMaster, attackRange = 1) => {
+      if (!rawDesc) return '';
+      let text = String(rawDesc);
+      if (text.includes('{') && AbilityMasterUtils && typeof AbilityMasterUtils.getTextFormatValueMap === 'function' && effMaster) {
+        try {
+          const map = AbilityMasterUtils.getTextFormatValueMap(text, effMaster, attackRange || 1);
+          if (map && typeof map === 'object') {
+            for (const [k, v] of Object.entries(map)) {
+              if (v !== undefined && v !== null) text = text.split(`{${k}}`).join(String(v));
+            }
+          }
+        } catch {}
+      }
+      return text.replace(/\{[a-zA-Z0-9_.]+\}/g, '').trim();
+    };
+
+    const resolveAbilityOrSkill = (idNum, attackRange = 1) => {
+      const id = Number(idNum || 0);
+      if (!id) return null;
+      const am = abilityMainById.get(id);
+      if (am) {
+        const eff = abilityTopEffById.get(id);
+        const raw = (eff && (safeCall(eff, 'getDescription', '') || safeCall(eff, 'getText', ''))) || safeCall(am, 'getDescription', '') || '';
+        const ct = Number(safeCall(am, 'getCoolTime', 0) || safeCall(eff, 'getCoolTime', 0) || safeCall(am, 'getRecastTurn', 0) || 0);
+        return { name: safeCall(am, 'getName', `能力#${id}`), description: fmtDesc(raw, eff, attackRange), ct };
+      }
+      const sm = skillMainById.get(id);
+      if (sm) {
+        const eff = skillTopEffById.get(id);
+        const raw = (eff && (safeCall(eff, 'getDescription', '') || safeCall(eff, 'getText', ''))) || safeCall(sm, 'getDescription', '') || '';
+        const ct = Number(safeCall(sm, 'getCoolTime', 0) || safeCall(eff, 'getCoolTime', 0) || 0);
+        return { name: safeCall(sm, 'getName', `技能#${id}`), description: fmtDesc(raw, eff, attackRange), ct };
+      }
+      return null;
+    };
+
+    const parseFromTs = (mm) => {
+      for (const fn of ['getFromDate', 'getReleaseDate', 'getStartDate', 'getOpenDate', 'getReleaseStartDate', 'getPublishDate', 'getStartAt']) {
+        const val = safeCall(mm, fn, null);
+        if (!val) continue;
+        const ms = typeof val === 'number' ? (val > 1e12 ? val : val * 1000) : Date.parse(String(val).replace(/\//g, '-'));
+        if (Number.isFinite(ms) && ms > 946684800000) return ms;
+      }
+      return 0;
+    };
+
+    // 仅识别明确的活动免费赠送角色（注意：不把卡池天井/硬币交换所里的限定 SSR 当活动赠送！）
+    const eventFreeCharIds = new Set();
+    const eventFreeSummonIds = new Set();
+    const IT = GameConst.ITEM_TYPE || {};
+    try {
+      const eventExchangeIds = new Set();
+      for (const ex of dao.ExchangeMainMasters || []) {
+        const exId = Number(safeCall(ex, 'getExchangeId', 0));
+        const eid = Number(safeCall(ex, 'getEventId', 0) || (ex && ex._data && ex._data.eventId) || 0);
+        const exName = String(safeCall(ex, 'getName', '') || '');
+        if (exId && eid > 0 && !/天井|ガチャ|コイン|メダル|召喚|召唤|轉蛋|转蛋/i.test(exName)) {
+          eventExchangeIds.add(exId);
+        }
+      }
+      for (const d of dao.ExchangeDetailMasters || []) {
+        const exId = Number(safeCall(d, 'getExchangeId', 0));
+        if (!eventExchangeIds.has(exId)) continue;
+        const t = Number(safeCall(d, 'getItemType', 0));
+        const iid = Number(safeCall(d, 'getItemId', 0));
+        if (!iid) continue;
+        if (IT.CHARACTER && t === IT.CHARACTER) eventFreeCharIds.add(iid);
+        if (IT.SUMMON && t === IT.SUMMON) eventFreeSummonIds.add(iid);
+      }
+    } catch {}
+
+    // 当前开放活动列表与对应活动加成（普通木桩 eventId=0 绝不自动套用首个开放活动；未核实数值绝不默认硬填 20%！）
+    const openEvents = [];
+    const boostCharInfo = new Map();
+    const boostSummonInfo = new Map();
+    let selectedEventId = 0;
+    try {
+      const openEvs = (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function' ? EventMasterUtils.getMainMasterAvailable() : []) || [];
+      for (const ev of openEvs) {
+        const eid = Number(safeCall(ev, 'getEventId', 0));
+        if (!eid) continue;
+        const ename = String(safeCall(ev, 'getName', '') || safeCall(ev, 'getTitle', '') || `活动 #${eid}`).trim();
+        if (!openEvents.some((x) => x.eventId === eid)) {
+          openEvents.push({ eventId: eid, name: ename });
+        }
+      }
+      const reqEvId = Number(options.eventId || 0);
+      if (reqEvId > 0 && openEvents.some((x) => x.eventId === reqEvId)) {
+        selectedEventId = reqEvId;
+      }
+      if (selectedEventId > 0) {
+        const parseBonusRow = (row) => {
+          const rawDrop = Number(safeCall(row, 'getDropBonusRate', 0) || safeCall(row, 'getItemBonusRate', 0) || safeCall(row, 'getBonusRate', 0) || safeCall(row, 'getBoostRate', 0) || 0);
+          const rawAtk = Number(safeCall(row, 'getAttackBonusRate', 0) || safeCall(row, 'getDamageBonusRate', 0) || safeCall(row, 'getStatusBonusRate', 0) || 0);
+          const desc = String(safeCall(row, 'getDescription', '') || safeCall(row, 'getText', '') || '').trim();
+          const isTeamDmg = /味方全体|味方全體|我方全体|全队|全隊/.test(desc) && /ダメージ|傷害|伤害|攻撃|攻擊/.test(desc);
+          return {
+            dropRate: rawDrop > 0 ? rawDrop : null,
+            teamDmgUp: isTeamDmg && rawAtk > 0 ? rawAtk : 0,
+            selfDmgUp: !isTeamDmg && rawAtk > 0 ? rawAtk : 0,
+            note: desc || (rawDrop <= 0 && rawAtk <= 0 ? '活动加成数值待核实' : ''),
+          };
+        };
+        for (const row of dao.EventBonusMasters || dao.EventBoostMasters || []) {
+          if (Number(safeCall(row, 'getEventId', 0)) !== selectedEventId) continue;
+          const cid = Number(safeCall(row, 'getCharacterId', 0));
+          const sid = Number(safeCall(row, 'getSummonId', 0));
+          const info = parseBonusRow(row);
+          if (cid > 0) boostCharInfo.set(cid, info);
+          if (sid > 0) boostSummonInfo.set(sid, info);
+        }
+      }
+    } catch {}
+
+    // 推断限定层级（结合名称前缀、活动免费标记与卡池关键词）
+    const limitedGachaWindows = [];
+    try {
+      for (const g of dao.GachaMainMasters || []) {
+        const gname = String(safeCall(g, 'getName', '') || safeCall(g, 'getTitle', '') || '');
+        const fromTs = parseFromTs(g);
+        if (!fromTs || !gname) continue;
+        if (/フェス|fes|周年|アニバ|anniversary|ハーフアニバ|神絆祭/i.test(gname)) {
+          limitedGachaWindows.push({ fromTs, tier: 'fes' });
+        } else if (/水着|泳裝|泳装|正月|新春|バレンタイン|情人|ホワイトデー|クリスマス|聖誕|圣诞|ハロウィン|萬聖|万圣|花嫁|ウェディング|浴衣|季節|季节/i.test(gname)) {
+          limitedGachaWindows.push({ fromTs, tier: 'seasonal' });
+        } else if (/限定|リミテッド|limited|ピックアップ限定/i.test(gname)) {
+          limitedGachaWindows.push({ fromTs, tier: 'limited' });
+        }
+      }
+    } catch {}
+
+    const inferLimitedTier = (kind, id, name, fromTs) => {
+      const nm = String(name || '');
+      if (kind === 'character' && eventFreeCharIds.has(id)) return 'event';
+      if (kind === 'summon' && eventFreeSummonIds.has(id)) return 'event';
+      if (/周年|アニバ|フェス|Fes|神絆祭/i.test(nm)) return 'fes';
+      if (/水着|泳裝|泳装|正月|新春|情人|バレンタイン|聖誕|圣诞|クリスマス|萬聖|万圣|ハロウィン|花嫁|浴衣|温泉|溫泉|アイドル|偶像|執事|執事/i.test(nm)) return 'seasonal';
+      if (fromTs > 0 && limitedGachaWindows.length > 0) {
+        for (const w of limitedGachaWindows) {
+          if (Math.abs(fromTs - w.fromTs) <= 3 * 86400 * 1000) return w.tier;
+        }
+      }
+      return 'permanent';
+    };
+
+    const readStatsObj = (m, usePassive = true) => {
+      if (!m) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, total: 0 };
+      const st = usePassive ? readDeckCharacterStats(m) : {
+        hp: Number(safeCall(m, 'getHp', 0)),
+        atk: Number(safeCall(m, 'getAtkPhysics', 0)),
+        matk: Number(safeCall(m, 'getAtkMagic', 0)),
+        def: Number(safeCall(m, 'getDefPhysics', 0)),
+        mdef: Number(safeCall(m, 'getDefMagic', 0)),
+        spd: Number(safeCall(m, 'getSpd', 0)),
+        mind: Number(safeCall(m, 'getMind', 0)),
+      };
+      const total = Number(safeCall(m, 'getTotalStatus', 0)) || (st.hp + st.atk + st.matk + st.def + st.mdef + st.spd + st.mind);
+      return { ...st, total: Math.round(total) };
+    };
+
+    // 1) 采集所有持有魂友
+    const rawUserChars = (CharacterUtils && typeof CharacterUtils.getCharacters === 'function' ? CharacterUtils.getCharacters() : []) || [];
+    const characters = [];
+    for (const c of rawUserChars) {
+      if (!c || !c.userData || !c.mainMaster) continue;
+      const ud = c.userData;
+      const mm = c.mainMaster;
+      const cid = Number(safeCall(ud, 'getCharacterId', 0));
+      const ccd = String(safeCall(ud, 'getCharacterCd', '') || '');
+      if (!cid || !ccd) continue;
+
+      const name = String(safeCall(mm, 'getName', `魂友#${cid}`));
+      const attr = Number(safeCall(mm, 'getAttribute', 0));
+      const rarity = Number(safeCall(mm, 'getRarity', 0));
+      const statusType = Number(safeCall(mm, 'getStatusType', 0));
+      const wt1 = Number(safeCall(mm, 'getWeaponType1', 0) || safeCall(mm, 'getWeaponType', 0));
+      const wt2 = Number(safeCall(mm, 'getWeaponType2', 0));
+      const weaponTypes = [wt1, wt2].filter((x, idx, arr) => x > 0 && arr.indexOf(x) === idx);
+      const weaponType = weaponTypes[0] || 0;
+      const attackRange = Number(safeCall(mm, 'getNature', 1) || 1);
+      const level = Number(safeCall(ud, 'getLevel', 1));
+      const exceedLimit = Number(safeCall(ud, 'getExceedLimit', 0));
+      const maxExceedLimit = CharacterMasterUtils && CharacterMasterUtils.getMaxExceedLimit ? Number(CharacterMasterUtils.getMaxExceedLimit(cid) || 4) : 4;
+      const maxLevel = Number(safeCall(c, 'getMaxLevel', 0) || (rarity >= 4 ? 80 : 60));
+      const fromTs = parseFromTs(mm);
+      const limitedTier = inferLimitedTier('character', cid, name, fromTs);
+
+      const stats = readStatsObj(c, true);
+      let maxStats = null;
+      let hasMaxStats = false;
+      try {
+        if (CharacterUtils && typeof CharacterUtils.getMaxStatusCharacterModel === 'function') {
+          const maxM = CharacterUtils.getMaxStatusCharacterModel(cid);
+          if (maxM) {
+            maxStats = readStatsObj(maxM, false);
+            hasMaxStats = true;
+          }
+        }
+      } catch {}
+
+      const skills = [];
+      const pushSk = (kindLabel, obj) => {
+        if (!obj || (!obj.name && !obj.description)) return;
+        if (!skills.some((s) => s.name === obj.name && s.description === obj.description)) {
+          skills.push({ kind: kindLabel, name: obj.name || '', description: obj.description || '', ct: Number(obj.ct || 0) });
+        }
+      };
+
+      // 神绊必杀
+      for (const fn of ['getBurstAbilityId', 'getBurstSkillId', 'getCraveAbilityId', 'getBraveAbilityId', 'getSpecialAbilityId']) {
+        pushSk('神绊技能', resolveAbilityOrSkill(safeCall(mm, fn, 0), attackRange));
+      }
+      // 主动技
+      for (const fn of ['getAbility1Id', 'getAbility2Id', 'getAbility3Id', 'getSkill1Id', 'getSkill2Id', 'getSkill3Id']) {
+        pushSk('主动技', resolveAbilityOrSkill(safeCall(mm, fn, 0), attackRange));
+      }
+      const sgId = Number(safeCall(mm, 'getSkillGroupId', 0));
+      if (sgId) {
+        for (const sg of (dao.CharacterSkillGroupMasters || []).filter((x) => Number(safeCall(x, 'getSkillGroupId', 0)) === sgId)) {
+          pushSk('主动技', resolveAbilityOrSkill(safeCall(sg, 'getSkillId', 0) || safeCall(sg, 'getAbilityId', 0), attackRange));
+        }
+      }
+      // 运行时模型上的主动/被动技能
+      try {
+        for (const prop of ['abilityModels', 'activeAbilityModels', 'skillModels']) {
+          if (Array.isArray(c[prop])) {
+            for (const am of c[prop]) {
+              const aid = Number(safeCall(am, 'getAbilityId', 0) || safeCall(am && am.mainMaster, 'getAbilityId', 0) || safeCall(am, 'getSkillId', 0) || 0);
+              if (aid) pushSk('主动技', resolveAbilityOrSkill(aid, attackRange));
+            }
+          }
+        }
+        if (Array.isArray(c.passiveModels)) {
+          for (const pm of c.passiveModels) {
+            const pname = safeCall(pm, 'getName', '') || (pm.mainMaster && safeCall(pm.mainMaster, 'getName', ''));
+            const pdesc = safeCall(pm, 'getDescription', '') || (pm.effectMaster && safeCall(pm.effectMaster, 'getDescription', ''));
+            if (pname || pdesc) pushSk('被动', { name: pname, description: fmtDesc(pdesc, pm.effectMaster, attackRange), ct: 0 });
+          }
+        }
+      } catch {}
+
+      characters.push({
+        characterId: cid,
+        characterCd: ccd,
+        name,
+        iconPath: resolveIconUrl(`${charIconPrefix}${cid}.png`),
+        attr,
+        rarity,
+        statusType,
+        weaponType,
+        weaponTypes,
+        level,
+        maxLevel,
+        exceedLimit,
+        maxExceedLimit,
+        fromTs,
+        isLimited: limitedTier === 'fes' || limitedTier === 'seasonal' || limitedTier === 'limited',
+        limitedTier,
+        isEventBoost: boostCharInfo.has(cid),
+        eventDropRate: boostCharInfo.has(cid) ? boostCharInfo.get(cid).dropRate : null,
+        eventTeamDmgUp: boostCharInfo.has(cid) ? boostCharInfo.get(cid).teamDmgUp : 0,
+        eventSelfDmgUp: boostCharInfo.has(cid) ? boostCharInfo.get(cid).selfDmgUp : 0,
+        eventBonusNote: boostCharInfo.has(cid) ? boostCharInfo.get(cid).note : '',
+        stats,
+        maxStats,
+        hasMaxStats,
+        skills,
+        ringSlots: readUnitRingSlots(mm, ud, false),
+      });
+    }
+
+    // 2) 采集所有持有神器
+    const rawUserSummons = (SummonUtils && typeof SummonUtils.getSummons === 'function' ? SummonUtils.getSummons() : []) || [];
+    const summons = [];
+    for (const s of rawUserSummons) {
+      if (!s || !s.userData || !s.mainMaster) continue;
+      const ud = s.userData;
+      const mm = s.mainMaster;
+      const sid = Number(safeCall(ud, 'getSummonId', 0));
+      const scd = String(safeCall(ud, 'getSummonCd', '') || '');
+      if (!sid || !scd) continue;
+
+      const name = String(safeCall(mm, 'getName', `神器#${sid}`));
+      const attr = Number(safeCall(mm, 'getAttribute', 0));
+      const rarity = Number(safeCall(mm, 'getRarity', 0));
+      const level = Number(safeCall(ud, 'getLevel', 1));
+      const exceedLimit = Number(safeCall(ud, 'getExceedLimit', 0));
+      const fromTs = parseFromTs(mm);
+      const limitedTier = inferLimitedTier('summon', sid, name, fromTs);
+
+      const stats = readStatsObj(s, false);
+      let maxStats = null;
+      let hasMaxStats = false;
+      try {
+        if (SummonUtils && typeof SummonUtils.getMaxStatusSummonModel === 'function') {
+          const maxM = SummonUtils.getMaxStatusSummonModel(sid);
+          if (maxM) {
+            maxStats = readStatsObj(maxM, false);
+            hasMaxStats = true;
+          }
+        }
+      } catch {}
+
+      const skills = [];
+      const mainSk = resolveAbilityOrSkill(safeCall(mm, 'getSkillId', 0), 1);
+      if (mainSk) skills.push({ kind: '召唤技', ...mainSk });
+      try {
+        for (const pm of s.passiveModels || []) {
+          const pname = safeCall(pm, 'getName', '') || (pm.mainMaster && safeCall(pm.mainMaster, 'getName', ''));
+          const pdesc = safeCall(pm, 'getDescription', '') || (pm.effectMaster && safeCall(pm.effectMaster, 'getDescription', ''));
+          if (pname || pdesc) skills.push({ kind: '被动', name: pname, description: fmtDesc(pdesc, pm.effectMaster, 1), ct: 0 });
+        }
+      } catch {}
+      const fieldId = Number(safeCall(mm, 'getFieldEffectId', 0));
+      if (fieldId) {
+        const fm = fieldTopById.get(fieldId);
+        const feSkill = fm ? resolveAbilityOrSkill(safeCall(fm, 'getSkillId', 0), 1) : null;
+        if (feSkill) skills.push({ kind: '场地效果', ...feSkill });
+      }
+
+      summons.push({
+        summonId: sid,
+        summonCd: scd,
+        name,
+        iconPath: resolveIconUrl(`${summonIconPrefix}${sid}.png`),
+        attr,
+        rarity,
+        level,
+        maxLevel: rarity >= 4 ? 80 : 60,
+        exceedLimit,
+        fromTs,
+        isLimited: limitedTier === 'fes' || limitedTier === 'seasonal' || limitedTier === 'limited',
+        limitedTier,
+        isEventBoost: boostSummonInfo.has(sid),
+        eventDropRate: boostSummonInfo.has(sid) ? boostSummonInfo.get(sid).dropRate : null,
+        eventTeamDmgUp: boostSummonInfo.has(sid) ? boostSummonInfo.get(sid).teamDmgUp : 0,
+        eventSelfDmgUp: boostSummonInfo.has(sid) ? boostSummonInfo.get(sid).selfDmgUp : 0,
+        eventBonusNote: boostSummonInfo.has(sid) ? boostSummonInfo.get(sid).note : '',
+        stats,
+        maxStats,
+        hasMaxStats,
+        skills,
+        ringSlots: readUnitRingSlots(mm, ud, true),
+      });
+    }
+
+    // 3) 采集所有持有武器（过滤明显无用低级重复以控包体积，保留全部 SSR/SR 及高练度武器，最多 400 件）
+    const rawUserEquips = (EquipmentUtils && typeof EquipmentUtils.getEquipments === 'function' ? EquipmentUtils.getEquipments() : []) || [];
+    const equipments = [];
+    for (const eq of rawUserEquips) {
+      if (!eq || !eq.userData || !eq.mainMaster) continue;
+      const ud = eq.userData;
+      const mm = eq.mainMaster;
+      const eid = Number(safeCall(ud, 'getEquipmentId', 0));
+      const ecd = String(safeCall(ud, 'getEquipmentCd', '') || '');
+      if (!eid || !ecd) continue;
+
+      const rarity = Number(safeCall(mm, 'getRarity', 0));
+      const level = Number(safeCall(ud, 'getLevel', 1));
+      const evolutionCount = Number(safeCall(ud, 'getEvolutionCount', 0) || safeCall(ud, 'getExceedLimit', 0) || 0);
+      const stats = readStatsObj(eq, false);
+
+      const skills = [];
+      const pushEqSk = (defaultKind, obj) => {
+        if (!obj || (!obj.name && !obj.description)) return;
+        const ct = Number(obj.ct || 0);
+        const desc = String(obj.description || '');
+        const isPassiveDesc = /バトル開始時|戦闘開始時|常時|装備時|装备时|パッシブ/.test(desc) && ct <= 0;
+        const isActiveDesc = ct > 0 || /敵単体|敵全体|敌单体|敌全体|ダメージを与え|造成.{0,6}伤害|ターン|回合/.test(desc);
+        const resolvedKind = defaultKind === '武器被动'
+          ? '武器被动'
+          : (isPassiveDesc ? '武器被动' : (isActiveDesc || defaultKind === '武器主动技' ? '武器主动技' : '武器被动'));
+        if (!skills.some((s) => s.name === obj.name && s.description === obj.description)) {
+          skills.push({ kind: resolvedKind, name: obj.name || '', description: desc, ct });
+        }
+      };
+      const abGroupId = Number(safeCall(mm, 'getAbilityGroupId', 0));
+      if (abGroupId && eqAbGroupById.has(abGroupId)) {
+        const entries = eqAbGroupById.get(abGroupId)
+          .filter((g) => Number(safeCall(g, 'getEvolutionCount', 0)) <= evolutionCount)
+          .sort((a, b) => Number(safeCall(b, 'getEvolutionCount', 0)) - Number(safeCall(a, 'getEvolutionCount', 0)));
+        const pickEntry = entries[0] || eqAbGroupById.get(abGroupId)[0];
+        if (pickEntry) {
+          pushEqSk('武器主动技', resolveAbilityOrSkill(safeCall(pickEntry, 'getAbilityId', 0), 1));
+        }
+      }
+      // 补全武器直接挂载的主动技与被动（清晰区分主动技 vs 携带被动）
+      try {
+        for (const [mProp, kindLbl] of [['skillModel', '武器主动技'], ['abilityModel', '武器主动技']]) {
+          const m = eq[mProp];
+          if (m && m.mainMaster) {
+            const aid = Number(safeCall(m.mainMaster, 'getAbilityId', 0) || safeCall(m.mainMaster, 'getSkillId', 0));
+            if (aid) pushEqSk(kindLbl, resolveAbilityOrSkill(aid, 1));
+          }
+        }
+      } catch {}
+      for (const [fn, kindLbl] of [['getSkillId', '武器主动技'], ['getAbility1Id', '武器主动技'], ['getAbility2Id', '武器被动'], ['getPassiveId', '武器被动']]) {
+        const aid = Number(safeCall(mm, fn, 0));
+        if (aid) pushEqSk(kindLbl, resolveAbilityOrSkill(aid, 1));
+      }
+
+      const iconName = String(safeCall(mm, 'getIconName', '') || eid);
+      const eqIconFile = /\.(png|jpg|jpeg|webp)(\?.*)?$/i.test(iconName) ? iconName : `${iconName}.png`;
+      equipments.push({
+        equipmentId: eid,
+        equipmentCd: ecd,
+        name: String(safeCall(mm, 'getName', `武器#${eid}`)),
+        iconPath: resolveIconUrl(`${equipIconPrefix}${eqIconFile}`),
+        attr: Number(safeCall(mm, 'getAttribute', 0)),
+        weaponType: Number(safeCall(mm, 'getWeaponType', 0)),
+        rarity,
+        level,
+        evolutionCount,
+        stats,
+        skills,
+      });
+    }
+    equipments.sort((a, b) => b.rarity - a.rarity || b.stats.total - a.stats.total);
+
+    // 4) 当前编队列表与目标编队详情（附带真实已装武器 CD 与游戏内真实含装备速度，用于精准沙盒导入与面板校准）
+    const activeDeckId = Number(core.basic.getMainDeckId() || 0);
+    const reqDeckId = Number(options.deckId || activeDeckId || 0);
+    const allDecks = (DeckUtils && typeof DeckUtils.getDecks === 'function' ? DeckUtils.getDecks() : [])
+      .filter((d) => d && typeof d.getDeckId === 'function' && Math.floor(d.getDeckId() / 1000) === (GameConst.DECK_TYPE ? GameConst.DECK_TYPE.QUEST : 1))
+      .map((d) => {
+        const sum = summarizeDeckModel(d, activeDeckId);
+        if (!sum) return null;
+        const equipmentsByCharId = {};
+        const verifiedSpdByCharId = {};
+        try {
+          for (const ch of (d.getCharacters ? d.getCharacters() : []) || []) {
+            if (!ch || !ch.userData) continue;
+            const cid = Number(safeCall(ch.userData, 'getCharacterId', 0));
+            const ccd = String(safeCall(ch.userData, 'getCharacterCd', '') || '');
+            if (!cid || !ccd) continue;
+            const eqs = (d.getEquipments ? d.getEquipments(ccd) : []) || [];
+            equipmentsByCharId[cid] = eqs
+              .slice()
+              .sort((a, b) => Number(safeCall(a, 'getPosition', 0)) - Number(safeCall(b, 'getPosition', 0)))
+              .map((eq) => String(safeCall(eq && eq.userData, 'getEquipmentCd', '') || ''))
+              .filter(Boolean);
+            const liveSt = readDeckCharacterStats(ch);
+            if (liveSt && liveSt.spd > 0) verifiedSpdByCharId[cid] = liveSt.spd;
+          }
+        } catch {}
+        return { ...sum, equipmentsByCharId, verifiedSpdByCharId };
+      })
+      .filter(Boolean);
+    const currentDeck = allDecks.find((d) => d && d.deckId === reqDeckId) || allDecks[0] || null;
+
+    return {
+      accountIdentity: getAccountIdentity(),
+      assetHostUrl,
+      openEvents,
+      selectedEventId,
+      equipSlotCount: Number(GameConst.ORGANIZE_EQUIPMENT_MAX_COUNT || 3),
+      decks: allDecks,
+      currentDeck,
+      characters,
+      summons,
+      equipments: equipments.slice(0, 450),
+    };
+  }
+
+  /**
+   * 一次性原子写入智能配队方案（魂友 + 神器 + 武器）到指定编队槽位。
+   */
+  async function applySmartDeckPlan(options = {}) {
+    const core = getCore();
+    if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页，无法写入编队');
+    const deckService = getDeckServiceOrThrow(core);
+    const DeckUtils = req('DeckUtils');
+    const CharacterUtils = req('CharacterUtils');
+    const SummonUtils = req('SummonUtils');
+    const EquipmentUtils = req('EquipmentUtils');
+
+    const deckId = Number(options.deckId || 0);
+    if (!deckId || !DeckUtils || !DeckUtils.getDeck(deckId)) {
+      throw new Error('请选择有效的目标编队槽位');
+    }
+
+    const deckCharacters = [];
+    const seenCharCd = new Set();
+    for (const c of Array.isArray(options.characters) ? options.characters : []) {
+      let cd = String(c.characterCd || '');
+      if (!cd && c.characterId && CharacterUtils && CharacterUtils.getUserCharacterByCharacterId) {
+        const uc = CharacterUtils.getUserCharacterByCharacterId(Number(c.characterId));
+        if (uc && uc.getCharacterCd) cd = String(uc.getCharacterCd());
+      }
+      const pos = Number(c.position || 0);
+      if (!cd || pos < 1 || pos > 5 || seenCharCd.has(cd)) continue;
+      seenCharCd.add(cd);
+      deckCharacters.push({ characterCd: cd, position: pos });
+    }
+
+    const deckSummons = [];
+    const seenSumCd = new Set();
+    for (const s of Array.isArray(options.summons) ? options.summons : []) {
+      let cd = String(s.summonCd || '');
+      if (!cd && s.summonId && SummonUtils && SummonUtils.getUserSummonBySummonId) {
+        const us = SummonUtils.getUserSummonBySummonId(Number(s.summonId));
+        if (us && us.getSummonCd) cd = String(us.getSummonCd());
+      }
+      const pos = Number(s.position || 0);
+      if (!cd || pos < 1 || pos > 5 || seenSumCd.has(cd)) continue;
+      seenSumCd.add(cd);
+      deckSummons.push({ summonCd: cd, position: pos });
+    }
+
+    const deckEquipments = [];
+    const seenEqCd = new Set();
+    const ownedEqCds = new Set(
+      ((EquipmentUtils && EquipmentUtils.getEquipments ? EquipmentUtils.getEquipments() : []) || [])
+        .map((e) => e && e.userData && e.userData.getEquipmentCd ? String(e.userData.getEquipmentCd()) : '')
+        .filter(Boolean)
+    );
+    for (const e of Array.isArray(options.equipments) ? options.equipments : []) {
+      const charCd = String(e.characterCd || '');
+      const eqCd = String(e.equipmentCd || '');
+      const pos = Number(e.position || 0);
+      if (!charCd || !eqCd || pos < 1 || !seenCharCd.has(charCd) || seenEqCd.has(eqCd)) continue;
+      if (ownedEqCds.size > 0 && !ownedEqCds.has(eqCd)) continue;
+      seenEqCd.add(eqCd);
+      deckEquipments.push({ characterCd: charCd, equipmentCd: eqCd, position: pos });
+    }
+
+    if (deckCharacters.length === 0) {
+      throw new Error('智能配队方案中无有效上阵魂友，已取消写入');
+    }
+
+    checkWriteContext(options);
+    const reply = await withTimeout(
+      writeCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, deckEquipments),
+      20000,
+      '应用智能配队方案'
+    );
+    if (!isServiceReplyOk(reply) || (reply && reply.errStatus != null && Number(reply.errStatus) !== 0)) {
+      throw new Error('写入智能配队方案返回异常，请在游戏内核对编队状态');
+    }
+
+    refreshGlobalHeader();
+    const updated = DeckUtils.getDeck(deckId);
+    const summaryObj = summarizeDeckModel(updated, core.basic.getMainDeckId());
+
+    // 写入后逐槽回读核对（魂友 CD / 神器 CD / 武器 CD），核实失败明确提示，绝不静默误报
+    let verified = false;
+    let verifyIssues = [];
+    try {
+      const liveChars = (updated && updated.getCharacters ? updated.getCharacters() : []) || [];
+      const liveSummons = (updated && updated.getSummons ? updated.getSummons() : []) || [];
+      const charOk = liveChars.length === deckCharacters.length && deckCharacters.every((row) =>
+        liveChars.some((u) => Number(safeCall(u, 'getPosition', 0)) === row.position && String(safeCall(u && u.userData, 'getCharacterCd', '')) === row.characterCd)
+      );
+      const summonOk = liveSummons.length === deckSummons.length && deckSummons.every((row) =>
+        liveSummons.some((u) => Number(safeCall(u, 'getPosition', 0)) === row.position && String(safeCall(u && u.userData, 'getSummonCd', '')) === row.summonCd)
+      );
+      let equipOk = true;
+      if (deckEquipments.length > 0 && updated && typeof updated.getEquipments === 'function') {
+        for (const row of deckEquipments) {
+          const curEqs = updated.getEquipments(row.characterCd) || [];
+          const hit = curEqs.some((eq) =>
+            Number(safeCall(eq, 'getPosition', 0)) === row.position &&
+            String(safeCall(eq && eq.userData, 'getEquipmentCd', '')) === row.equipmentCd
+          );
+          if (!hit) { equipOk = false; break; }
+        }
+      }
+      if (!charOk) verifyIssues.push('魂友站位与预期不一致');
+      if (!summonOk) verifyIssues.push('神器站位与预期不一致');
+      if (!equipOk) verifyIssues.push('部分武器槽与预期不一致');
+      verified = charOk && summonOk && equipOk;
+    } catch {
+      verifyIssues.push('回读校验时未能读取最新编队对象');
+    }
+
+    return {
+      status: verified ? 'done' : 'unconfirmed',
+      verified,
+      verifyIssues,
+      deck: summaryObj,
+      summary: verified
+        ? `已写入并回读核对通过：「${summaryObj ? summaryObj.name : deckId}」（魂友 ${deckCharacters.length}、神器 ${deckSummons.length}、武器 ${deckEquipments.length}，总战力 ${summaryObj ? summaryObj.totalStatus.toLocaleString() : '--'}）`
+        : `写入完成但回读发现差异（${verifyIssues.join('；')}），请在游戏内核对编队或用快照恢复`,
     };
   }
 
@@ -18234,7 +19223,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.fav6',
+      version: '3.0.0-tw.14.sd1',
     getSnapshot,
     requestStop,
     clearStop,
@@ -18280,6 +19269,8 @@
     exportDeckPreset,
     inspectDeckPresetDiff,
     applyDeckPreset: exclusiveAction(applyDeckPreset),
+    collectSmartDeckRoster,
+    applySmartDeckPlan: exclusiveAction(applySmartDeckPlan),
     configureI18n,
     drainPendingTranslations,
     applyTranslations,
