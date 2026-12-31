@@ -4819,13 +4819,62 @@
     return { state: 'settling' };
   }
 
+  const battleDiagState = { lastErr: '', lastErrAt: 0, webglLost: false, hooked: false };
+  function recordDiagError(prefix, err) {
+    try {
+      const raw = (err && (err.message || err.reason?.message || err.reason || err)) || '';
+      const cleaned = String(raw)
+        .replace(/https?:\/\/\S+/gi, '<url>')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120);
+      if (cleaned) {
+        battleDiagState.lastErr = `${prefix}:${cleaned}`;
+        battleDiagState.lastErrAt = Date.now();
+      }
+    } catch {}
+  }
+  function ensureBattleDiagHooks() {
+    if (battleDiagState.hooked) return;
+    battleDiagState.hooked = true;
+    try {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('error', (ev) => recordDiagError('err', ev && (ev.error || ev.message)));
+        window.addEventListener('unhandledrejection', (ev) => recordDiagError('rej', ev && ev.reason));
+      }
+      const canvas = typeof document !== 'undefined' && document.querySelector && document.querySelector('canvas');
+      if (canvas && typeof canvas.addEventListener === 'function') {
+        canvas.addEventListener('webglcontextlost', () => { battleDiagState.webglLost = true; });
+        canvas.addEventListener('webglcontextrestored', () => { battleDiagState.webglLost = false; });
+      }
+    } catch {}
+  }
+  function collectBattleStallDiag(core, place, state, hasLoader, hasSys) {
+    const errFresh = battleDiagState.lastErr && (Date.now() - battleDiagState.lastErrAt < 180000);
+    return {
+      state,
+      scene: (core && core.sceneName) || '',
+      place: (place && place.key) || '',
+      root: (core && core.sceneMgr && core.sceneMgr._currentRootName) || '',
+      inTrans: Boolean(core && core.sceneMgr && core.sceneMgr.isDuringTransition && core.sceneMgr.isDuringTransition()),
+      clientLoading: isClientLoading(),
+      loader: hasLoader ? 1 : 0,
+      bSys: hasSys ? 1 : 0,
+      session: hasResumableBattleSession(core) ? 1 : 0,
+      webglLost: battleDiagState.webglLost ? 1 : 0,
+      lastErr: errFresh ? battleDiagState.lastErr : '',
+    };
+  }
+
   async function pollActiveBattle(options = {}) {
+    ensureBattleDiagHooks();
     const core = getCore();
     const place = getCurrentPlace(core);
     if (!core.ready || !core.scene || place.key === 'BOOT') {
       const leavingQuest = options.exitRoot !== 'RAID' && questExit?.leaving &&
         options.questPollId != null && String(options.questPollId) === questExit.id;
-      return { state: leavingQuest ? 'settling' : 'loading' };
+      const st = leavingQuest ? 'settling' : 'loading';
+      return { state: st, diag: collectBattleStallDiag(core, place, st, false, false) };
     }
     if (options.exitRoot === 'RAID' && options.room && hasResumableBattleSession(core)) {
       const currentRoom = roomKey(core.dao.BattleSession.getRaidCd?.());
@@ -4922,7 +4971,7 @@
 
     if (place.key !== 'BATTLE') {
       if (core.dao && core.dao.BattleSession) {
-        return { state: 'transitioning' };
+        return { state: 'transitioning', diag: collectBattleStallDiag(core, place, 'transitioning', false, false) };
       }
       return { state: 'not_in_battle', place: place.key };
     }
@@ -4931,7 +4980,7 @@
     const loader = loaders[0] && loaders[0].comp;
     const bSys = loader && typeof loader.getBattleSystem === 'function' ? loader.getBattleSystem() : null;
     if (!bSys || !bSys.getBattleFsm || !bSys.getBattleFsm()) {
-      return { state: 'loading_battle' };
+      return { state: 'loading_battle', diag: collectBattleStallDiag(core, place, 'loading_battle', Boolean(loader), Boolean(bSys)) };
     }
 
     const fsmState = bSys.getBattleFsm().getCurrentState();
@@ -6307,7 +6356,7 @@
     if (hasResumableBattleSession(core)) {
       return {
         action: 'blocked',
-        summary: '检测到游戏内存在未结束的战斗会话，请先在游戏内继续或结算后再推进关卡（避免触发数据不一致）',
+        summary: '检测到游戏内存在未结束的战斗会话，请先在游戏内继续或结算后再推进关卡（如当前画面黑屏，请先点顶栏「刷新」重进游戏再继续/结算）',
       };
     }
     await waitNotTransitioning();
@@ -6547,13 +6596,10 @@
         return { action: 'stopped', lateAccepted: true, stageId, stageName, apCost: effectiveApCost, apBoostMult: effectiveMult,
           apPotionsUsed, potionItems, summary: `关卡「${stageName}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
       }
+      ensureBattleDiagHooks();
       const ButtonUtils = req('ButtonUtils');
       if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
         try { ButtonUtils.enableAllButtons(); } catch {}
-      }
-      const LoadingUtils = req('LoadingUtils');
-      if (LoadingUtils && typeof LoadingUtils.forceActiveLoading === 'function' && GameConst?.LOADING_TYPE) {
-        try { LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
       }
       await waitNotTransitioning();
 
@@ -6564,18 +6610,26 @@
       questExitFor(battlePollId, stageId);
 
       const needForceRoot = core.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
-      core.sceneMgr.transition(
-        SceneConst.ROOT_NAME.BATTLE,
-        SceneConst.WINDOW_NO.TOP,
-        false,
-        getFullAutoBattleParams({
-          stageModel: battleStage,
-          deckId: deckChoice.deckId,
-          guestId,
-        }),
-        undefined,
-        needForceRoot
-      );
+      try {
+        const transRet = core.sceneMgr.transition(
+          SceneConst.ROOT_NAME.BATTLE,
+          SceneConst.WINDOW_NO.TOP,
+          false,
+          getFullAutoBattleParams({
+            stageModel: battleStage,
+            deckId: deckChoice.deckId,
+            guestId,
+          }),
+          undefined,
+          needForceRoot
+        );
+        if (transRet && typeof transRet.catch === 'function') {
+          transRet.catch((err) => recordDiagError('trans', err));
+        }
+      } catch (err) {
+        recordDiagError('transSync', err);
+        throw err;
+      }
 
       return {
         action: 'battle_started',
@@ -8563,8 +8617,11 @@
       if (options.uncacheAudio && cc.audioEngine && typeof cc.audioEngine.uncacheAll === 'function') {
         try { cc.audioEngine.uncacheAll(); } catch {}
       }
-      if (cc.assetManager && typeof cc.assetManager.releaseUnusedAssets === 'function') {
-        try { cc.assetManager.releaseUnusedAssets(); } catch {}
+      // Avoid cc.assetManager.releaseUnusedAssets() in Cocos 2.4: Crave Saga manages battle/Spine
+      // caches via ResourceUtils without refCount increments, so releaseUnusedAssets can corrupt next battle load.
+      const ResourceUtils = req('ResourceUtils');
+      if (ResourceUtils && typeof ResourceUtils.autoReleaseResourceCache === 'function') {
+        try { ResourceUtils.autoReleaseResourceCache(); } catch {}
       }
       if (cc.sys && typeof cc.sys.garbageCollect === 'function') {
         try { cc.sys.garbageCollect(); } catch {}

@@ -4528,6 +4528,7 @@ function getEffectiveMemThresholdMb() {
 function trySoftReclaimSlotMemory(slotId) {
   const ctx = slots[slotId];
   if (!ctx || !ctx.view || ctx.view.webContents.isDestroyed()) return;
+  if (ctx.runningState && ctx.runningState.running) return;
   if (ctx.softReclaimInFlight) return;
   const now = Date.now();
   if (ctx.lastSoftReclaimAt && now - ctx.lastSoftReclaimAt < IDLE_MEM_RECLAIM_INTERVAL_MS) return;
@@ -4640,7 +4641,21 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
       throw err;
     }
     const stalled = stall(poll, ctx.lastResponse);
-    const issue = poll?.state === 'disconnected' || poll?.recoverable ? poll.reason : stalled;
+    let issue = poll?.state === 'disconnected' || poll?.recoverable ? poll.reason : stalled;
+    if (stalled && poll?.diag && issue === stalled) {
+      const d = poll.diag;
+      const parts = [
+        `st=${d.state || poll.state}`,
+        `root=${d.root || d.place || '?'}`,
+        `tr=${d.inTrans ? 1 : 0}`,
+        `ld=${d.clientLoading ? 1 : 0}`,
+        `bl=${d.loader}/${d.bSys}`,
+        `ses=${d.session}`,
+      ];
+      if (d.webglLost) parts.push('webglLost=1');
+      if (d.lastErr) parts.push(`err=${d.lastErr}`);
+      issue = `${stalled} [${parts.join(' ')}]`;
+    }
     if (issue) {
       if (exitRoot !== 'RAID' || settlingSince !== null || !config.raidReconnect) {
         return {outcome:'desync_title',reason:issue};

@@ -1,15 +1,15 @@
 {
   "region": "dual-android",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T03:05:05.964Z",
+  "publishedAt": "2026-12-31T04:49:48.593Z",
   "notes": [
-    "优化 RAID 面板：将「常驻目标属性（自发 / 救援）」上移至参战模式正下方并增加自发联动提示，方便指定自发暗/光等常驻属性 Boss"
+    "修复连刷关卡资源释放导致的进战斗黑屏隐患，移除进战前强关遮罩并同步脱敏现场诊断快照"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "78f8a5d648d76eca5a930a7d1a1878ad20e9b38537c9d7137ffa4e26688fc8f9",
-      "size": 877026
+      "sha256": "6b9bea5015411825cd512c113d4a5915d36d2945ff4b23f981e09920cc5bf17d",
+      "size": 879823
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",

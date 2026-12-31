@@ -1,16 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T03:05:05.623Z",
+  "publishedAt": "2026-12-31T04:49:48.428Z",
   "notes": [
-    "优化 RAID 面板：将「常驻目标属性（自发召唤 / 救援筛选）」上移至参战模式正下方并增加自发高亮与联动提示",
-    "在 Boss 专属编队补充用途说明，避免与自发目标混淆"
+    "修复连刷关卡间隙后台内存回收误调 releaseUnusedAssets() 导致下把进战斗黑屏的问题（任务运行中禁止软回收，改用游戏原生资源释放）",
+    "移除进战前强关 LoadingUtils 遮罩并捕获转场异常",
+    "加载停滞超时日志自动附带脱敏现场诊断快照，便于精准定位极端真机黑屏"
   ],
   "files": {
     "package.json": {
-      "sha256": "41c01cd5175bcb930af4f5d9458e7d15007811381bd1f34222bc5ec303c49bc3",
+      "sha256": "dbfd56384eb59540fddc4bc4af0d94ee7da1f0a84d7c96e39bebb64295c0efd7",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -26,8 +27,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "78f8a5d648d76eca5a930a7d1a1878ad20e9b38537c9d7137ffa4e26688fc8f9",
-      "size": 877026
+      "sha256": "6b9bea5015411825cd512c113d4a5915d36d2945ff4b23f981e09920cc5bf17d",
+      "size": 879823
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -38,8 +39,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "363cec79103146d8cc2f973d66f235deff12d4c91862eccacdb46875942e35ea",
-      "size": 393703
+      "sha256": "dc635cce82bfadf73c39276761a1a5995a5fbd223c55d6175d1dbacb82aea22a",
+      "size": 394254
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
