@@ -3155,7 +3155,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest3")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest4")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);

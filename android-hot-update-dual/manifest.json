@@ -1,17 +1,15 @@
 {
   "region": "dual-android",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T10:59:11.458Z",
+  "publishedAt": "2026-12-31T11:14:18.743Z",
   "notes": [
-    "加强活动关卡 4/6 倍连战的开战回执、挑战次数和结算检查",
-    "战斗画面未加载时，核实原账号、关卡和会话后尝试恢复一次，不重复出击",
-    "修正加载超时提示和战果核验"
+    "紧急修复：移除主页空闲回收中误调的 ResourceUtils.autoReleaseResourceCache()，防止主页上下栏贴图被释放"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "a8ee5a2a5b952612f746891a29761caa2bced349beb4e84d16e1dfb6d12e15af",
-      "size": 887469
+      "sha256": "4cc31d0d7ec646f2f3e51e5e1d771c51ddb3d5d49bc6e7894bfc54bcba729aba",
+      "size": 887248
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",

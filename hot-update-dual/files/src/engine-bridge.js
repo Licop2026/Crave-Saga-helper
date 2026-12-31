@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest3') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest4') {
     return true;
   }
 
@@ -1668,7 +1668,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.quest3',
+      bridgeVersion: '3.0.0-tw.14.quest4',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -8709,12 +8709,8 @@
       if (options.uncacheAudio && cc.audioEngine && typeof cc.audioEngine.uncacheAll === 'function') {
         try { cc.audioEngine.uncacheAll(); } catch {}
       }
-      // Avoid cc.assetManager.releaseUnusedAssets() in Cocos 2.4: Crave Saga manages battle/Spine
-      // caches via ResourceUtils without refCount increments, so releaseUnusedAssets can corrupt next battle load.
-      const ResourceUtils = req('ResourceUtils');
-      if (ResourceUtils && typeof ResourceUtils.autoReleaseResourceCache === 'function') {
-        try { ResourceUtils.autoReleaseResourceCache(); } catch {}
-      }
+      // Do NOT call cc.assetManager.releaseUnusedAssets() or ResourceUtils.autoReleaseResourceCache()
+      // while standing on HOME/lobby: both destroy mounted HUD/Header/Footer/Spine textures in Cocos 2.4.
       if (cc.sys && typeof cc.sys.garbageCollect === 'function') {
         try { cc.sys.garbageCollect(); } catch {}
       }
@@ -19466,7 +19462,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.quest3',
+      version: '3.0.0-tw.14.quest4',
     getSnapshot,
     requestStop,
     clearStop,

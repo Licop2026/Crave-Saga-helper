@@ -1,17 +1,15 @@
 {
   "region": "dual",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T10:59:11.297Z",
+  "publishedAt": "2026-12-31T11:14:18.568Z",
   "notes": [
-    "加强活动关卡 4/6 倍连战的开战回执、挑战次数和结算检查",
-    "战斗画面未加载时，核实原账号、关卡和会话后尝试恢复一次，不重复出击",
-    "分场记录加载异常，未确认战果时提示接管"
+    "紧急修复：移除主页空闲内存回收中误调用的 ResourceUtils.autoReleaseResourceCache()，彻底解决主页上下导航栏与看板娘贴图消失的问题"
   ],
   "files": {
     "package.json": {
-      "sha256": "7c191264350f69f149b38cf7315acecaaf7af6019e38df89f4f8708a6a1d4881",
+      "sha256": "3ca8c719198eba91512943221bbfe2b5ce56a004d73e13b3d1beee6ba470e70f",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -27,8 +25,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "a8ee5a2a5b952612f746891a29761caa2bced349beb4e84d16e1dfb6d12e15af",
-      "size": 887469
+      "sha256": "4cc31d0d7ec646f2f3e51e5e1d771c51ddb3d5d49bc6e7894bfc54bcba729aba",
+      "size": 887248
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -39,7 +37,7 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "2d9af054ade84b10b99002812d6d82d5a5a987b79968b91221e8e953207eb101",
+      "sha256": "28542a9a122c454e0b675f86a549b94cf613e59226f01319f96128b720557e27",
       "size": 395169
     },
     "src/official-jp-zh-bundled.json": {
