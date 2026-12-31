@@ -99,6 +99,23 @@
     return reply;
   }
 
+  async function requiredReadSyncRetry(makePromise, ms, label, maxAttempts = 2) {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (stopRequested) throw new Error('已停止');
+      try {
+        return await requiredSync(makePromise(), ms, label);
+      } catch (err) {
+        lastErr = err;
+        if (attempt >= maxAttempts || stopRequested) break;
+        const issue = connectionIssue(getCore());
+        if (issue && (issue.status === 'blocked' || issue.status === 'title')) break;
+        await sleep(900 * attempt);
+      }
+    }
+    throw lastErr || new Error(label + '失败');
+  }
+
   // Serialize helper operations within the frame. Keep a timed-out write locked
   // until its real callback returns, even after the outer action has ended.
   let operation = null;
@@ -447,7 +464,95 @@
   }
 
   let lastTitleTap = 0;
+  let lastStartupNoticeTap = 0;
   let lastLoginBonusSkipAt = 0;
+
+  function isStartupNoticeText(text) {
+    if (!text || FATAL_POPUP_TEXT_RE.test(text)) return false;
+    if (/维护|維護|メンテナンス|错误|錯誤|エラー|登录|登入|ログイン|账号|帳號|アカウント|引继|引繼|引き継ぎ|不一致|不整合/i.test(text)) {
+      return false;
+    }
+    let hits = 0;
+    if (/播放音乐|播放音樂|音声が再生|音声が出|音が出/i.test(text)) hits++;
+    if (/Wi-?Fi环境|Wi-?Fi環境/i.test(text)) hits++;
+    if (/年满18|年滿18|18周岁|18周歲|18歳以上/i.test(text)) hits++;
+    return hits >= 2;
+  }
+
+  function tryDismissStartupNoticePopup(core) {
+    if (!core || !core.ready || !core.scene || detectFatalTitlePopup(core)) return false;
+    const candidates = walkSceneComponents(
+      core.scene,
+      (cname, c, n) => Boolean(cname && /Popup|Dialog|Notice|Caution|Attention|Modal/i.test(cname) && c.enabled !== false && n.activeInHierarchy !== false)
+    );
+    let target = null;
+    for (const item of candidates) {
+      if (isStartupNoticeText(collectNodeText(item.node))) {
+        target = item;
+        break;
+      }
+    }
+    if (!target) return false;
+    if (Date.now() - lastStartupNoticeTap < 2000) return true;
+    lastStartupNoticeTap = Date.now();
+
+    const { node, comp } = target;
+    const okTextRe = /^(?:确认|確認|OK|はい|关闭|關閉|閉じる)$/i;
+    try {
+      const commonBtns = node && typeof node.getComponentsInChildren === 'function'
+        ? (node.getComponentsInChildren('CommonButton') || []).filter(
+            (b) => b && b.node && b.node.activeInHierarchy !== false && b.interactable !== false && typeof b._tapEventFunc === 'function'
+          )
+        : [];
+      const pickedCommon = commonBtns.find((b) => okTextRe.test(collectNodeText(b.node).trim())) || commonBtns[0];
+      if (pickedCommon) {
+        pickedCommon._tapEventFunc();
+        return true;
+      }
+
+      const ccBtns = [];
+      const stack = [node];
+      let visited = 0;
+      while (stack.length > 0 && visited < 400) {
+        const cur = stack.pop();
+        if (!cur || cur.active === false || cur.activeInHierarchy === false) continue;
+        visited++;
+        const btn = (cur._components || []).find(
+          (c) => c && c.enabled !== false && c.interactable !== false && (c.__classname__ === 'cc.Button' || (c.constructor && c.constructor.name === 'cc.Button'))
+        );
+        if (btn) ccBtns.push({ btn, btnNode: cur });
+        const children = cur.children || cur._children || [];
+        for (let i = children.length - 1; i >= 0; i--) {
+          if (children[i]) stack.push(children[i]);
+        }
+      }
+      const pickedCc = ccBtns.find(({ btnNode }) => okTextRe.test(collectNodeText(btnNode).trim())) || ccBtns[0];
+      if (pickedCc) {
+        const { btn, btnNode } = pickedCc;
+        if (window.cc && window.cc.Component && window.cc.Component.EventHandler && Array.isArray(btn.clickEvents) && btn.clickEvents.length > 0) {
+          window.cc.Component.EventHandler.emitEvents(btn.clickEvents, { target: btnNode, currentTarget: btnNode });
+        } else if (typeof btnNode.emit === 'function') {
+          btnNode.emit('click', btn);
+          btnNode.emit('touchend');
+        }
+        return true;
+      }
+
+      if (comp && typeof comp._onTapButtonEvent === 'function') {
+        comp._onTapButtonEvent();
+      } else if (comp && typeof comp._onTapOkButton === 'function') {
+        comp._onTapOkButton();
+      } else if (comp && typeof comp._onTapCloseButton === 'function') {
+        comp._onTapCloseButton();
+      } else if (comp && comp._events && comp._events.CLOSE && typeof comp.requestEvent === 'function') {
+        comp.requestEvent('CLOSE');
+        if (typeof comp.close === 'function') comp.close();
+      } else if (comp && typeof comp.close === 'function') {
+        comp.close();
+      }
+    } catch {}
+    return true;
+  }
 
   function findActiveLoginBonusNode(scene) {
     if (!scene) return null;
@@ -543,6 +648,10 @@
     if (issue?.status === 'blocked') return issue;
     const fp = computeAccountFingerprint(core.basic);
     if (!expectedAccount || (fp && fp !== expectedAccount)) return {status:'blocked',reason:'重连后账号不一致，已停止'};
+    const place = getCurrentPlace(core);
+    if (!place.inGame && tryDismissStartupNoticePopup(core)) {
+      return {status:'loading'};
+    }
     if (issue?.status === 'title') {
       // Only TAP START. Never confirm an unknown dialog or a login prompt.
       if (!countOpenPopups(core).length && Date.now()-lastTitleTap >= 2500) {
@@ -554,7 +663,7 @@
       }
       return {status:'loading'};
     }
-    if (issue || !core.basic || !getCurrentPlace(core).inGame) return {status:'loading'};
+    if (issue || !core.basic || !place.inGame) return {status:'loading'};
     if (!fp) return {status:'loading'};
     if (tryDismissLoginBonusSkip(core)) {
       return {status:'loading'};
@@ -5008,6 +5117,10 @@
     closeSafePopups(true);
 
     const core = getCore();
+    const preIssue = connectionIssue(core);
+    if (preIssue && (preIssue.status === 'disconnected' || preIssue.status === 'title')) {
+      return { action: 'disconnected', summary: preIssue.reason || '检测到游戏连接中断或已返回标题画面' };
+    }
     const { Singleton, SingletonConst, SceneConst, GameConst, UserUtils } = core;
     const CampaignUtils = req('CampaignUtils');
     const StoryMasterUtils = req('StoryMasterUtils');
@@ -5040,7 +5153,7 @@
 
     if (storyService && typeof storyService.getUserData === 'function') {
       try {
-        await requiredSync(callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
+        await requiredReadSyncRetry(() => callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
       } catch {
         return { action: 'blocked', summary: '同步关卡剧情记录失败，已停止以防漏读或重复领取' };
       }
@@ -5279,12 +5392,12 @@
       const questService = Singleton[SingletonConst.SERVICE_QUEST];
       if (!questService) throw new Error('主线关卡服务未就绪');
 
-      const questModel = await requiredSync(callCb(questService.getQuestData, questService), 15000, '同步主线进度');
+      const questModel = await requiredReadSyncRetry(() => callCb(questService.getQuestData, questService), 15000, '同步主线进度');
       if (stopRequested) {
         return { action: 'stopped', summary: '已按请求停止自动推图' };
       }
       Singleton[SingletonConst.QUEST_DATA] = { questModel };
-      await requiredSync(callCb(questService.getUserData, questService), 12000, '同步主线通关次数');
+      await requiredReadSyncRetry(() => callCb(questService.getUserData, questService), 12000, '同步主线通关次数');
       if (stopRequested) {
         return { action: 'stopped', summary: '已按请求停止自动推图' };
       }
@@ -6262,7 +6375,7 @@
         return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
       }
 
-      const stageModel = await withTimeout(callCb(service.getStageData, service, stageId), 15000, `读取关卡详情 ${stageName}`);
+      const stageModel = await requiredReadSyncRetry(() => callCb(service.getStageData, service, stageId), 15000, `读取关卡详情 ${stageName}`);
       if (stopRequested) {
         return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
       }
@@ -6383,11 +6496,26 @@
       const effectiveMult = effectiveLaps + 1;
       const effectiveApCost = apNeeded * effectiveMult;
 
-      // The scene may have changed during the asynchronous stage/party/AP checks.
-      if (isEvent && !isScoreAttack) {
+      // The scene may have changed during the asynchronous stage/party/AP checks (e.g. first-clear / level-up popups).
+      if (!isScoreAttack) {
+        const settleDeadline = Date.now() + 3000;
+        while (!stopRequested && Date.now() < settleDeadline) {
+          closeSafePopups(true);
+          const liveChk = getCore();
+          const hasRewardPopup = Boolean(
+            liveChk.scene &&
+            walkSceneComponents(liveChk.scene, (name, comp, node) =>
+              node.activeInHierarchy !== false && comp.enabled !== false && raidRewardPopup.test(name)
+            ).length > 0
+          );
+          if (questSceneReady(liveChk, getCurrentPlace(liveChk)) && !findActiveQuestResults(liveChk).length && !hasRewardPopup) {
+            break;
+          }
+          await sleep(300);
+        }
         const live = getCore();
         if (stopRequested || !questSceneReady(live, getCurrentPlace(live)) || findActiveQuestResults(live).length) {
-          return { action: 'blocked', apPotionsUsed, potionItems, summary: '活动场景尚未就绪或上一场结算未关闭，已停止出击' };
+          return { action: 'blocked', apPotionsUsed, potionItems, summary: `${isEvent ? '活动' : '关卡'}场景尚未就绪或上一场结算弹窗未关闭，已安全停止出击` };
         }
       }
       const battleStage = await withTimeout(

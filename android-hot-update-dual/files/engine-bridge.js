@@ -464,7 +464,95 @@
   }
 
   let lastTitleTap = 0;
+  let lastStartupNoticeTap = 0;
   let lastLoginBonusSkipAt = 0;
+
+  function isStartupNoticeText(text) {
+    if (!text || FATAL_POPUP_TEXT_RE.test(text)) return false;
+    if (/维护|維護|メンテナンス|错误|錯誤|エラー|登录|登入|ログイン|账号|帳號|アカウント|引继|引繼|引き継ぎ|不一致|不整合/i.test(text)) {
+      return false;
+    }
+    let hits = 0;
+    if (/播放音乐|播放音樂|音声が再生|音声が出|音が出/i.test(text)) hits++;
+    if (/Wi-?Fi环境|Wi-?Fi環境/i.test(text)) hits++;
+    if (/年满18|年滿18|18周岁|18周歲|18歳以上/i.test(text)) hits++;
+    return hits >= 2;
+  }
+
+  function tryDismissStartupNoticePopup(core) {
+    if (!core || !core.ready || !core.scene || detectFatalTitlePopup(core)) return false;
+    const candidates = walkSceneComponents(
+      core.scene,
+      (cname, c, n) => Boolean(cname && /Popup|Dialog|Notice|Caution|Attention|Modal/i.test(cname) && c.enabled !== false && n.activeInHierarchy !== false)
+    );
+    let target = null;
+    for (const item of candidates) {
+      if (isStartupNoticeText(collectNodeText(item.node))) {
+        target = item;
+        break;
+      }
+    }
+    if (!target) return false;
+    if (Date.now() - lastStartupNoticeTap < 2000) return true;
+    lastStartupNoticeTap = Date.now();
+
+    const { node, comp } = target;
+    const okTextRe = /^(?:确认|確認|OK|はい|关闭|關閉|閉じる)$/i;
+    try {
+      const commonBtns = node && typeof node.getComponentsInChildren === 'function'
+        ? (node.getComponentsInChildren('CommonButton') || []).filter(
+            (b) => b && b.node && b.node.activeInHierarchy !== false && b.interactable !== false && typeof b._tapEventFunc === 'function'
+          )
+        : [];
+      const pickedCommon = commonBtns.find((b) => okTextRe.test(collectNodeText(b.node).trim())) || commonBtns[0];
+      if (pickedCommon) {
+        pickedCommon._tapEventFunc();
+        return true;
+      }
+
+      const ccBtns = [];
+      const stack = [node];
+      let visited = 0;
+      while (stack.length > 0 && visited < 400) {
+        const cur = stack.pop();
+        if (!cur || cur.active === false || cur.activeInHierarchy === false) continue;
+        visited++;
+        const btn = (cur._components || []).find(
+          (c) => c && c.enabled !== false && c.interactable !== false && (c.__classname__ === 'cc.Button' || (c.constructor && c.constructor.name === 'cc.Button'))
+        );
+        if (btn) ccBtns.push({ btn, btnNode: cur });
+        const children = cur.children || cur._children || [];
+        for (let i = children.length - 1; i >= 0; i--) {
+          if (children[i]) stack.push(children[i]);
+        }
+      }
+      const pickedCc = ccBtns.find(({ btnNode }) => okTextRe.test(collectNodeText(btnNode).trim())) || ccBtns[0];
+      if (pickedCc) {
+        const { btn, btnNode } = pickedCc;
+        if (window.cc && window.cc.Component && window.cc.Component.EventHandler && Array.isArray(btn.clickEvents) && btn.clickEvents.length > 0) {
+          window.cc.Component.EventHandler.emitEvents(btn.clickEvents, { target: btnNode, currentTarget: btnNode });
+        } else if (typeof btnNode.emit === 'function') {
+          btnNode.emit('click', btn);
+          btnNode.emit('touchend');
+        }
+        return true;
+      }
+
+      if (comp && typeof comp._onTapButtonEvent === 'function') {
+        comp._onTapButtonEvent();
+      } else if (comp && typeof comp._onTapOkButton === 'function') {
+        comp._onTapOkButton();
+      } else if (comp && typeof comp._onTapCloseButton === 'function') {
+        comp._onTapCloseButton();
+      } else if (comp && comp._events && comp._events.CLOSE && typeof comp.requestEvent === 'function') {
+        comp.requestEvent('CLOSE');
+        if (typeof comp.close === 'function') comp.close();
+      } else if (comp && typeof comp.close === 'function') {
+        comp.close();
+      }
+    } catch {}
+    return true;
+  }
 
   function findActiveLoginBonusNode(scene) {
     if (!scene) return null;
@@ -560,6 +648,10 @@
     if (issue?.status === 'blocked') return issue;
     const fp = computeAccountFingerprint(core.basic);
     if (!expectedAccount || (fp && fp !== expectedAccount)) return {status:'blocked',reason:'重连后账号不一致，已停止'};
+    const place = getCurrentPlace(core);
+    if (!place.inGame && tryDismissStartupNoticePopup(core)) {
+      return {status:'loading'};
+    }
     if (issue?.status === 'title') {
       // Only TAP START. Never confirm an unknown dialog or a login prompt.
       if (!countOpenPopups(core).length && Date.now()-lastTitleTap >= 2500) {
@@ -571,7 +663,7 @@
       }
       return {status:'loading'};
     }
-    if (issue || !core.basic || !getCurrentPlace(core).inGame) return {status:'loading'};
+    if (issue || !core.basic || !place.inGame) return {status:'loading'};
     if (!fp) return {status:'loading'};
     if (tryDismissLoginBonusSkip(core)) {
       return {status:'loading'};

@@ -1,18 +1,16 @@
 {
   "region": "dual-android",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T02:37:28.425Z",
+  "publishedAt": "2026-12-31T02:54:26.626Z",
   "notes": [
-    "修复主线NORMAL首通未去重已读剧情/已通关节点导致的连接异常",
-    "扩展主线出击前场景就绪与首通弹窗清理等待",
-    "推图只读同步接口支持弱网自动重试与战斗重试提示",
-    "切后台防Watchdog误重载并同步最新内核"
+    "修复 RAID 自动重连刷新后卡在启动「确认（音乐/Wi-Fi/18岁提示）」弹窗导致一直等待核实原账号的问题",
+    "同步最新内核并保持未知弹窗零误点"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "b2149b3b358fcf97e79ca2dfe39f43bfcba5ea09c09f9d6a3661a0bec1d67843",
-      "size": 872969
+      "sha256": "78f8a5d648d76eca5a930a7d1a1878ad20e9b38537c9d7137ffa4e26688fc8f9",
+      "size": 877026
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
