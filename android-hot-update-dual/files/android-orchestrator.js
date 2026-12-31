@@ -1664,7 +1664,7 @@
     pushRunning();
 
     const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
-    const isRepeatMode = opts.pushTarget === 'repeat_stage' || opts.pushTarget === 'event_repeat' || opts.pushTarget === 'weapon_repeat' || opts.pushTarget === 'favorite_repeat';
+    const isRepeatMode = opts.pushTarget === 'repeat_stage' || opts.pushTarget === 'event_repeat' || opts.pushTarget === 'event_daily_battle' || opts.pushTarget === 'weapon_repeat' || opts.pushTarget === 'favorite_repeat';
     let completed = false;
     let stagesCleared = 0;
     let storiesRead = 0;

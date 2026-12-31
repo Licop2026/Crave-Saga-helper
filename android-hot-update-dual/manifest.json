@@ -1,27 +1,27 @@
 {
   "region": "dual-android",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T12:00:49.878Z",
+  "publishedAt": "2026-12-31T15:01:54.752Z",
   "notes": [
-    "武器首通与连战跳过无关剧情同步，优化结算切换超时与有进展延长等待，增强中日文网络错误识别"
+    "新增「活动每日限次关 (免扫荡券直打)」推图目标，自动 FULL AUTO 打完需要体力的活动每日限次关，节省扫荡券"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "ed512d8c39b1a6436ae4c8a5de3eef794741fdc8acbd43ce8f48d33afa73c7a8",
-      "size": 888962
+      "sha256": "6c2819dc731bc438206972f262e4c6f3e4f5b5a9fab76a7c026d2d82cd7707a0",
+      "size": 893481
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "android-orchestrator.js": {
-      "sha256": "a7f1e27c6d69770539d119bc711654834579441c00665e9c04d42580df945a36",
-      "size": 136182
+      "sha256": "69dccca5e03471acdd51d85680a1879cc9b54228cceff991a1eb2b2dff6fc220",
+      "size": 136226
     },
     "panel.html": {
-      "sha256": "d1a9f7f4b09f7c0169d45be3eb7103ad162729fb4a0d1d6682539eabd80686e9",
-      "size": 200985
+      "sha256": "e4438cc066e9f92b698f2d1ab58ff019a4456c378591bbfff35382852b19e96e",
+      "size": 201088
     }
   }
 }

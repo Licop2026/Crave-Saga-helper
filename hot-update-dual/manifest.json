@@ -1,17 +1,15 @@
 {
   "region": "dual",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T12:00:49.695Z",
+  "publishedAt": "2026-12-31T15:01:54.580Z",
   "notes": [
-    "武器首通与连战不再每场请求无关剧情数据，断线/异常后停止武器扫描自动重扫并合并重复请求",
-    "取消结算内部 12 秒硬超时与 45 秒外层监控冲突，结算有进展时最长等待 90 秒（连续 45 秒无进展停止）",
-    "同一账号 2.5 秒内重复刷新防抖，并增强中日文网络错误识别"
+    "新增「活动耗体每日限次关免扫荡券直接打（省券）」：可在「活动」页一键点击直打，或在「推图」页目标中选择，自动 FULL AUTO 打完需要体力的活动每日限次关（0 扫荡券消耗）"
   ],
   "files": {
     "package.json": {
-      "sha256": "30d8a7ae01c854f3c0419e0004ba77a6f5ee7de100d233378ecdba3c462f7587",
+      "sha256": "d5e70953d7aadbff694a7a850f7b03fa657f68ebedfa010b45de9ae4a9736860",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -27,8 +25,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "ed512d8c39b1a6436ae4c8a5de3eef794741fdc8acbd43ce8f48d33afa73c7a8",
-      "size": 888962
+      "sha256": "6c2819dc731bc438206972f262e4c6f3e4f5b5a9fab76a7c026d2d82cd7707a0",
+      "size": 893481
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -39,8 +37,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "73f04c81da31b353534df2947f21e30865f2ba522791cb9afaae3a42eac30fe2",
-      "size": 398140
+      "sha256": "95171a59e3e9e4b9a61e21e5ff647a966c8a70206cbf33ee9f234616851aa884",
+      "size": 398431
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -59,12 +57,12 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "8828023cb6277cf005adbd2c653bce319e4c8d2daa4ee41457976d81fe98a3c5",
-      "size": 228426
+      "sha256": "06519de82cfcb59957dcf49e8ba656d9c8fda3c33ab5388849910285a6a2409b",
+      "size": 229856
     },
     "src/renderer/index.html": {
-      "sha256": "e217f0ee963bc827dc9de6d5802a39e7b1eb281b781b240b15138a1faf338a0a",
-      "size": 133234
+      "sha256": "92e808b0e13063bc8f4c1cc61790a423010c6a8cd59b017e00574ca4e163ed21",
+      "size": 133641
     },
     "src/renderer/logs.html": {
       "sha256": "f649f43b98cb4b8cd1a274031149fc7f7bd701bd1aab4a1ecc2fe6fb5f3203fe",

@@ -2438,7 +2438,7 @@ function commitSlotModuleCache(token, value) {
 
 // Include all repeat targeting inputs in the confirmation snapshot.
 function repeatQuestPlan(o) {
-  if (!['repeat_stage', 'event_repeat', 'favorite_repeat'].includes(o.pushTarget)) return null;
+  if (!['repeat_stage', 'event_repeat', 'event_daily_battle', 'favorite_repeat'].includes(o.pushTarget)) return null;
   return {
     mode: o.pushTarget,
     source: o.repeatStageSource,
@@ -3158,7 +3158,7 @@ async function applyPureCanvasFormatting(slotId) {
 
 async function ensureEngineBridgeInjected(frame) {
   const alreadyLoaded = await frame
-    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest5")', true)
+    .executeJavaScript('Boolean(window.__CS_HELPER__ && window.__CS_HELPER__.version === "3.0.0-tw.14.quest6")', true)
     .catch(() => false);
   if (!alreadyLoaded) {
     await frame.executeJavaScript(ENGINE_BRIDGE_CODE, true);
@@ -4790,12 +4790,13 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
     ...(weapon.mode === 'battle' ? { pushApBoostMult: weapon.pushApBoostMult || 6 } : {}),
   } : fromEventHub
     ? {
-        pushTarget: 'event',
+        pushTarget: extra.eventDailyBattle ? 'event_daily_battle' : 'event',
         eventHubOnly: true,
         pushUseApPotion: false,
         pushDeckStrategy: extra.strategy,
         pushDeckId: extra.deckId,
         apReserve: extra.apReserve,
+        ...(extra.eventDailyBattle ? { pushApBoostMult: 1 } : {}),
         ...(scopedEventId > 0 ? { pushEventId: scopedEventId } : {}),
         ...(scopedMaxStages ? { pushMaxStages: scopedMaxStages } : {}),
       }
@@ -4825,7 +4826,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       },
     });
   }
-  const isRepeatMode = ['repeat_stage', 'event_repeat', 'weapon_repeat', 'favorite_repeat'].includes(opts.pushTarget);
+  const isRepeatMode = ['repeat_stage', 'event_repeat', 'event_daily_battle', 'weapon_repeat', 'favorite_repeat'].includes(opts.pushTarget);
   const modeLabel = weapon
     ? (weapon.mode === 'battle' ? '武器碎片普通打关' : '武器关首通')
     : opts.pushTarget === 'main_hard'
@@ -4838,9 +4839,11 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
             ? '收藏副本 4/6 倍连战'
             : opts.pushTarget === 'event_repeat'
               ? '活动关卡 4/6 倍连战'
-              : opts.pushTarget === 'weapon_repeat'
-                ? '武器碎片关 4/6 倍连战'
-                : '主线 NORMAL';
+              : opts.pushTarget === 'event_daily_battle'
+                ? '活动每日限次关（免扫荡券直接打）'
+                : opts.pushTarget === 'weapon_repeat'
+                  ? '武器碎片关 4/6 倍连战'
+                  : '主线 NORMAL';
 
   const runToken = beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
 

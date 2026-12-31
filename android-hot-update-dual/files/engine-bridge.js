@@ -11,7 +11,7 @@
  * - New Ring Forging, Unowned Tavern Story Mining, Smart Deck Builder, Runtime Cocos i18n Hook
  */
 (() => {
-  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest5') {
+  if (window.__CS_HELPER__ && window.__CS_HELPER__.version === '3.0.0-tw.14.quest6') {
     return true;
   }
 
@@ -1683,7 +1683,7 @@
 
     return {
       probedAt: new Date().toISOString(),
-      bridgeVersion: '3.0.0-tw.14.quest5',
+      bridgeVersion: '3.0.0-tw.14.quest6',
       ready: Boolean(core && core.ready),
       loggedIn: Boolean(core && core.basic),
       frameOrigin: window.location ? window.location.origin : '',
@@ -5295,7 +5295,7 @@
     const clearedSet = new Set(Array.isArray(budgetState.cleared) ? budgetState.cleared : []);
     const readStorySet = new Set(Array.isArray(budgetState.readStoryIds) ? budgetState.readStoryIds : []);
 
-    const needsStory = !['weapon_first', 'weapon_repeat', 'repeat_stage', 'event_repeat', 'favorite_repeat'].includes(targetMode);
+    const needsStory = !['weapon_first', 'weapon_repeat', 'repeat_stage', 'event_repeat', 'event_daily_battle', 'favorite_repeat'].includes(targetMode);
     if (needsStory && storyService && typeof storyService.getUserData === 'function') {
       try {
         await requiredReadSyncRetry(() => callCb(storyService.getUserData, storyService), 12000, '同步关卡剧情记录');
@@ -5307,7 +5307,7 @@
       }
     }
 
-    if (targetMode === 'repeat_stage' || targetMode === 'event_repeat' || targetMode === 'weapon_repeat' || targetMode === 'favorite_repeat') {
+    if (targetMode === 'repeat_stage' || targetMode === 'event_repeat' || targetMode === 'event_daily_battle' || targetMode === 'weapon_repeat' || targetMode === 'favorite_repeat') {
       const blocked = (summary) => ({ action: 'blocked', summary });
       const desiredMult = Math.max(1, Math.min(6, Math.floor(Number(options.pushApBoostMult ?? 6) || 6)));
       const useRepeatPotion = options.pushUseApPotion === true;
@@ -5437,6 +5437,87 @@
           }
         }
         return { action: 'complete', summary: '当前活动没有已通关且可继续挑战的关卡（或挑战次数已用完）' };
+      }
+
+      if (targetMode === 'event_daily_battle') {
+        const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
+        if (!eqService) return blocked('活动关卡服务未就绪');
+        const targetEvId = Number(options.pushEventId || 0);
+        const openEvents = (EventMasterUtils && EventMasterUtils.getMainMasterAvailable ? EventMasterUtils.getMainMasterAvailable() : []) || [];
+        const pickedEvs = openEvents
+          .filter((ev) => !isScoreAttackEventType(GameConst, safeCall(ev, 'getEventType', 0)))
+          .filter((ev) => !targetEvId || ev.getEventId() === targetEvId);
+        if (!pickedEvs.length) return { action: 'complete', summary: '当前没有可挑战的开放活动' };
+
+        const eventQuestModel = await requiredSync(callCb(eqService.getQuestData, eqService), 15000, '同步活动关卡数据');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止活动限次关直打' };
+        if (SingletonConst.EVENT_QUEST_DATA) {
+          Singleton[SingletonConst.EVENT_QUEST_DATA] = { eventQuestModel };
+        }
+        await requiredSync(callCb(eqService.getUserData, eqService), 12000, '同步活动关卡记录');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止活动限次关直打' };
+
+        const uqByStage = new Map();
+        for (const uq of core.dao.UserEventQuests || []) {
+          const sid = safeCall(uq, 'getStageId', 0);
+          if (sid) uqByStage.set(sid, uq);
+        }
+        const dates = req('DateTimeUtils');
+        const nowDate = dates && typeof dates.getCurrentDate === 'function' ? dates.getCurrentDate() : null;
+        for (const ev of pickedEvs) {
+          const evId = ev.getEventId();
+          const evName = ev.getName ? ev.getName() : `活动 #${evId}`;
+          const worldId = ev.getWorldId ? ev.getWorldId() : 0;
+          const evStages = (eventQuestModel.stages || [])
+            .filter((s) => {
+              const sEvId = typeof s.getEventId === 'function' ? Number(s.getEventId() || 0) : 0;
+              return sEvId > 0 ? sEvId === evId : s.getWorldId && s.getWorldId() === worldId;
+            })
+            .slice()
+            .sort((a, b) => a.getStageId() - b.getStageId());
+
+          for (const st of evStages) {
+            const sid = st.getStageId();
+            if (!(Number(safeCall(st, 'getMaxBattleCount', 0)) > 0)) continue;
+            if (!(Number(safeCall(st, 'getStamina', 0)) > 0)) continue;
+            if (EventQuestUtils && typeof EventQuestUtils.isOpeningByStageId === 'function' && !EventQuestUtils.isOpeningByStageId(sid)) continue;
+            if (nowDate && dates && typeof dates.isDateInRange === 'function') {
+              if (st.getFromDate && st.getToDate && !dates.isDateInRange(nowDate, st.getFromDate(), st.getToDate())) continue;
+              if (st.getReleaseStartDate && st.getReleaseEndDate && st.getReleaseStartDate() && st.getReleaseEndDate()
+                  && !dates.isDateInRange(nowDate, st.getReleaseStartDate(), st.getReleaseEndDate())) continue;
+            }
+            const uq = uqByStage.get(sid);
+            if (!uq || Number(safeCall(uq, 'getClearCount', 0)) <= 0) continue;
+            if (EventQuestUtils && typeof EventQuestUtils.getStageRemainCount === 'function') {
+              const rem = Number(EventQuestUtils.getStageRemainCount(sid));
+              if (!Number.isFinite(rem) || rem <= 0) continue;
+            }
+            if (!eventQuestModel.isPlayableStage || !eventQuestModel.isPlayableStage(sid)) continue;
+            return launchQuestStageBattle({
+              core,
+              service: eqService,
+              questModel: eventQuestModel,
+              stageMaster: st,
+              userQuestModel: uq,
+              eventName: evName,
+              apReserve,
+              isEvent: true,
+              deckStrategy,
+              fixedDeckId,
+              pushFriendAttr: options.pushFriendAttr,
+              useApPotion: useRepeatPotion,
+              apLimitedOnly: Boolean(options.pushApLimitedOnly),
+              maxApPotions,
+              apBoostMultiplier: desiredMult,
+              GuestMasterUtils,
+              CampaignUtils,
+              SceneConst,
+              GameConst,
+              UserUtils,
+            });
+          }
+        }
+        return { action: 'complete', summary: '当前活动需要体力的每日限次关卡已全部打完（0 扫荡券消耗）' };
       }
 
       // targetMode === 'repeat_stage': user-specified cleared stage (event or regular)
@@ -19495,7 +19576,7 @@
 
   Object.defineProperty(window, '__CS_HELPER__', {
     value: {
-      version: '3.0.0-tw.14.quest5',
+      version: '3.0.0-tw.14.quest6',
     getSnapshot,
     requestStop,
     clearStop,

@@ -1178,7 +1178,7 @@ function renderStoryMiningPanel(state) {
   }
 
   const canEvAct = Boolean(state.engine && state.engine.connected && state.engine.place && state.engine.place.inGame && !(state.runningState && state.runningState.running));
-  for (const bid of ['btn-ev-push', 'btn-ev-daily', 'btn-ev-box', 'btn-ev-raid', 'btn-ev-boost-deck', 'btn-ev-tp']) {
+  for (const bid of ['btn-ev-push', 'btn-ev-daily', 'btn-ev-daily-battle', 'btn-ev-box', 'btn-ev-raid', 'btn-ev-boost-deck', 'btn-ev-tp']) {
     const bEl = $(bid);
     if (!bEl) continue;
     const cap = bid === 'btn-ev-daily' ? 'eventDailyQuests' : bid === 'btn-ev-box' ? 'eventBoxGacha' : '';
@@ -1189,13 +1189,13 @@ function renderStoryMiningPanel(state) {
         ? !selectedEv?.isRaidEvent || !selectedEv.raidLevels?.some(d => eventRaidPlan(state, selectedEv).levels.includes(d.value))
         : bid === 'btn-ev-box'
           ? !activeEvs.length || isSaSelected || Boolean(selectedEv && selectedEv.isBoxEvent === false)
-          : bid === 'btn-ev-daily' || bid === 'btn-ev-push'
+          : bid === 'btn-ev-daily' || bid === 'btn-ev-daily-battle' || bid === 'btn-ev-push'
             ? !activeEvs.length || isSaSelected
             : bid !== 'btn-ev-tp' && !activeEvs.length;
     bEl.disabled = !canEvAct || Boolean(unavailable) || noTarget;
     bEl.title = unavailable
       ? state.engine.capabilities[cap].reason
-      : isSaSelected && (bid === 'btn-ev-daily' || bid === 'btn-ev-push' || bid === 'btn-ev-box' || bid === 'btn-ev-raid')
+      : isSaSelected && (bid === 'btn-ev-daily' || bid === 'btn-ev-daily-battle' || bid === 'btn-ev-push' || bid === 'btn-ev-box' || bid === 'btn-ev-raid')
         ? '所选活动为武斗会，请切至「武斗会 / 积分战」面板执行'
         : noTarget
           ? bid === 'btn-ev-raid'
@@ -2496,7 +2496,7 @@ function renderState(state) {
 
   // Sync Push inputs
   const pTarget = opts.pushTarget || 'main_normal';
-  const isRepeatTarget = ['repeat_stage', 'event_repeat', 'weapon_repeat', 'favorite_repeat'].includes(pTarget);
+  const isRepeatTarget = ['repeat_stage', 'event_repeat', 'event_daily_battle', 'weapon_repeat', 'favorite_repeat'].includes(pTarget);
   const isFavRaidSelected = pTarget === 'favorite_repeat' && opts.repeatStageSource === 'event_raid';
   syncRepeatSelection(opts, firstLoad || accountChanged);
   setValIfIdle('opt-pushTarget', pTarget);
@@ -2507,7 +2507,7 @@ function renderState(state) {
   setValIfIdle('opt-pushMaxApPotions', opts.pushMaxApPotions ?? 5);
   $('opt-pushUseApPotion').checked = Boolean(opts.pushUseApPotion);
   if ($('opt-pushApLimitedOnly')) $('opt-pushApLimitedOnly').checked = opts.pushApLimitedOnly !== false;
-  $('wrap-pushEventId').hidden = pTarget !== 'event' && pTarget !== 'event_repeat';
+  $('wrap-pushEventId').hidden = pTarget !== 'event' && pTarget !== 'event_repeat' && pTarget !== 'event_daily_battle';
   if ($('wrap-pushApBoostMult')) $('wrap-pushApBoostMult').hidden = !isRepeatTarget || isFavRaidSelected;
   if ($('wrap-repeatStage')) $('wrap-repeatStage').hidden = pTarget !== 'repeat_stage' && pTarget !== 'favorite_repeat';
   if ($('repeat-stage-label')) {
@@ -3198,6 +3198,35 @@ $('btn-run-raid-relay')?.addEventListener('click', async () => {
   }
 });
 $('btn-ev-push')?.addEventListener('click', () => launchTask('push', true));
+$('btn-ev-daily-battle')?.addEventListener('click', () => {
+  const slot = latestState?.config?.activeSlot;
+  if (!slot) return;
+  const activeEvs = latestState?.engine?.badges?.activeEvents || [];
+  const mapObj = typeof evSelectedBySlot === 'object' && evSelectedBySlot ? evSelectedBySlot : {};
+  const eventId = Number(mapObj[slot]) || (activeEvs[0] ? Number(activeEvs[0].eventId) || 0 : 0);
+  const planSt = typeof getSlotEventPlanState === 'function' ? getSlotEventPlanState(slot, latestState?.config?.options) : null;
+  if (!eventId || planSt?.building) return;
+  const ctx = captureActiveDeckTargetContext();
+  const plan = latestState?.launchPlans?.push;
+  if (!plan) return showToast('启动配置尚未同步，请稍后重试', 'warn');
+  const sweepDeck = Number(planSt?.sweepDeck) || 0;
+  window.helperApi.runQuestPush(
+    slot,
+    'events',
+    {
+      plan: JSON.stringify(plan),
+      eventDailyBattle: true,
+      eventId,
+      maxStages: Number(planSt?.dailyMax) || 15,
+      apReserve: Number(planSt?.apReserve) || 0,
+      strategy: sweepDeck > 0 ? 'fixed' : 'last',
+      deckId: sweepDeck,
+    },
+    ctx.accountKey || undefined
+  ).then((res) => {
+    if (res && res.ok === false) showToast(res.error || '活动限次关直打未启动', 'warn');
+  });
+});
 $('btn-ev-raid')?.addEventListener('click', () => launchTask('raid', true));
 $('btn-run-mining').addEventListener('click', () => {
   const ctx = captureActiveDeckTargetContext();
