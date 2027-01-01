@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, dialog } = require('electron');
+const { app, BrowserWindow, dialog, net, session } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const Module = require('module');
@@ -75,6 +75,18 @@ const VAULT_MASTER_KEY = (() => {
 })();
 
 const EXPECTED_MANIFEST_REGION = 'dual';
+const GITHUB_REPO = 'Licop2026/Crave-Saga-helper';
+const HOT_UPDATE_SUBDIR = 'hot-update-dual';
+const PREBOOT_UPDATE_SOURCES = [
+  {
+    name: 'jsDelivr CDN',
+    baseUrl: `https://cdn.jsdelivr.net/gh/${GITHUB_REPO}@main/${HOT_UPDATE_SUBDIR}`,
+  },
+  {
+    name: 'GitHub Raw',
+    baseUrl: `https://raw.githubusercontent.com/${GITHUB_REPO}/main/${HOT_UPDATE_SUBDIR}`,
+  },
+];
 const DUAL_UPDATE_PUBLIC_KEY = [
   '-----BEGIN PUBLIC KEY-----',
   'MCowBQYDK2VwAyEAfjkkvidajk+N7u5ktRbJlzlEEtobHaKrYFL+SuPTT1U=',
@@ -384,41 +396,275 @@ function createVaultApi(activeAppDir) {
   });
 }
 
-function boot() {
-  enforceAntiDebugRuntime();
+async function resolvePrebootSession(userDataDir) {
+  const preSession = session.fromPartition('preboot-updater', { cache: false });
+  try {
+    const cfg = readJsonSafe(path.join(userDataDir, 'helper-config.json')) || {};
+    const jpMode = cfg.proxyJp && cfg.proxyJp.mode;
+    const jpRules = cfg.proxyJp && typeof cfg.proxyJp.rules === 'string' ? cfg.proxyJp.rules.trim() : '';
+    const twMode = cfg.proxyTw && cfg.proxyTw.mode;
+    const twRules = cfg.proxyTw && typeof cfg.proxyTw.rules === 'string' ? cfg.proxyTw.rules.trim() : '';
+    const baseMode = cfg.proxyMode || 'system';
+    const baseRules = typeof cfg.proxyRules === 'string' ? cfg.proxyRules.trim() : '';
 
-  // In hardened build, verify bundled app.asar integrity before executing anything
-  if (__SEC_HARDENED__) {
-    if (!VERIFY_PUBLIC_KEY || !VAULT_MASTER_KEY) {
-      failSecurityAndExit('key_init_failed');
+    if (jpMode === 'custom' && jpRules) {
+      await preSession.setProxy({ mode: 'fixed_servers', proxyRules: jpRules });
+    } else if (twMode === 'custom' && twRules) {
+      await preSession.setProxy({ mode: 'fixed_servers', proxyRules: twRules });
+    } else if (baseMode === 'custom' && baseRules) {
+      await preSession.setProxy({ mode: 'fixed_servers', proxyRules: baseRules });
+    } else if (baseMode === 'direct' && jpMode === 'direct' && twMode === 'direct') {
+      await preSession.setProxy({ mode: 'direct' });
+    } else {
+      await preSession.setProxy({ mode: 'system' });
     }
-    const bundledCheck = verifySignedDirectory(
-      BUNDLED_APP_DIR,
-      'integrity.json',
-      'integrity.sig',
-      true
-    );
-    if (!bundledCheck.ok) {
-      failSecurityAndExit(`bundled_${bundledCheck.reason}`);
-    }
+  } catch {}
+  return preSession;
+}
+
+function createPrebootSplash(currentVersion) {
+  try {
+    const win = new BrowserWindow({
+      width: 360,
+      height: 134,
+      frame: false,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      alwaysOnTop: false,
+      center: true,
+      show: false,
+      backgroundColor: '#0f172a',
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    const html = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+body{background:#0f172a;color:#e2e8f0;height:134px;padding:18px 20px;display:flex;flex-direction:column;justify-content:space-between;border:1px solid rgba(148,163,184,.22);border-radius:10px;overflow:hidden;-webkit-app-region:drag;user-select:none;}
+.head{display:flex;align-items:center;justify-content:space-between;}
+.title{font-size:14px;font-weight:700;letter-spacing:.3px;color:#f8fafc;}
+.ver{font-size:11px;color:#94a3b8;background:rgba(148,163,184,.14);padding:2px 8px;border-radius:999px;}
+.status{font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:8px;}
+.track{width:100%;height:6px;background:rgba(148,163,184,.18);border-radius:999px;overflow:hidden;margin-top:10px;}
+.bar{height:100%;width:18%;background:linear-gradient(90deg,#38bdf8,#818cf8);border-radius:999px;transition:width .18s ease;}
+.bar.indet{animation:indet 1.2s ease-in-out infinite;}
+@keyframes indet{0%{transform:translateX(-60%);width:40%;}50%{transform:translateX(85%);width:45%;}100%{transform:translateX(260%);width:40%;}}
+</style></head><body>
+<div class="head"><div class="title">神绊双服助手</div><div class="ver">v${String(currentVersion || '1.0.0').replace(/[<>&"]/g, '')}</div></div>
+<div class="status" id="st">正在检查热更新…</div>
+<div class="track"><div class="bar indet" id="bar"></div></div>
+</body></html>`;
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+    win.once('ready-to-show', () => {
+      try {
+        if (!win.isDestroyed()) win.show();
+      } catch {}
+    });
+    const setStatus = (text, percent) => {
+      try {
+        if (!win || win.isDestroyed()) return;
+        const js = `(() => {
+          const st = document.getElementById('st');
+          const bar = document.getElementById('bar');
+          if (st) st.textContent = ${JSON.stringify(String(text || ''))};
+          if (bar) {
+            if (${Number.isFinite(percent) ? 'true' : 'false'}) {
+              bar.classList.remove('indet');
+              bar.style.width = ${JSON.stringify(`${Math.max(4, Math.min(100, Number(percent) || 0))}%`)};
+            } else {
+              bar.classList.add('indet');
+            }
+          }
+        })();`;
+        win.webContents.executeJavaScript(js, true).catch(() => {});
+      } catch {}
+    };
+    const close = () => {
+      try {
+        if (win && !win.isDestroyed()) win.destroy();
+      } catch {}
+    };
+    return { win, setStatus, close };
+  } catch {
+    return { win: null, setStatus: () => {}, close: () => {} };
+  }
+}
+
+async function fetchPrebootBuffer(preSession, url, timeoutMs, currentVersion) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await net.fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+      session: preSession,
+      headers: {
+        'User-Agent': `Crave-Saga-Helper/${currentVersion}`,
+        'Cache-Control': 'no-cache',
+      },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function tryPrebootHotUpdate({
+  currentVersion,
+  bundledVersion,
+  currentAppDir,
+  hotUpdateRoot,
+  activeJsonPath,
+  userDataDir,
+  splash,
+}) {
+  const preSession = await resolvePrebootSession(userDataDir);
+  let chosen = null;
+  const ts = Date.now();
+  for (const src of PREBOOT_UPDATE_SOURCES) {
+    try {
+      const rawBuf = await fetchPrebootBuffer(
+        preSession,
+        `${src.baseUrl}/manifest.json?t=${ts}`,
+        3200,
+        currentVersion
+      );
+      const sigBuf = await fetchPrebootBuffer(
+        preSession,
+        `${src.baseUrl}/manifest.sig?t=${ts}`,
+        3200,
+        currentVersion
+      );
+      const sigText = sigBuf.toString('utf8').trim();
+      if (!verifyEd25519Signature(rawBuf, sigText, true)) continue;
+      const manifest = JSON.parse(rawBuf.toString('utf8'));
+      if (!manifest || manifest.region !== EXPECTED_MANIFEST_REGION || !manifest.version || !manifest.files) continue;
+      chosen = { manifest, rawBuf, sigText, source: src };
+      break;
+    } catch {}
+  }
+  if (!chosen) return null;
+
+  const latestVersion = String(chosen.manifest.version).trim().replace(/^v/i, '');
+  if (compareSemver(latestVersion, currentVersion) <= 0) return null;
+  if (chosen.manifest.minAppVersion && compareSemver(bundledVersion, chosen.manifest.minAppVersion) < 0) {
+    return null;
   }
 
-  const bundledPkg = readJsonSafe(path.join(BUNDLED_APP_DIR, 'package.json')) || {};
-  const bundledVersion = bundledPkg.version || '1.0.0';
-  const userDataDir = app.getPath('userData');
-  const hotUpdateRoot = path.join(userDataDir, 'hot-update');
-  const activeJsonPath = path.join(hotUpdateRoot, 'active.json');
+  const entries = Object.entries(chosen.manifest.files);
+  if (!entries.length || (!chosen.manifest.files['src/main.csbin'] && !chosen.manifest.files['src/main.js'])) {
+    return null;
+  }
 
+  splash.setStatus(`发现新版本 v${latestVersion}，正在启动前更新…`, 8);
+
+  const stagingDir = path.join(hotUpdateRoot, `staging-v${latestVersion}-${Date.now()}`);
+  const finalDirName = `v${latestVersion}`;
+  const finalDir = path.join(hotUpdateRoot, finalDirName);
+  fs.mkdirSync(stagingDir, { recursive: true });
+
+  const localLookupDirs = [currentAppDir, BUNDLED_APP_DIR].filter(Boolean);
+  const tryReuseLocal = (relPath, expectedHash) => {
+    for (const dir of localLookupDirs) {
+      try {
+        const candidate = path.join(dir, relPath);
+        if (!fs.existsSync(candidate)) continue;
+        const buf = fs.readFileSync(candidate);
+        if (sha256Buffer(buf).toLowerCase() === expectedHash) return buf;
+      } catch {}
+    }
+    return null;
+  };
+
+  try {
+    let done = 0;
+    const sourcesOrdered = [
+      chosen.source,
+      ...PREBOOT_UPDATE_SOURCES.filter((s) => s.baseUrl !== chosen.source.baseUrl),
+    ];
+
+    for (const [relPath, meta] of entries) {
+      if (!isSafeRelPath(relPath)) throw new Error(`unsafe:${relPath}`);
+      const expectedHash = String(typeof meta === 'string' ? meta : meta && meta.sha256 || '').toLowerCase();
+      if (!expectedHash) throw new Error(`nohash:${relPath}`);
+
+      let buf = tryReuseLocal(relPath, expectedHash);
+      if (!buf) {
+        const fileTs = Date.now();
+        for (const src of sourcesOrdered) {
+          try {
+            const downloaded = await fetchPrebootBuffer(
+              preSession,
+              `${src.baseUrl}/files/${relPath}?v=${encodeURIComponent(latestVersion)}&t=${fileTs}`,
+              10000,
+              currentVersion
+            );
+            if (sha256Buffer(downloaded).toLowerCase() === expectedHash) {
+              buf = downloaded;
+              break;
+            }
+          } catch {}
+        }
+      }
+      if (!buf) throw new Error(`download_failed:${relPath}`);
+
+      const outPath = path.join(stagingDir, relPath);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, buf);
+
+      done += 1;
+      const pct = Math.round((done / entries.length) * 92) + 8;
+      splash.setStatus(`正在更新至 v${latestVersion} (${done}/${entries.length})…`, pct);
+    }
+
+    fs.writeFileSync(path.join(stagingDir, 'manifest.json'), chosen.rawBuf);
+    fs.writeFileSync(path.join(stagingDir, 'manifest.sig'), `${chosen.sigText}\n`, 'utf8');
+
+    const check = verifySignedDirectory(stagingDir, 'manifest.json', 'manifest.sig', true);
+    if (!check.ok) throw new Error(`verify_failed:${check.reason}`);
+
+    fs.rmSync(finalDir, { recursive: true, force: true });
+    fs.renameSync(stagingDir, finalDir);
+
+    writeJsonAtomic(activeJsonPath, {
+      version: latestVersion,
+      dir: finalDirName,
+      appliedAt: Date.now(),
+      pendingVerify: true,
+      bootFailures: 0,
+    });
+
+    try {
+      for (const name of fs.readdirSync(hotUpdateRoot)) {
+        if (name === 'active.json' || name === finalDirName) continue;
+        if (name.startsWith('v') || name.startsWith('staging-')) {
+          fs.rmSync(path.join(hotUpdateRoot, name), { recursive: true, force: true });
+        }
+      }
+    } catch {}
+
+    splash.setStatus(`已更新至 v${latestVersion}，正在启动…`, 100);
+    return { version: latestVersion, dir: finalDirName, previousVersion: currentVersion };
+  } catch {
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+    return null;
+  }
+}
+
+function launchSelectedRuntime(runtimeBase, bundledVersion, hotUpdateRoot, activeJsonPath, prebootUpdatedFrom) {
   const runtime = {
-    mode: 'bundled',
-    version: bundledVersion,
-    bundledVersion,
-    appDir: BUNDLED_APP_DIR,
-    bundledAppDir: BUNDLED_APP_DIR,
-    hotUpdateRoot,
-    activeJsonPath,
-    fallbackReason: null,
-    hardened: __SEC_HARDENED__,
+    ...runtimeBase,
+    ...(prebootUpdatedFrom ? { prebootUpdatedFrom } : {}),
   };
 
   const active = readJsonSafe(activeJsonPath);
@@ -489,6 +735,90 @@ function boot() {
   const bundledMainJs = path.join(__dirname, 'main.js');
   const mainEntry = __SEC_HARDENED__ && fs.existsSync(bundledMainCsbin) ? bundledMainCsbin : bundledMainJs;
   require(mainEntry);
+}
+
+function boot() {
+  enforceAntiDebugRuntime();
+
+  // In hardened build, verify bundled app.asar integrity before executing anything
+  if (__SEC_HARDENED__) {
+    if (!VERIFY_PUBLIC_KEY || !VAULT_MASTER_KEY) {
+      failSecurityAndExit('key_init_failed');
+    }
+    const bundledCheck = verifySignedDirectory(
+      BUNDLED_APP_DIR,
+      'integrity.json',
+      'integrity.sig',
+      true
+    );
+    if (!bundledCheck.ok) {
+      failSecurityAndExit(`bundled_${bundledCheck.reason}`);
+    }
+  }
+
+  const bundledPkg = readJsonSafe(path.join(BUNDLED_APP_DIR, 'package.json')) || {};
+  const bundledVersion = bundledPkg.version || '1.0.0';
+  const userDataDir = app.getPath('userData');
+  const hotUpdateRoot = path.join(userDataDir, 'hot-update');
+  const activeJsonPath = path.join(hotUpdateRoot, 'active.json');
+
+  const runtime = {
+    mode: 'bundled',
+    version: bundledVersion,
+    bundledVersion,
+    appDir: BUNDLED_APP_DIR,
+    bundledAppDir: BUNDLED_APP_DIR,
+    hotUpdateRoot,
+    activeJsonPath,
+    fallbackReason: null,
+    hardened: __SEC_HARDENED__,
+  };
+
+  // Determine currently installed version (bundled or active hot update) for pre-boot check
+  let currentVersion = bundledVersion;
+  let currentAppDir = BUNDLED_APP_DIR;
+  const preActive = readJsonSafe(activeJsonPath);
+  if (preActive && preActive.version && preActive.dir && Number(preActive.bootFailures || 0) < 2) {
+    if (compareSemver(preActive.version, bundledVersion) > 0) {
+      const candidateDir = path.join(hotUpdateRoot, String(preActive.dir));
+      if (fs.existsSync(path.join(candidateDir, 'manifest.json'))) {
+        currentVersion = String(preActive.version);
+        currentAppDir = candidateDir;
+      }
+    }
+  }
+
+  const holdBeforeMain = () => {};
+  app.on('window-all-closed', holdBeforeMain);
+
+  app.whenReady().then(async () => {
+    let prebootUpdatedFrom = '';
+    const splash = createPrebootSplash(currentVersion);
+    try {
+      const updated = await Promise.race([
+        tryPrebootHotUpdate({
+          currentVersion,
+          bundledVersion,
+          currentAppDir,
+          hotUpdateRoot,
+          activeJsonPath,
+          userDataDir,
+          splash,
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 25000)),
+      ]);
+      if (updated && updated.version) {
+        prebootUpdatedFrom = updated.previousVersion || currentVersion;
+      }
+    } catch {}
+    splash.close();
+    launchSelectedRuntime(runtime, bundledVersion, hotUpdateRoot, activeJsonPath, prebootUpdatedFrom);
+    setTimeout(() => {
+      try {
+        app.removeListener('window-all-closed', holdBeforeMain);
+      } catch {}
+    }, 1500);
+  });
 }
 
 boot();

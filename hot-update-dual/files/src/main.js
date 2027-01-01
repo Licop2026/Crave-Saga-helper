@@ -6213,6 +6213,9 @@ async function createMainWindow() {
 
   await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   markRuntimeHealthy();
+  if (runtimeInfo.prebootUpdatedFrom) {
+    addLog('success', `🚀 启动前已自动完成热更新（v${runtimeInfo.prebootUpdatedFrom} → v${runtimeInfo.version}，免重启直接生效）`);
+  }
   if (runtimeInfo.fallbackReason) {
     addLog('warn', runtimeInfo.fallbackReason);
   }

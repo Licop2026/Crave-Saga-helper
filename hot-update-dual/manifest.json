@@ -1,15 +1,15 @@
 {
   "region": "dual",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2027-01-01T15:14:47.709Z",
+  "publishedAt": "2027-01-01T15:19:51.115Z",
   "notes": [
-    "修复台服推图/活动限次关（如 EVENT BOSS 剩余 3/3）误报「今日挑战次数已用完或无法核实」的问题（兼容台服客户端无 getBoostBattleRemainCount 方法，自动回退 getStageRemainCount 与 getMaxBattleCount）"
+    "新增启动前自动热更新机制（需覆盖安装 v2.0.23 完整包启用）：打开助手先快速检查并增量下载热更，完成后直接加载最新版，今后热更新无需再重启"
   ],
   "files": {
     "package.json": {
-      "sha256": "151113ac619b235f5dbbbb29ed95aa7732d7bb62caf2e3c115b3891722166a25",
+      "sha256": "052023820e94906657b5dc74ac956688d08c210ff872b88686b3312822a616f9",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -17,8 +17,8 @@
       "size": 29453
     },
     "src/bootstrap.js": {
-      "sha256": "42fe3002686ff58ed9c9a54eceac1f70132354e8466fb16058e211f123cb8910",
-      "size": 16313
+      "sha256": "0643bfd9f29cdae286b33fd93507d30625f37b687c0a77e2a704809eb7824bca",
+      "size": 28777
     },
     "src/dual-compare.js": {
       "sha256": "0ec39f6f30a8f1f12cd46d8360fbafd45f793372a2b3b80de2c6811dd8fe0a33",
@@ -37,8 +37,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "952377c8f5b867183a67d3807a8167449b6ae3b32fe43a7717e86578be0e3fac",
-      "size": 400255
+      "sha256": "660fde9d0c7e63393d8658a6c6e9ba51d213cf658a4d20699cf13bef15617b5d",
+      "size": 400456
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
