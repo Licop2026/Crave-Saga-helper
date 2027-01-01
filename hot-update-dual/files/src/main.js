@@ -4516,6 +4516,68 @@ async function reconnectRaid(slotId, reason, prior, deadline) {
   return result;
 }
 
+async function reconnectQuestBattle(slotId, reason, prior, deadline) {
+  const ctx = slots[slotId];
+  const { view, runningState: rs, runAbort } = ctx;
+  const { runToken, accountFingerprint: fp } = rs;
+  const edition = getSlotEdition(slotId);
+  const epoch = ctx.cacheEpoch;
+  if (!fp || !prior || !prior.stage) {
+    throw new Error(reason + '，无法核实原账号或关卡信息，请手动刷新');
+  }
+  let generation;
+  const check = () => {
+    if (ctx.rendererGone || !view || view.webContents.isDestroyed()) throw new Error('游戏窗口已退出');
+    if (rs.stopping || !rs.running || rs.runToken !== runToken) throw new DispatchStoppedError('已取消重连');
+    if (ctx.view !== view || ctx.cacheEpoch !== epoch || getSlotEdition(slotId) !== edition || rs.accountFingerprint !== fp) {
+      throw new Error('重连期间窗口、区服或账号已变化');
+    }
+    if (/\/(?:login|signin|signup|captcha|register|checkout|payment)(?:[/?#]|$)|accounts\.dmm\./i.test(view.webContents.getURL())) {
+      throw new Error('已回到登录或验证页，请手动处理');
+    }
+  };
+  const progress = text => {
+    rs.progressText = text;
+    addLog('warn', text, slotId);
+    pushState();
+  };
+  const result = await reconnect.recover(ctx, {
+    check,
+    signal: runAbort?.signal,
+    deadline,
+    wait: ms => interruptibleSleep(slotId, ms),
+    reload(attempt) {
+      generation = ctx.loadGeneration || 0;
+      progress('关卡战斗卡死自动刷新恢复 ' + attempt + '/2 · 正在续打原战斗（不重复出击）');
+      view.webContents.reload();
+      recordRecovery(slotId, 'reload', attempt);
+    },
+    report: seconds => progress('关卡战斗自动恢复中，已等待 ' + seconds + ' 秒，正在核实原账号'),
+    async probe() {
+      if ((ctx.loadGeneration || 0) === generation) return null;
+      const frame = await findGameClientFrameAsync(slotId);
+      if (!frame) return null;
+      check();
+      await ensureEngineBridgeInjected(frame);
+      check();
+      return frame.executeJavaScript('window.__CS_HELPER__.recoveryProbe(' + JSON.stringify(fp) + ')', true);
+    },
+    reconcile: expiresAt => execInEngine(
+      slotId,
+      'window.__CS_HELPER__.reconcileQuestBattle(' + JSON.stringify(fp) + ',' + JSON.stringify(prior) + ',' + expiresAt + ')',
+      check
+    ),
+  }).catch(err => {
+    recordRecovery(slotId, rs.stopping ? 'stopped' : 'failed');
+    recordReconnectEvent(slotId, reason, rs.stopping ? '已手动停止自动恢复' : ((err && err.message) || '自动恢复失败，已安全暂停'), false);
+    throw err;
+  });
+  recordRecovery(slotId, result);
+  recordReconnectEvent(slotId, reason, '自动刷新并续打原关卡战斗成功', true);
+  addLog('success', '✅ 已自动刷新并续打原关卡战斗（0 额外 AP 消耗），继续监控…', slotId);
+  return result;
+}
+
 const PREVENTIVE_MEM_THRESHOLD_MB = 2600;
 const PREVENTIVE_MEM_ROUNDS_STEP = 150;
 const PREVENTIVE_MEM_ROUNDS_MIN_MB = 1200;
@@ -4632,6 +4694,7 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
   let settlingSince = null;
   let lastSettlementStep = -1, lastSettlementAt = 0;
   let unconfirmedSince = null;
+  let questReconnectCount = 0;
 
   await interruptibleSleep(slotId, 1600);
 
@@ -4672,6 +4735,27 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
       issue = `${stalled} [${parts.join(' ')}]`;
     }
     if (issue) {
+      if (exitRoot !== 'RAID' && settlingSince === null && questReconnectCount < 1 &&
+          poll?.diag?.session && battleOptions.expectedStageId && battleOptions.questPollId) {
+        questReconnectCount += 1;
+        try {
+          await reconnectQuestBattle(slotId, issue, {
+            stage: battleOptions.expectedStageId,
+            questPollId: battleOptions.questPollId,
+            isEvent: exitRoot === 'EVENT',
+          }, deadline);
+          enteredAt = Date.now();
+          stall = reconnect.watchdog();
+          lastLoggedNetRetry = 0;
+          continue;
+        } catch (recErr) {
+          if (rs.stopping || recErr instanceof DispatchStoppedError) return { outcome: 'stopped' };
+          return {
+            outcome: 'desync_title',
+            reason: `${issue}；自动刷新续战未成功（${recErr?.message || recErr}），请点顶栏「刷新」核对原战斗，勿重复出击`,
+          };
+        }
+      }
       if (exitRoot !== 'RAID' || settlingSince !== null || !config.raidReconnect) {
         if (exitRoot !== 'RAID' && poll?.diag?.session) {
           issue += '，仍有战斗会话，请点顶栏「刷新」后继续或结算原战斗，勿重复出击';

@@ -738,6 +738,78 @@
     return {status:'resumed'};
   }
 
+  // Quest/event battle recovery: strictly resume an existing BattleSession for the exact same stageId.
+  // Never calls startBattle and never spends extra AP.
+  async function reconcileQuestBattle(expectedAccount, prior, expiresAt) {
+    const epoch = stopEpoch;
+    const core = getCore();
+    const blocked = reason => ({ status: 'blocked', reason });
+    const valid = () => {
+      const live = getCore();
+      return epoch === stopEpoch && !stopRequested && Date.now() < expiresAt &&
+        live.dao === core.dao && live.sceneMgr === core.sceneMgr &&
+        computeAccountFingerprint(live.basic) === expectedAccount &&
+        recoveryProbeWithoutTap(live);
+    };
+    if (!expectedAccount || !valid()) return blocked('重连身份或画面无法核实');
+    if (!prior || !prior.stage) return blocked('缺少原关卡信息，禁止自动恢复');
+    const { GameConst, Singleton, SingletonConst, SceneConst } = core;
+    const session = core.dao && core.dao.BattleSession;
+    if (!session || !hasResumableBattleSession(core) || session.canResume?.() !== true) {
+      return blocked('原战斗会话已结束或不可恢复，请核对关卡进度，勿重复出击');
+    }
+    const bt = session.getBattleType?.() ?? session.battleType;
+    const sessionStage = session.stageId ?? safeCall(session, 'getStageId', null);
+    if (bt == null || bt === GameConst.BATTLE_TYPE.RAID || bt === GameConst.BATTLE_TYPE.EVENT_RAID ||
+        (sessionStage != null && String(sessionStage) !== String(prior.stage))) {
+      return blocked('当前战斗会话与原关卡不一致，已安全停止');
+    }
+    const isEventType =
+      bt === GameConst.BATTLE_TYPE.EVENT_QUEST ||
+      bt === GameConst.BATTLE_TYPE.EVENT_SCORE_ATTACK ||
+      bt === GameConst.BATTLE_TYPE.EVENT_SIN_SCORE_ATTACK_V2 ||
+      bt === GameConst.BATTLE_TYPE.EVENT_GROWTH_QUEST ||
+      bt === GameConst.BATTLE_TYPE.EVENT_EXPLORE_QUEST ||
+      bt === GameConst.BATTLE_TYPE.EVENT_EXPLORE_QUEST_CHALLENGE ||
+      Boolean(prior.isEvent);
+    const service = Singleton[isEventType ? SingletonConst.SERVICE_EVENT_QUEST : SingletonConst.SERVICE_QUEST];
+    if (!service || typeof service.resumeBattle !== 'function') {
+      return blocked('无法读取关卡恢复服务');
+    }
+    const dataKey = isEventType ? SingletonConst.EVENT_QUEST_DATA : SingletonConst.QUEST_DATA;
+    const modelProp = isEventType ? 'eventQuestModel' : 'questModel';
+    if (dataKey && (!Singleton[dataKey] || !Singleton[dataKey][modelProp]) && typeof service.getQuestData === 'function') {
+      const qm = await withTimeout(callCb(service.getQuestData, service), 15000, '同步关卡数据以恢复原战斗');
+      if (!valid()) return blocked('恢复原战斗期间账号或画面已变化');
+      if (qm) {
+        if (!Singleton[dataKey]) Singleton[dataKey] = {};
+        Singleton[dataKey][modelProp] = qm;
+      }
+    }
+    const stageModel = await withTimeout(
+      submitNative(resolve => service.resumeBattle(res => resolve(res)), 'resume_quest'),
+      15000,
+      '恢复原关卡战斗'
+    );
+    if (!valid() || !stageModel) return blocked('原关卡战斗恢复失败，请手动刷新核对');
+    const resumedStageId = stageModel.stageId ?? safeCall(stageModel, 'getStageId', null);
+    if (resumedStageId != null && String(resumedStageId) !== String(prior.stage)) {
+      return blocked('恢复返回的关卡与原关卡不匹配，已安全停止');
+    }
+    if (prior.questPollId != null) {
+      questExitFor(prior.questPollId, prior.stage);
+    }
+    core.sceneMgr.transition(
+      SceneConst.ROOT_NAME.BATTLE,
+      SceneConst.WINDOW_NO.TOP,
+      false,
+      getFullAutoBattleParams({ stageModel }),
+      undefined,
+      true
+    );
+    return { status: 'resumed' };
+  }
+
   let battleNetRetryState = { key: null, count: 0, lastAt: 0 };
   function tryHandleBattleNetworkRetryPopup(core, pollKey) {
     if (!core?.ready || !core.scene || stopRequested) return null;
@@ -19730,6 +19802,7 @@
     getAccountIdentity,
     recoveryProbe,
     reconcileRaid: exclusiveAction(reconcileRaid),
+    reconcileQuestBattle: exclusiveAction(reconcileQuestBattle),
     ensureInGame,
     navigateTo: exclusiveAction(navigateTo),
     closeSafePopups,

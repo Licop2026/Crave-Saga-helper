@@ -1,15 +1,15 @@
 {
   "region": "dual",
-  "version": "2.0.23",
+  "version": "2.0.24",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2027-01-01T15:19:51.115Z",
+  "publishedAt": "2027-01-01T15:42:40.324Z",
   "notes": [
-    "新增启动前自动热更新机制（需覆盖安装 v2.0.23 完整包启用）：打开助手先快速检查并增量下载热更，完成后直接加载最新版，今后热更新无需再重启"
+    "新增推图/活动关进战斗加载卡死（存在原战斗会话 ses=1）自动刷新并安全续打原战斗机制：调用官方 resumeBattle 续打原战、绝不重复出击扣 AP，单场限重试 1 次"
   ],
   "files": {
     "package.json": {
-      "sha256": "052023820e94906657b5dc74ac956688d08c210ff872b88686b3312822a616f9",
+      "sha256": "c37e67dcaed6163ae04eed873c487c760760e021d60e515dc8850a08b37a0232",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -25,8 +25,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "e486804a3b4c23ed777ef0b6a1781f1e186483ed9967226e33e1d938db9945b9",
-      "size": 899887
+      "sha256": "a38944375a7b0cd33198c392f1abc968fc65e2532df2200d0541aa65b56e7b20",
+      "size": 903716
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -37,8 +37,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "660fde9d0c7e63393d8658a6c6e9ba51d213cf658a4d20699cf13bef15617b5d",
-      "size": 400456
+      "sha256": "61f5397d8b4fb4e9760020a369f4b067223e2c8b1194fe471486008de3abf911",
+      "size": 404298
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
