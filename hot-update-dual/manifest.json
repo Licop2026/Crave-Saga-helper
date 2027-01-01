@@ -1,16 +1,15 @@
 {
   "region": "dual",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2027-01-01T12:34:59.414Z",
+  "publishedAt": "2027-01-01T14:51:22.938Z",
   "notes": [
-    "RAID 挂机场数上限放宽至 500 场（下限保持 1 防无限挂机）",
-    "队伍排速自动跟随游戏当前查看的编队，并明确标注编队静态面板与战斗实时数值差异"
+    "根治带自私型继战被动角色（如华利弗、艾舒尔、暗虎、暗船长等）在编队排速中 HP/ATK/MATK/SPD 异常偏低的问题（兼容游戏原生 BulkUpAbnormalState 在非战斗场景缺少 totalTurnCount 导致的被动计算中断）"
   ],
   "files": {
     "package.json": {
-      "sha256": "e5328eb5626f9ee2c4feabbed92f60e7a99f8b1154411c3747b864baf717c72a",
+      "sha256": "8698c829ec1dbab38c6c21caec4676cf4e7d703d73bddad3d6ce1712d47c8c78",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -26,8 +25,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "b633dd910ed3e4dd2e24b1ad2a1fef5c7064d040db85f0f7c69e88708bdae175",
-      "size": 897668
+      "sha256": "0e2e8faca18cfcb63ff9481379baa89bc3240500b81e045fc16b90b7f80142d0",
+      "size": 898674
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -78,8 +77,8 @@
       "size": 8920
     },
     "src/renderer/party-status.js": {
-      "sha256": "2f1b55eea2bf0dafd56c06d33fee002fa60154b1724d2f43164c91a98c465136",
-      "size": 11116
+      "sha256": "632b10c695795695e58bca07bfdb2bd6c4310e334bf5120000a93157cae8865b",
+      "size": 11096
     },
     "src/renderer/smart-deck.css": {
       "sha256": "9397f56c579785b335329b428694762aa1e3a00f0c897789363f2bf8d94d6f93",

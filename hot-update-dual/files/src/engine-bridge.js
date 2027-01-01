@@ -8938,35 +8938,64 @@
     };
   }
 
-  function readDeckCharacterStats(c) {
-    if (!c) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, crit: 0 };
-    const pick = (...methods) => {
-      for (const fn of methods) {
-        if (typeof c[fn] === 'function') {
-          try {
-            const v = Number(c[fn]());
-            if (Number.isFinite(v) && v >= 0) return Math.round(v);
-          } catch {}
-        }
+  function withPassiveTurnContext(core, fn) {
+    let root = null;
+    let patched = false;
+    let hadOwn = false;
+    let prevVal;
+    try {
+      const sm = core && core.Singleton && core.SingletonConst && core.Singleton[core.SingletonConst.SCENE_MANAGER];
+      root = sm && typeof sm.getCurrentRoot === 'function' ? sm.getCurrentRoot() : null;
+      if (root && !root.battleLoader) {
+        hadOwn = Object.prototype.hasOwnProperty.call(root, 'battleLoader');
+        prevVal = root.battleLoader;
+        root.battleLoader = { getBattleSystem: () => ({ totalTurnCount: 1 }) };
+        patched = true;
       }
-      return 0;
-    };
-    const crit = readModelCritPercent(c, [
-      'getCriticalRateWithPassive', 'getCriticalWithPassive', 'getCritWithPassive',
-      'getCriticalRateWithEquipAndRingAbility', 'getCriticalWithEquipAndRingAbility',
-      'getCriticalRateWithEquip', 'getCriticalWithEquip',
-      'getCriticalRate', 'getCritical', 'getCrit',
-    ]) ?? 0;
-    return {
-      hp: pick('getHpWithPassive', 'getHpWithEquipAndRingAbility', 'getHpWithEquip', 'getHp'),
-      atk: pick('getAtkPhysicsWithPassive', 'getAtkPhysicsWithEquipAndRingAbility', 'getAtkPhysicsWithEquip', 'getAtkPhysics'),
-      matk: pick('getAtkMagicWithPassive', 'getAtkMagicWithEquipAndRingAbility', 'getAtkMagicWithEquip', 'getAtkMagic'),
-      def: pick('getDefPhysicsWithPassive', 'getDefPhysicsWithEquipAndRingAbility', 'getDefPhysicsWithEquip', 'getDefPhysics'),
-      mdef: pick('getDefMagicWithPassive', 'getDefMagicWithEquipAndRingAbility', 'getDefMagicWithEquip', 'getDefMagic'),
-      spd: pick('getSpdWithPassive', 'getSpdWithEquipAndRingAbility', 'getSpdWithEquip', 'getSpd'),
-      mind: pick('getMindWithPassive', 'getMindWithEquipAndRingAbility', 'getMindWithEquip', 'getMind'),
-      crit,
-    };
+    } catch {}
+    try {
+      return fn();
+    } finally {
+      if (patched && root) {
+        try {
+          if (hadOwn) root.battleLoader = prevVal;
+          else delete root.battleLoader;
+        } catch {}
+      }
+    }
+  }
+
+  function readDeckCharacterStats(c, core) {
+    if (!c) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, crit: 0 };
+    return withPassiveTurnContext(core, () => {
+      const pick = (...methods) => {
+        for (const fn of methods) {
+          if (typeof c[fn] === 'function') {
+            try {
+              const v = Number(c[fn]());
+              if (Number.isFinite(v) && v >= 0) return Math.round(v);
+            } catch {}
+          }
+        }
+        return 0;
+      };
+      const crit = readModelCritPercent(c, [
+        'getCriticalRateWithPassive', 'getCriticalWithPassive', 'getCritWithPassive',
+        'getCriticalRateWithEquipAndRingAbility', 'getCriticalWithEquipAndRingAbility',
+        'getCriticalRateWithEquip', 'getCriticalWithEquip',
+        'getCriticalRate', 'getCritical', 'getCrit',
+      ]) ?? 0;
+      return {
+        hp: pick('getHpWithPassive', 'getHpWithEquipAndRingAbility', 'getHpWithEquip', 'getHp'),
+        atk: pick('getAtkPhysicsWithPassive', 'getAtkPhysicsWithEquipAndRingAbility', 'getAtkPhysicsWithEquip', 'getAtkPhysics'),
+        matk: pick('getAtkMagicWithPassive', 'getAtkMagicWithEquipAndRingAbility', 'getAtkMagicWithEquip', 'getAtkMagic'),
+        def: pick('getDefPhysicsWithPassive', 'getDefPhysicsWithEquipAndRingAbility', 'getDefPhysicsWithEquip', 'getDefPhysics'),
+        mdef: pick('getDefMagicWithPassive', 'getDefMagicWithEquipAndRingAbility', 'getDefMagicWithEquip', 'getDefMagic'),
+        spd: pick('getSpdWithPassive', 'getSpdWithEquipAndRingAbility', 'getSpdWithEquip', 'getSpd'),
+        mind: pick('getMindWithPassive', 'getMindWithEquipAndRingAbility', 'getMindWithEquip', 'getMind'),
+        crit,
+      };
+    });
   }
 
   function tryReadBattlePartyUnits(core, iconResolver) {
@@ -9316,9 +9345,9 @@
             readModelCritPercent(mm, ['getCriticalRate', 'getCritical', 'getCrit']) ??
             normalizeCritPercent(mm && mm._data ? (mm._data.criticalRate ?? mm._data.critical ?? mm._data.crit) : null) ??
             0;
-          const officialPassiveCrit = readModelCritPercent(c, [
+          const officialPassiveCrit = withPassiveTurnContext(core, () => readModelCritPercent(c, [
             'getCriticalRateWithPassive', 'getCriticalWithPassive', 'getCritWithPassive',
-          ]);
+          ]));
           const officialEquipRingCrit = readModelCritPercent(c, [
             'getCriticalRateWithEquipAndRingAbility', 'getCriticalWithEquipAndRingAbility',
             'getCriticalRateWithEquip', 'getCriticalWithEquip',
@@ -9358,7 +9387,7 @@
             typeof c.getHpWithPassive === 'function' ||
             typeof c.getAtkPhysicsWithPassive === 'function';
           const stats = hasOfficialPassiveApi
-            ? { ...readDeckCharacterStats(c), crit: finalCrit }
+            ? { ...readDeckCharacterStats(c, core), crit: finalCrit }
             : { ...addStatBundles(base, equipSum), crit: finalCrit };
           return {
             position: Number(safeCall(c, 'getPosition', 0)) || 0,

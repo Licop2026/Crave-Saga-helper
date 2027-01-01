@@ -109,7 +109,7 @@ function renderStatus(res) {
   speedBar.hidden = order.length === 0;
   $('speed-note').textContent = res.source === 'battle'
     ? '战斗实时数值（含全被动）'
-    : '编队静态面板（条件/自私被动请进战斗或练习赛刷新）';
+    : '含武器+词条+全队/神器/第1回合初始被动';
   const orderNodes = [];
   order.forEach((item, idx) => {
     if (idx > 0) {

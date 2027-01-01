@@ -2004,7 +2004,7 @@
       const isBattle = st.source === 'battle';
       const sourceNote = isBattle
         ? '战斗中实时（含全被动/开场Buff）'
-        : '编队静态（条件/自私被动请进战斗或练习赛刷新查看实时值）';
+        : '编队面板（含全队光环、神器加护与第1回合初始被动）';
       const ordered = st.members.slice().sort((a, b) => safeNum(a.speedRank, 99) - safeNum(b.speedRank, 99));
       box.innerHTML = `<div style="font-size:11px;color:var(--gold);padding:3px 6px 6px;border-bottom:1px solid var(--border);">当前：${escHtml(st.sourceLabel || st.deckName || '')}（按 SPD 降序）<div style="font-size:10px;color:var(--muted);margin-top:2px;">${escHtml(sourceNote)}</div></div>` +
         ordered
