@@ -129,6 +129,7 @@ function readBossConfig(turnPlan = null) {
     defLevel: $('sd-boss-def').value || 'normal',
     aoePressure: $('sd-boss-pressure').value || 'mid',
     turns: Number($('sd-boss-turns').value || 5),
+    targetHp: Math.max(0, Number(($('sd-boss-target-hp') && $('sd-boss-target-hp').value) || 0)),
     buildStyle: $('sd-build-style').value || 'hybrid',
     turnPlan: turnPlan || {},
   };
@@ -203,7 +204,7 @@ function buildOrigSelectionFromDeck(curDeck) {
   const equipmentsByCharId = {};
   if (curDeck && curDeck.equipmentsByCharId) {
     for (const [cid, list] of Object.entries(curDeck.equipmentsByCharId)) {
-      const arr = Array.isArray(list) ? list.slice(0, 3) : [];
+      const arr = Array.isArray(list) ? list.slice(0, 5) : [];
       while (arr.length < 3) arr.push('');
       equipmentsByCharId[cid] = arr;
     }
@@ -229,6 +230,9 @@ function draftToSelectionPayload(draft) {
   };
 }
 
+const targetFields = ['sd-boss-attr', 'sd-boss-turns', 'sd-boss-enemies', 'sd-boss-def',
+  'sd-boss-pressure', 'sd-boss-target-hp', 'sd-mode', 'sd-build-style', 'sd-scene', 'sd-rank-by'];
+
 function saveDraftsToLocal() {
   try {
     const editable = state.drafts
@@ -242,7 +246,8 @@ function saveDraftsToLocal() {
         lockedEquipCds: d.lockedEquipCds,
         turnPlan: d.turnPlan,
       }));
-    localStorage.setItem(storageKeyForAccount(), JSON.stringify(editable));
+    const settings = Object.fromEntries(targetFields.map((id) => [id, $(id).value]));
+    localStorage.setItem(storageKeyForAccount(), JSON.stringify({ drafts: editable, settings, activeId: state.activeDraftId }));
     for (const d of state.drafts) d.dirty = false;
     setStatus(`已将 ${editable.length} 份本地草稿与排轴计划保存到本机（按当前区服与账号隔离）`, 'ok');
     renderDraftTabs();
@@ -254,10 +259,16 @@ function saveDraftsToLocal() {
 function restoreSavedDraftsFromLocal() {
   try {
     const raw = localStorage.getItem(storageKeyForAccount());
-    if (!raw) return [];
-    const list = JSON.parse(raw);
-    if (!Array.isArray(list)) return [];
-    return list.map((d) => ({
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    const list = Array.isArray(saved) ? saved : saved?.drafts;
+    if (!Array.isArray(list)) return null;
+    for (const id of targetFields) {
+      const el = $(id);
+      const value = saved.settings?.[id];
+      if ([...el.options].some((opt) => opt.value === value)) el.value = value;
+    }
+    const drafts = list.map((d) => ({
       id: String(d.id || `draft_${Date.now()}`),
       name: String(d.name || '草稿'),
       readonly: false,
@@ -274,8 +285,9 @@ function restoreSavedDraftsFromLocal() {
       metrics: null,
       speedFixes: [],
     }));
+    return { drafts, activeId: saved.activeId };
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -395,7 +407,8 @@ async function initDraftsFromCurrentDeck(tryRestoreLocal = false) {
     speedFixes: [],
   };
 
-  let editableDrafts = tryRestoreLocal ? restoreSavedDraftsFromLocal() : [];
+  const saved = tryRestoreLocal ? restoreSavedDraftsFromLocal() : null;
+  let editableDrafts = saved?.drafts || [];
   if (editableDrafts.length === 0) {
     editableDrafts = [{
       id: 'draft_a',
@@ -417,7 +430,7 @@ async function initDraftsFromCurrentDeck(tryRestoreLocal = false) {
   }
 
   state.drafts = [origDraft, ...editableDrafts];
-  state.activeDraftId = editableDrafts[0].id;
+  state.activeDraftId = editableDrafts.find((d) => d.id === saved?.activeId)?.id || editableDrafts[0].id;
   state.compareTargetDraftId = 'orig';
   await evaluateAllDrafts();
 }
@@ -431,10 +444,13 @@ async function evaluateSingleDraft(draft, myVer) {
 
   const cmpRes = await window.smartDeckApi.compareDraft(state.slotId, draftSel, baseSel, opts);
   if (myVer !== state.reqVersion) return;
-  if (cmpRes && cmpRes.ok && cmpRes.metrics) {
-    draft.metrics = cmpRes.metrics;
-    draft.evaluated = opts.mode === 'potential' ? cmpRes.metrics.potDraft : cmpRes.metrics.liveDraft;
+  if (!cmpRes?.ok || !cmpRes.metrics) {
+    draft.evaluated = null;
+    draft.metrics = null;
+    throw new Error(cmpRes?.error || '未能计算当前阵容');
   }
+  draft.metrics = cmpRes.metrics;
+  draft.evaluated = opts.mode === 'potential' ? cmpRes.metrics.potDraft : cmpRes.metrics.liveDraft;
   if (draft.evaluated && draft.evaluated.speedWarnings && draft.evaluated.speedWarnings.length > 0) {
     const sfRes = await window.smartDeckApi.suggestSpeedFixes(state.slotId, draft.evaluated, draft.lockedEquipCds || []);
     if (myVer !== state.reqVersion) return;
@@ -455,6 +471,9 @@ async function evaluateAllDrafts() {
     if (orig) await evaluateSingleDraft(orig, myVer);
     if (active && active !== orig) await evaluateSingleDraft(active, myVer);
     // 若方案差异页选了另一份草稿，也确保它已按最新固定目标重算
+    if (state.compareTargetDraftId === active?.id || !state.drafts.some((d) => d.id === state.compareTargetDraftId)) {
+      state.compareTargetDraftId = state.drafts.find((d) => d !== active)?.id || 'orig';
+    }
     const cmpTarget = state.drafts.find((d) => d.id === state.compareTargetDraftId);
     if (cmpTarget && cmpTarget !== orig && cmpTarget !== active) {
       await evaluateSingleDraft(cmpTarget, myVer);
@@ -547,6 +566,8 @@ async function generateReferenceDrafts() {
       targetAttr: Number($('sd-attr').value || 0),
       damageType: Number($('sd-damage-type').value || 0),
       lockedCharPositions,
+      strictTeam: true,
+      rankBy: $('sd-rank-by').value,
     };
     const res = await window.smartDeckApi.recommend(state.slotId, opts);
     if (myVer !== state.reqVersion) return;
@@ -571,7 +592,7 @@ async function generateReferenceDrafts() {
       const id = `ref_${Date.now()}_${addedIds.length}`;
       state.drafts.push({
         id,
-        name: p.label || `参考方案（仅供参考）`,
+        name: `参考 ${addedIds.length ? 'B' : 'A'} · ${p.dominantAttrName}${p.dominantDamageLabel}`,
         readonly: false,
         characterIds: charIds,
         summonIds: sumIds,
@@ -591,7 +612,10 @@ async function generateReferenceDrafts() {
     state.activeDraftId = addedIds[0];
     state.busy = false;
     await evaluateAllDrafts();
-    setStatus(`已新增 ${addedIds.length} 份参考草稿（仅供参考），您原有的手调草稿均保持原样`, 'ok');
+    const ranking = opts.rankBy === 'killTurn'
+      ? `最早击杀回合（目标血量 ${Number(opts.bossConfig.targetHp || 0).toLocaleString()}）`
+      : (opts.rankBy === 'output' ? `${opts.bossConfig.turns}T 累计输出指数` : '场景综合评分');
+    setStatus(`已按${ranking}新增 ${addedIds.length} 份参考草稿，原有草稿已保留`, 'ok');
   } catch (err) {
     if (myVer !== state.reqVersion) return;
     state.busy = false;
@@ -648,7 +672,10 @@ function buildSummonOptionsHtml(selectedId) {
 
 function buildEquipOptionsHtml(selectedCd) {
   const opts = [`<option value=""${!selectedCd ? ' selected' : ''}>（空武器槽）</option>`];
-  for (const e of state.equipCatalog.slice(0, 240)) {
+  const choices = state.equipCatalog.slice(0, 240);
+  const selected = selectedCd && state.equipCatalog.find((e) => String(e.equipmentCd) === String(selectedCd));
+  if (selected && !choices.includes(selected)) choices.push(selected);
+  for (const e of choices) {
     const sel = String(e.equipmentCd) === String(selectedCd) ? ' selected' : '';
     const attrName = ATTR_NAMES[e.attr] || '无';
     opts.push(`<option value="${esc(e.equipmentCd)}"${sel}>[${attrName}] ${esc(e.name)} (速+${e.spd} 攻${e.atk}/魔${e.matk})</option>`);
@@ -703,13 +730,18 @@ function renderDualMetricBar(draft) {
   const sim = p && p.simulation;
   const totalDmg = sim ? sim.totalEstDamage : 0;
   const t1Dmg = sim ? sim.firstTurnDamage : 0;
+  const peakDmg = sim ? Number(sim.peakTurnDamage || 0) : 0;
+  const peakT = sim ? Number(sim.peakTurn || 0) : 0;
+  const killInfo = sim && sim.targetHp > 0
+    ? (sim.killTurn ? ` · ${sim.killTurn}T 击杀 (溢出 +${Number(sim.overkillDamage || 0).toLocaleString()})` : ` · ${sim.turnsCount}T 内未达线`)
+    : '';
   const turnsLbl = sim ? `${sim.turnsCount}T` : '5T';
   const styleLbl = $('sd-build-style').value === 'weapon' ? '武器流' : ($('sd-build-style').value === 'burst' ? '神绊流' : '混合流');
 
   return `
     <div class="baseline-bar">
       <div class="kpi-box">
-        <div class="kpi-label">换队收益（同当前练度对比原队 · ${turnsLbl}）</div>
+        <div class="kpi-label">草稿与原队自动轴对比（当前练度 · ${turnsLbl}）</div>
         <div class="kpi-val">${m ? Number(m.liveDraftDmg).toLocaleString() : Number(totalDmg).toLocaleString()} ${draft.id === 'orig' ? '<span class="delta-flat">基准原队</span>' : formatSignedPct(m ? m.swapGainPct : null)}</div>
       </div>
       <div class="kpi-box">
@@ -717,12 +749,12 @@ function renderDualMetricBar(draft) {
         <div class="kpi-val">${m ? Number(m.potDraftDmg).toLocaleString() : '--'} ${formatSignedPct(m ? m.growthGainPct : null)}</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">${esc(styleLbl)} · 1T首轮 / 神绊 / 总段数</div>
-        <div class="kpi-val" style="font-size:13.5px;">${Number(t1Dmg).toLocaleString()} · 神绊 ${sim ? sim.burstCount : 0}次 · ${sim ? sim.totalHitCount : 0}段</div>
+        <div class="kpi-label">${esc(styleLbl)} · 1T首轮 / 单回合峰值${sim && sim.targetHp > 0 ? ' / 击杀回合' : ''}</div>
+        <div class="kpi-val" style="font-size:13px;">1T ${Number(t1Dmg).toLocaleString()} · 峰值${peakT ? ` T${peakT}` : ''} ${peakDmg.toLocaleString()}${esc(killInfo)}</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">全队有效攻/魔（含武器+神器）· 活动掉落</div>
-        <div class="kpi-val" style="font-size:13.5px;">${Number(p ? p.teamEffectiveOffSum : 0).toLocaleString()}${p && p.eventDropRateSum > 0 ? ` · 掉落+${p.eventDropRateSum}%` : ''}</div>
+        <div class="kpi-label">神绊 / 总段数 · 有效攻魔${p && p.eventDropRateSum > 0 ? ' · 掉落' : ''}</div>
+        <div class="kpi-val" style="font-size:13px;">神绊 ${sim ? sim.burstCount : 0}次 · ${sim ? sim.totalHitCount : 0}段 · 攻魔 ${Number(p ? p.teamEffectiveOffSum : 0).toLocaleString()}${p && p.eventDropRateSum > 0 ? ` · 掉落+${p.eventDropRateSum}%` : ''}</div>
       </div>
     </div>
   `;
@@ -738,6 +770,7 @@ function renderSubTabContent(draft) {
       return '<div class="empty-state">请先在上方槽位选择至少 1 名魂友以查看和编辑回合排轴。</div>';
     }
     const turnsCount = sim.turnsCount || 5;
+    const missingActors = sim.conflicts.filter((x) => !p.characters.some((c) => c.characterId === x.characterId));
     const headCols = p.characters.map((c) => `<th>${c.position}位 · ${esc(displayUnitName(c))} <span style="color:var(--accent)">(${c.finalSpd}速)</span></th>`).join('');
 
     let planRows = '';
@@ -745,11 +778,18 @@ function renderSubTabContent(draft) {
       const cells = p.characters.map((c) => {
         const curManual = (draft.turnPlan[t] && draft.turnPlan[t][c.characterId]) || '';
         const autoPick = (sim.defaultTurnPlan && sim.defaultTurnPlan[t] && sim.defaultTurnPlan[t][c.characterId]) || '';
+        const action = sim.turns[t - 1].actions.find((a) => a.characterId === c.characterId);
+        const conflict = action?.conflictReason;
+        const stale = curManual && !c.availableActions.some((a) => a.id === curManual);
         const optHtml = [
+          ...(stale ? [`<option value="${esc(curManual)}" selected>已失效 · ${esc(curManual)}</option>`] : []),
           `<option value=""${!curManual ? ' selected' : ''}>自动预览 (${esc((c.availableActions.find((a) => a.id === autoPick) || {}).label || '默认')})</option>`,
           ...(c.availableActions || []).map((a) => `<option value="${esc(a.id)}"${curManual === a.id ? ' selected' : ''}>${esc(a.label)}</option>`),
         ].join('');
-        return `<td><select data-plan-turn="${t}" data-plan-char="${c.characterId}"${draft.readonly ? ' disabled' : ''}>${optHtml}</select></td>`;
+        return `<td class="${conflict ? 'plan-conflict' : curManual ? 'plan-locked' : ''}">
+          <select aria-label="T${t} · ${esc(displayUnitName(c))}" data-plan-turn="${t}" data-plan-char="${c.characterId}"${draft.readonly ? ' disabled' : ''}>${optHtml}</select>
+          <div class="plan-note">${conflict ? esc(conflict) : `${curManual ? '手动' : '自动'} · 能量 ${action.gaugeBefore} → ${action.gaugeAfter}`}</div>
+        </td>`;
       }).join('');
       planRows += `<tr><td><strong>T${t}</strong></td>${cells}</tr>`;
     }
@@ -784,9 +824,18 @@ function renderSubTabContent(draft) {
     return `
       <div class="sub-tab-body">
         <div class="section-head">
-          <span class="status-msg">上方按站位锁定每回合技能/武器（冲突不自动偷换），下方按实际装武器后速度顺序逐条结算（后手不追溯先手）。</span>
-          ${!draft.readonly ? '<button type="button" class="mini-btn" id="btn-clear-turn-plan">恢复全自动预览</button>' : ''}
+          <span class="section-title">${turnsCount}T 累计指数 · ${sim.totalEstDamage.toLocaleString()}（峰值 T${sim.peakTurn || 1} ${Number(sim.peakTurnDamage || 0).toLocaleString()}${sim.targetHp > 0 ? (sim.killTurn ? ` · ${sim.killTurn}T 击杀` : ' · 未达线') : ''}）</span>
+          ${sim.conflicts.length ? `<span class="tag tag-red">${sim.conflicts.length} 处冲突，红格未执行</span>` : ''}
+          ${!draft.readonly ? `<div class="pill-row">
+            <button type="button" class="mini-btn" id="btn-clear-turn-plan">恢复全自动</button>
+            <button type="button" class="btn-primary" id="btn-optimize-turns" ${sim.conflicts.length ? 'disabled' : ''}>智能排轴预览</button>
+          </div>` : ''}
         </div>
+        <div class="status-msg">
+          ${draft.readonly ? '原队只读，复制草稿后可试排。' : '手动格保持不变。智能排轴仅试算自动格，按累计输出比较，请先处理红格冲突。'}
+        </div>
+        ${missingActors.length ? `<div class="warn-banner">未上阵魂友仍有指令：${missingActors.map((x) => `T${x.turn} · #${x.characterId}`).join('、')}
+          ${draft.readonly ? '' : '<button type="button" id="btn-clear-absent">仅清除未上阵指令</button>'}</div>` : ''}
         <table class="plan-grid-table">
           <thead><tr><th style="width:52px;">回合</th>${headCols}</tr></thead>
           <tbody>${planRows}</tbody>
@@ -813,8 +862,7 @@ function renderSubTabContent(draft) {
     `).join('');
 
     const warnBlocks = [
-      ...(p.hardWarnings || []),
-      ...(p.speedWarnings || []),
+      ...(sim?.risks || [...p.hardWarnings, ...p.speedWarnings]),
       ...(p.unverifiedItems || []),
     ].map((w) => `<div class="warn-banner">⚠ ${esc(w)}</div>`).join('');
 
@@ -853,7 +901,18 @@ function renderSubTabContent(draft) {
     const tp = target.evaluated;
     const curDmg = (p && p.simulation) ? p.simulation.totalEstDamage : 0;
     const tgtDmg = (tp && tp.simulation) ? tp.simulation.totalEstDamage : 0;
-    const diffPct = tgtDmg > 0 ? Number((((curDmg - tgtDmg) / tgtDmg) * 100).toFixed(1)) : null;
+    const comparable = sim?.turns.length && tp?.simulation?.turns.length === sim.turns.length &&
+      !sim.conflicts.length && !tp.simulation.conflicts.length;
+    const diffPct = comparable && tgtDmg > 0 ? Number((((curDmg - tgtDmg) / tgtDmg) * 100).toFixed(1)) : null;
+
+    const signed = (v) => `<span class="${v === 0 ? 'delta-flat' : v > 0 ? 'delta-up' : 'delta-down'}">${v > 0 ? '+' : ''}${v.toLocaleString()}</span>`;
+    const turnDiff = comparable ? `<table class="boss-turn-table">
+      <thead><tr><th>回合</th><th>${esc(target.name)}</th><th>${esc(draft.name)}</th><th>本回合差值</th><th>累计差值</th></tr></thead>
+      <tbody>${sim.turns.map((t, idx) => {
+        const base = tp.simulation.turns[idx];
+        return `<tr><td>T${t.turn}</td><td>${base.turnDamage.toLocaleString()}</td><td>${t.turnDamage.toLocaleString()}</td>
+          <td>${signed(t.turnDamage - base.turnDamage)}</td><td>${signed(t.cumulativeDamage - base.cumulativeDamage)}</td></tr>`;
+      }).join('')}</tbody></table>` : '<div class="warn-banner">请先补齐空队或解决排轴冲突，再比较输出。</div>';
 
     const charDiffRows = [0, 1, 2, 3, 4].map((i) => {
       const cA = p && p.characters.find((x) => x.position === i + 1);
@@ -870,12 +929,13 @@ function renderSubTabContent(draft) {
           <span>当前草稿 <strong>${esc(draft.name)}</strong> 对比对象：</span>
           <select id="sd-diff-target">${others.map((o) => `<option value="${esc(o.id)}"${o.id === target.id ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         </div>
-        <div class="baseline-bar">
-          <div class="kpi-box"><div class="kpi-label">目标回合输出指数差</div><div class="kpi-val">${Number(curDmg).toLocaleString()} ${formatSignedPct(diffPct)}</div></div>
-          <div class="kpi-box"><div class="kpi-label">首回合 (1T) 输出差</div><div class="kpi-val">${Number((p && p.simulation ? p.simulation.firstTurnDamage : 0) - (tp && tp.simulation ? tp.simulation.firstTurnDamage : 0)).toLocaleString()}</div></div>
-          <div class="kpi-box"><div class="kpi-label">神绊次数对比</div><div class="kpi-val">${p && p.simulation ? p.simulation.burstCount : 0} vs ${tp && tp.simulation ? tp.simulation.burstCount : 0}</div></div>
-          <div class="kpi-box"><div class="kpi-label">总命中段数对比</div><div class="kpi-val">${p && p.simulation ? p.simulation.totalHitCount : 0} vs ${tp && tp.simulation ? tp.simulation.totalHitCount : 0}</div></div>
-        </div>
+        ${comparable ? `<div class="baseline-bar">
+          <div class="kpi-box"><div class="kpi-label">累计输出指数差</div><div class="kpi-val">${signed(curDmg - tgtDmg)} ${formatSignedPct(diffPct)}</div></div>
+          <div class="kpi-box"><div class="kpi-label">单回合峰值对比</div><div class="kpi-val">${Number(sim.peakTurnDamage || 0).toLocaleString()} (T${sim.peakTurn || 1}) vs ${Number(tp.simulation.peakTurnDamage || 0).toLocaleString()} (T${tp.simulation.peakTurn || 1})</div></div>
+          <div class="kpi-box"><div class="kpi-label">${sim.targetHp > 0 ? '首次击杀回合对比' : '首回合 (1T) 输出差'}</div><div class="kpi-val">${sim.targetHp > 0 ? `${sim.killTurn ? `T${sim.killTurn}` : '未达线'} vs ${tp.simulation.killTurn ? `T${tp.simulation.killTurn}` : '未达线'}` : signed((sim.firstTurnDamage || 0) - (tp.simulation.firstTurnDamage || 0))}</div></div>
+          <div class="kpi-box"><div class="kpi-label">神绊 / 总段数对比</div><div class="kpi-val">${sim.burstCount}次/${sim.totalHitCount}段 vs ${tp.simulation.burstCount}次/${tp.simulation.totalHitCount}段</div></div>
+        </div>` : ''}
+        ${turnDiff}
         <table class="boss-turn-table">
           <thead><tr><th style="width:70px;">站位</th><th>${esc(target.name)}</th><th>${esc(draft.name)}</th></tr></thead>
           <tbody>${charDiffRows}</tbody>
@@ -935,7 +995,7 @@ function renderMainContent() {
     const ringCount = (c.ringSlots || []).filter((s) => s.unlocked && s.effectId > 0).length;
     const ringUnlocked = (c.ringSlots || []).filter((s) => s.unlocked).length;
 
-    const eqSlotsHtml = [0, 1, 2].map((eqIdx) => {
+    const eqSlotsHtml = eqs.map((_, eqIdx) => {
       const e = eqs[eqIdx] || null;
       const isLocked = e && lockedEqSet.has(String(e.equipmentCd));
       const eqTitle = e ? (e.zhName || e.name) : '空武器槽';
@@ -1027,7 +1087,7 @@ function renderMainContent() {
     `;
   }).join('');
 
-  const warnCount = (p && p.speedWarnings ? p.speedWarnings.length : 0) + (p && p.hardWarnings ? p.hardWarnings.length : 0);
+  const warnCount = (p?.simulation?.risks.length || 0) + (p?.unverifiedItems.length || 0);
 
   box.innerHTML = `
     ${renderDualMetricBar(draft)}
@@ -1037,7 +1097,7 @@ function renderMainContent() {
         <span class="section-title">魂友编队 · 洗练词条 · 武器槽（${draft.readonly ? '只读基准原队' : '手动换人默认保留其余 4 人装备，点击名称查看技能原文'}）</span>
         <div class="pill-row">
           ${p ? `<span class="tag tag-blue">${esc(p.dominantAttrName)}${esc(p.dominantDamageLabel)}</span>` : ''}
-          ${p ? `<span class="tag tag-gold">常驻乘区 ×${p.totalMultiplier}</span>` : ''}
+          ${p ? `<span class="tag tag-gold">技能综合倍率 ×${p.totalMultiplier}</span>` : ''}
         </div>
       </div>
       <div class="char-grid">${charCardsHtml}</div>
@@ -1118,6 +1178,12 @@ function renderMainContent() {
       const posIdx = Number(sel.dataset.swapCharPos) - 1;
       const newCid = Number(sel.value || 0);
       const dupIdx = newCid > 0 ? draft.characterIds.indexOf(newCid) : -1;
+      const departing = draft.characterIds[posIdx];
+      if (dupIdx < 0 && departing && (draft.equipmentsByCharId[departing] || []).some((cd) => draft.lockedEquipCds.includes(cd))) {
+        setStatus('请先解锁该魂友的武器，再替换或移除魂友。', 'err');
+        renderMainContent();
+        return;
+      }
       if (mutateDraft(draft, (d) => {
         const oldCid = d.characterIds[posIdx];
         if (dupIdx >= 0 && dupIdx !== posIdx) {
@@ -1126,12 +1192,10 @@ function renderMainContent() {
           d.characterIds[posIdx] = newCid;
         } else {
           d.characterIds[posIdx] = newCid;
-          if (newCid > 0 && !d.equipmentsByCharId[newCid]) {
-            // 新上阵角色默认继承被替换位的原武器或置为空槽，绝不改动其余 4 人！
-            d.equipmentsByCharId[newCid] = (oldCid && d.equipmentsByCharId[oldCid])
-              ? cloneJson(d.equipmentsByCharId[oldCid])
-              : ['', '', ''];
-            if (oldCid && oldCid !== newCid) delete d.equipmentsByCharId[oldCid];
+          if (newCid > 0) d.equipmentsByCharId[newCid] = d.equipmentsByCharId[oldCid] || [];
+          if (oldCid && oldCid !== newCid) {
+            delete d.equipmentsByCharId[oldCid];
+            for (const row of Object.values(d.turnPlan)) delete row[oldCid];
           }
         }
       })) {
@@ -1163,10 +1227,12 @@ function renderMainContent() {
     btn.addEventListener('click', () => {
       const cd = String(btn.dataset.lockEq || '');
       if (!cd || draft.readonly) return;
-      const idx = draft.lockedEquipCds.indexOf(cd);
-      if (idx >= 0) draft.lockedEquipCds.splice(idx, 1);
-      else draft.lockedEquipCds.push(cd);
-      renderMainContent();
+      mutateDraft(draft, (d) => {
+        const idx = d.lockedEquipCds.indexOf(cd);
+        if (idx >= 0) d.lockedEquipCds.splice(idx, 1);
+        else d.lockedEquipCds.push(cd);
+      });
+      evaluateAllDrafts();
     });
   }
 
@@ -1190,6 +1256,11 @@ function renderMainContent() {
         }
       }
 
+      if (newCd && draft.lockedEquipCds.includes(newCd)) {
+        setStatus('这把武器已锁定，请先在原槽解锁。', 'err');
+        renderMainContent();
+        return;
+      }
       if (conflictOwner !== null) {
         const ownerChar = p && p.characters.find((x) => x.characterId === conflictOwner);
         const ownerName = ownerChar ? displayUnitName(ownerChar) : `魂友#${conflictOwner}`;
@@ -1229,6 +1300,18 @@ function renderMainContent() {
     });
   }
 
+  $('btn-optimize-turns')?.addEventListener('click', () => previewOptimizedTurns(draft));
+
+  $('btn-clear-absent')?.addEventListener('click', async () => {
+    if (mutateDraft(draft, (d) => {
+      for (const row of Object.values(d.turnPlan)) {
+        for (const id of Object.keys(row)) {
+          if (!p.characters.some((c) => c.characterId === Number(id))) delete row[id];
+        }
+      }
+    })) await evaluateAllDrafts();
+  });
+
   const clearPlanBtn = $('btn-clear-turn-plan');
   if (clearPlanBtn) {
     clearPlanBtn.addEventListener('click', async () => {
@@ -1264,6 +1347,43 @@ function renderMainContent() {
   }
 
   hydrateAvatars(box);
+}
+
+async function previewOptimizedTurns(draft) {
+  if (state.busy || draft.readonly || !draft.evaluated) return;
+  const version = state.reqVersion;
+  const button = $('btn-optimize-turns');
+  const before = draft.evaluated.simulation;
+  button.disabled = true;
+  button.textContent = '正在试排…';
+  try {
+    const response = await window.smartDeckApi.optimizeTurns(draft.evaluated, readBossConfig(draft.turnPlan));
+    if (version !== state.reqVersion || draft !== getActiveDraft()) return;
+    if (!response?.ok) throw new Error(response?.error || '试排失败');
+    const { simulation, gain, trials, changes, turnPlan } = response.result;
+    const rows = changes.map((c) => `<tr>
+      <td>T${c.turn} · ${esc(c.name)}</td><td>${esc(c.from)}</td>
+      <td>${esc(c.to)}${c.automatic ? '（自动联动）' : ''}</td>
+    </tr>`).join('');
+    showModal(`智能排轴 · ${draft.name}`, `
+      <div class="section-title">${before.turnsCount}T 累计指数　${before.totalEstDamage.toLocaleString()} → ${simulation.totalEstDamage.toLocaleString()}
+        <span class="delta-up">+${gain.toLocaleString()}</span></div>
+      <div>首回合 ${before.firstTurnDamage.toLocaleString()} → ${simulation.firstTurnDamage.toLocaleString()}　神绊 ${before.burstCount} → ${simulation.burstCount} 次</div>
+      ${rows ? `<table class="plan-grid-table"><thead><tr><th>行动</th><th>原计划</th><th>试排结果</th></tr></thead><tbody>${rows}</tbody></table>`
+        : '<div>保留现有手动格的条件下，本轮未找到更高的累计输出。</div>'}
+      <div class="status-msg">试算 ${trials} 次，仅比较输出指数。应用后，建议动作会成为手动格，自动联动的格子仍由模拟器选技。可撤销，仅影响本地草稿。</div>`,
+      gain > 0 ? '<button class="btn-primary" id="btn-use-turns">应用到当前草稿</button>' : '');
+    $('btn-use-turns')?.addEventListener('click', async () => {
+      closeModal();
+      if (version !== state.reqVersion || draft !== getActiveDraft()) return;
+      if (mutateDraft(draft, (d) => { d.turnPlan = turnPlan; })) await evaluateAllDrafts();
+    });
+  } catch (err) {
+    if (version === state.reqVersion) setStatus(err.message, 'err');
+  } finally {
+    button.disabled = false;
+    button.textContent = '智能排轴预览';
+  }
 }
 
 function openPreviewWriteModal() {
@@ -1356,7 +1476,7 @@ $('sd-event-select').addEventListener('change', (e) => {
   syncRoster(state.selectedEventId, false);
 });
 
-for (const id of ['sd-boss-attr', 'sd-boss-turns', 'sd-boss-enemies', 'sd-boss-def', 'sd-boss-pressure', 'sd-mode', 'sd-build-style', 'sd-strict-summon-attr']) {
+for (const id of [...targetFields, 'sd-strict-summon-attr']) {
   $(id).addEventListener('change', () => {
     if (state.drafts.length > 0) evaluateAllDrafts();
   });
@@ -1401,6 +1521,7 @@ $('btn-sd-reset').addEventListener('click', async () => {
     x.summonIds = cloneJson(orig.summonIds);
     x.equipmentsByCharId = cloneJson(orig.equipmentsByCharId);
     x.turnPlan = {};
+    x.lockedEquipCds = [];
   })) {
     await evaluateAllDrafts();
     setStatus(`已将「${d.name}」重置回原队状态`, 'ok');

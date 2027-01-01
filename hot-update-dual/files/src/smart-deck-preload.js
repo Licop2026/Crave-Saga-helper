@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('smartDeckApi', {
     ipcRenderer.invoke('smart-deck:compare-draft', slotId, draftSelection, baselineSelection, options),
   suggestSpeedFixes: (slotId, plan, lockedEquipCds) =>
     ipcRenderer.invoke('smart-deck:suggest-speed', slotId, plan, lockedEquipCds),
+  optimizeTurns: (plan, bossConfig) => ipcRenderer.invoke('smart-deck:optimize-turns', plan, bossConfig),
   simulateBoss: (plan, bossConfig) => ipcRenderer.invoke('smart-deck:simulate-boss', plan, bossConfig),
   applyPlan: (slotId, payload) => ipcRenderer.invoke('smart-deck:apply-plan', slotId, payload),
   getIcon: (url, slotId) => ipcRenderer.invoke('wiki:get-icon', url, slotId),

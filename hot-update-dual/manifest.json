@@ -1,15 +1,16 @@
 {
   "region": "dual",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2026-12-31T16:12:05.646Z",
+  "publishedAt": "2027-01-01T02:45:58.942Z",
   "notes": [
-    "修复「活动」页点击「免扫荡券直接打耗体限次关（省券）」误报「活动或 AP 预留无效，请刷新」及未透传限次直打模式的问题"
+    "日服 RAID/战斗进度条与执行日志接入离线词典自动汉化（如「極・スサノリ降臨！」显示为「极・须左之里降临！」）",
+    "加强 RAID/推图启动配置同步防报错：跨日或配置变更时自动刷新状态并安全重试，避免必须重启才能启动"
   ],
   "files": {
     "package.json": {
-      "sha256": "a6ef8be021337f5d10651f05f4db5f6db22da66ddabaf2c2b7ffa66c61bae1c1",
+      "sha256": "97fe10fde7d994e585d8bed13d70abf004072446f9b85d1ae9f1840d94a5e8be",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -25,8 +26,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "6c2819dc731bc438206972f262e4c6f3e4f5b5a9fab76a7c026d2d82cd7707a0",
-      "size": 893481
+      "sha256": "962470a7b9fed5daaf2d9595af629dd9caea78ab622ae9c8082f382d6978bbc8",
+      "size": 895687
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -37,8 +38,8 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "041180f2fda522710d24f7794977c27211b89a8dd5a66544459a81fa7402d166",
-      "size": 398600
+      "sha256": "43250a760d42855ac98500315526b128cbc44d85b0cb165400c862bf708d1478",
+      "size": 400255
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
@@ -57,8 +58,8 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "cc8e4f53a46be8f7d647bb9b479db84c92862c7b3a2a314e42e57c9385d5d6eb",
-      "size": 230113
+      "sha256": "aa192c78284986496e9e5be4a054c93f31af9fb3c49e02ba1b2bfdc0c2187477",
+      "size": 231093
     },
     "src/renderer/index.html": {
       "sha256": "92e808b0e13063bc8f4c1cc61790a423010c6a8cd59b017e00574ca4e163ed21",
@@ -81,16 +82,16 @@
       "size": 11043
     },
     "src/renderer/smart-deck.css": {
-      "sha256": "e4735e74089dfc3eea39bbdf091418716dc2c5bd478cef7f994c1c1a9eb0daa8",
-      "size": 17983
+      "sha256": "9397f56c579785b335329b428694762aa1e3a00f0c897789363f2bf8d94d6f93",
+      "size": 18335
     },
     "src/renderer/smart-deck.html": {
-      "sha256": "9b91164c81b43633e77a0ceb13fc18840bd00add218f2cd6d08cb5584aba1f35",
-      "size": 11190
+      "sha256": "ecdc30a67e429236d77d750c3085f79fa807696a4b88cdc43bbf6b8c7baf241c",
+      "size": 12033
     },
     "src/renderer/smart-deck.js": {
-      "sha256": "6ce150107a705a5c8c3cd4e4f9163f773532c241f212689641ff0aeed0da8868",
-      "size": 60692
+      "sha256": "d763a82c5af95d492ee177f001aa431c2fca56cfa4a83ba53c4008b05767a587",
+      "size": 68923
     },
     "src/renderer/styles.css": {
       "sha256": "e1c076f40af7d5d10e7803fadf9f6254f59a062735f8f5674fc8dfaba0508121",
@@ -117,12 +118,12 @@
       "size": 13773
     },
     "src/smart-deck-engine.js": {
-      "sha256": "16f5587b34ec3f6c007b25c88dabb44c353777c98eb9c622e929c8cbec65fdd8",
-      "size": 120121
+      "sha256": "42a13a36fb419c453fc7dbbf5c1e711d97803e3fd019424491722a00c7ee4d02",
+      "size": 133689
     },
     "src/smart-deck-preload.js": {
-      "sha256": "246f0454a7fb28ca0137190a6bb4dc34d0752359f49e3610ba5952772bf066e3",
-      "size": 1164
+      "sha256": "e512776904f88ee3d609b791a71ebed376a8e49c743526dd9cb54a26d32ee96a",
+      "size": 1270
     },
     "src/updater.js": {
       "sha256": "b86f601bf155cc79e9b5776647cc8227726dd5febd5b3fbc6152687f317957b4",

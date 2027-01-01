@@ -3146,8 +3146,19 @@ async function launchTask(kind, events = false) {
     }
     waiting = showToast(`正在启动${label}…`);
     const run = raid ? window.helperApi.runRaidFarm : window.helperApi.runQuestPush;
-    const result = await run(ctx.slotId, events ? 'events' : undefined,
+    let result = await run(ctx.slotId, events ? 'events' : undefined,
       { eventId, eventRaid, eventPush, plan: snapshot, confirmed: permanent.length > 0 }, ctx.accountKey || undefined);
+    if (result?.stalePlan) {
+      await new Promise((r) => setTimeout(r, 80));
+      const freshPlan = latestState?.launchPlans?.[kind];
+      const freshPermanent = !events && Array.isArray(freshPlan?.potions) ? freshPlan.potions.filter(p => !p.limited) : [];
+      const freshNow = captureActiveDeckTargetContext();
+      if (freshPlan && freshPermanent.length === 0 &&
+          freshNow.slotId === ctx.slotId && freshNow.accountKey === ctx.accountKey && freshNow.edition === ctx.edition) {
+        result = await run(ctx.slotId, events ? 'events' : undefined,
+          { eventId, eventRaid, eventPush, plan: JSON.stringify(freshPlan), confirmed: false }, ctx.accountKey || undefined);
+      }
+    }
     if (!result?.ok) throw new Error(result?.error || '未收到启动确认');
     showToast(`已启动${label}（${hint} · 运行中已锁定参数）`, 'success');
   } catch (err) {
@@ -3210,11 +3221,11 @@ $('btn-ev-daily-battle')?.addEventListener('click', () => {
   const plan = latestState?.launchPlans?.push;
   if (!plan) return showToast('启动配置尚未同步，请稍后重试', 'warn');
   const sweepDeck = Number(planSt?.sweepDeck) || 0;
-  window.helperApi.runQuestPush(
+  const invokeDailyBattle = (planObj) => window.helperApi.runQuestPush(
     slot,
     'events',
     {
-      plan: JSON.stringify(plan),
+      plan: JSON.stringify(planObj),
       eventId,
       eventDailyBattle: true,
       eventPush: {
@@ -3226,7 +3237,13 @@ $('btn-ev-daily-battle')?.addEventListener('click', () => {
       },
     },
     ctx.accountKey || undefined
-  ).then((res) => {
+  );
+  invokeDailyBattle(plan).then(async (res) => {
+    if (res?.stalePlan) {
+      await new Promise((r) => setTimeout(r, 80));
+      const freshPlan = latestState?.launchPlans?.push;
+      if (freshPlan) res = await invokeDailyBattle(freshPlan);
+    }
     if (res && res.ok === false) showToast(res.error || '活动限次关直打未启动', 'warn');
     else if (res && res.ok) showToast('已启动活动每日限次关直打（免扫荡券）', 'success');
   });

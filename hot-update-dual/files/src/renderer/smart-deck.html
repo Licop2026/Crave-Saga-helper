@@ -99,6 +99,10 @@
             </div>
           </div>
           <div class="form-block">
+            <span class="form-label">目标血量（选填，用于计算最早击杀回合与溢出）</span>
+            <input type="number" id="sd-boss-target-hp" min="0" step="10000" placeholder="留空不启用，如 2250000" style="width:100%;box-sizing:border-box;">
+          </div>
+          <div class="form-block">
             <span class="form-label">目标活动（普通木桩选“无活动”）</span>
             <select id="sd-event-select">
               <option value="0">无活动（普通木桩）</option>
@@ -118,14 +122,23 @@
           </div>
           <label class="check-row" title="默认副神器允许跨属性破限/高面板神器入队并显示得失；勾选则严格限定同色">
             <input type="checkbox" id="sd-strict-summon-attr">
-            <span>副神器严格限定同色（默认支持跨属性破限对比）</span>
+            <span>自动配神器时仅选同色，缺少时留空</span>
           </label>
         </div>
 
         <!-- 次级折叠区：新手一键参考 -->
         <details class="sidebar-group ref-details">
-          <summary class="sidebar-group-title" style="cursor:pointer;">💡 新手参考：生成参考阵容（仅供参考）</summary>
+          <summary class="sidebar-group-title" style="cursor:pointer;">智能编队 · 生成参考草稿</summary>
           <div class="form-block" style="margin-top:8px;">
+            <span class="form-label">候选排序</span>
+            <select id="sd-rank-by">
+              <option value="scene">场景综合评分</option>
+              <option value="output">当前目标累计输出指数</option>
+              <option value="killTurn">最早击杀回合（需填目标血量）</option>
+            </select>
+            <small class="status-msg">按输出排序时，比较候选队自动排轴的累计指数。生存和掉落不计入指数。</small>
+          </div>
+          <div class="form-block">
             <span class="form-label">参考场景</span>
             <select id="sd-scene">
               <option value="raid">RAID 自发 / 长轴</option>
@@ -138,7 +151,7 @@
           <div class="form-block">
             <span class="form-label">魂友属性限制</span>
             <select id="sd-attr">
-              <option value="0">自动对比六属性纯色</option>
+              <option value="0">自动比较六属性，缺人可混色</option>
               <option value="1">火属性纯色</option>
               <option value="2">水属性纯色</option>
               <option value="3">风属性纯色</option>
@@ -150,7 +163,7 @@
           <div class="form-block">
             <span class="form-label">魂友物/魔限制（神器不限）</span>
             <select id="sd-damage-type">
-              <option value="0">自动对比纯物理 / 纯魔法</option>
+              <option value="0">自动比较物理 / 魔法，缺人可混搭</option>
               <option value="1">纯物理魂友</option>
               <option value="2">纯魔法魂友</option>
             </select>
@@ -169,7 +182,7 @@
               <button type="button" class="pill-btn" data-pos="5" data-on="false">5位</button>
             </div>
           </div>
-          <button id="btn-sd-recommend" style="width:100%;margin-top:4px;" disabled>生成参考阵容（另存草稿·仅供参考）</button>
+          <button id="btn-sd-recommend" style="width:100%;margin-top:4px;" disabled>生成参考阵容（另存草稿）</button>
         </details>
       </aside>
 

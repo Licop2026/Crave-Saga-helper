@@ -115,7 +115,7 @@ function parseSingleSkill(sk) {
   const text = `${name} ${desc}`.trim();
 
   const ctMatch = name.match(/CT\s*[:：]?\s*(\d+)/i) || desc.match(/CT\s*[:：]?\s*(\d+)/i);
-  const ct = num(sk && sk.ct, ctMatch ? Number(ctMatch[1]) : 0);
+  const ct = num(sk && sk.ct) || (ctMatch ? Number(ctMatch[1]) : 0);
 
   const isWeaponActive = /武器主动|武器主動/i.test(kind) || (/武器技能/i.test(kind) && (ct > 0 || /敵単体|敵全体|敌单体|敌全体|ダメージを与え|造成.{0,6}伤害|ターン|回合/.test(desc)));
   const isWeaponPassive = /武器被动|武器被動/i.test(kind) || (/武器技能/i.test(kind) && !isWeaponActive);
@@ -185,6 +185,8 @@ function parseSingleSkill(sk) {
 
     // 充能 / 再动 / 生存
     charge: 0,
+    selfCharge: 0,
+    partyCharge: 0,
     openingCharge: 0,
     extraAction: 0,
     heal: 0,
@@ -215,13 +217,14 @@ function parseSingleSkill(sk) {
   const clauses = text.split(/[。、\n，,]/).map((s) => s.trim()).filter(Boolean);
 
   for (const clause of clauses) {
-    const clauseTeam = res.isTeamTarget || /味方全体|味方全體|我方全体|我方全體|全队|全隊|味方全員|己方全体|己方全體/i.test(clause);
+    const clauseTeam = (!/自身|自己/.test(clause) && res.isTeamTarget) || /味方全体|味方全體|我方全体|我方全體|全队|全隊|味方全員|己方全体|己方全體/i.test(clause);
 
     // 1) 判断是否属于真实攻击伤害子句（明确排除 纯增伤UP / 伤害上限UP / 伤害减免 / 被伤害UP）
-    const isBuffOrCapClause = /(?:ダメージ|傷害|伤害|威力)(?:を|が)?[^。、]{0,12}(?:UP|アップ|上昇|提升|増加|增加|軽減|減免|减免|カット|上限)/i.test(clause) ||
+    const isBuffOrCapClause = /(?:攻撃力?|攻擊力?|攻击力?|物攻|魔攻|ATK)[^。、]{0,12}(?:UP|DOWN|アップ|上昇|提升|增加|降低|\+)/i.test(clause) ||
+      /(?:ダメージ|傷害|伤害|威力)(?:を|が)?[^。、]{0,12}(?:UP|アップ|上昇|提升|増加|增加|軽減|減免|减免|カット|上限)/i.test(clause) ||
       /(?:被ダメージ|受到傷害|受到伤害|与ダメージ|與傷害|造成伤害|神絆(?:スキル)?ダメージ|神绊(?:技能)?伤害|バーストダメージ|ブレイブダメージ)[^。、]{0,14}(?:UP|アップ|上昇|提升|増加|增加|軽減|減免)/i.test(clause);
 
-    const hasActualAttackVerb = /(?:ダメージ(?:を与え|を与える|を|を発動|を与)|傷害|伤害|攻撃|攻擊|攻击)/i.test(clause) &&
+    const hasActualAttackVerb = /(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)/i.test(clause) &&
       !isBuffOrCapClause &&
       !isPassive &&
       !/回復|恢復|治疗|治療|護盾|护盾|バリア|シールド/.test(clause);
@@ -231,7 +234,7 @@ function parseSingleSkill(sk) {
       // 提取段数（支持：3回、3次、×3、x3、3連撃、3段）
       let hits = 1;
       const hitPatterns = [
-        /(\d+)\s*(?:回|次|段)(?:連続|連續|连续)?(?:の)?(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)?/,
+        /(\d+)\s*(?:回(?!合)|次|段)(?:連続|連續|连续)?(?:の)?(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)?/,
         /[×xX*]\s*(\d+)/,
         /(\d+)\s*(?:連撃|連擊|连击)/,
       ];
@@ -243,19 +246,23 @@ function parseSingleSkill(sk) {
       }
       // 也在整条 desc 中检查“攻撃3回 / 3回攻撃 / 攻击3次”
       if (hits === 1) {
-        const globalHit = desc.match(/(?:(\d+)\s*(?:回|次|段)(?:連続|連續|连续)?(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)|(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)[^。]{0,6}?(\d+)\s*(?:回|次|段)|[×xX]\s*(\d+))/);
+        const globalHit = desc.match(/(?:(\d+)\s*(?:回(?!合)|次|段)(?:連続|連續|连续)?(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)|(?:ダメージ|傷害|伤害|攻撃|攻擊|攻击)[^。]{0,6}?(\d+)\s*(?:回(?!合)|次|段)|[×xX]\s*(\d+))/);
         if (globalHit) {
           const h = Number(globalHit[1] || globalHit[2] || globalHit[3] || 1);
           if (h >= 2 && h <= 20) hits = h;
         }
       }
 
-      // 提取每段倍率
+      // 提取每段倍率（支持小倍率多段，如 15%×6 / 25%×5；排除概率与增益/回复百分比）
       let pct = 0;
-      const pctMatches = [...clause.matchAll(/(\d{2,4})(?:\.\d+)?\s*[%％]/g)];
+      const pctMatches = [...clause.matchAll(/(\d{1,4}(?:\.\d+)?)\s*[%％]/g)];
       for (const pm of pctMatches) {
         const val = Number(pm[1]);
-        if (val >= 30 && val <= 3000 && val > pct) pct = val;
+        const after = clause.slice((pm.index || 0) + pm[0].length, (pm.index || 0) + pm[0].length + 10);
+        if (/^\s*(?:の)?(?:確率|概率|機率|几率|UP|DOWN|アップ|ダウン|上昇|提升|降低|軽減|減免|减免|回復|恢復|治疗|治療)/i.test(after)) {
+          continue;
+        }
+        if (val >= 5 && val <= 3000 && val > pct) pct = val;
       }
       if (pct === 0 && !isNormal && /敵単体|敵全体|敌单体|敌全体|ダメージを与え|造成.{0,6}伤害|攻撃|攻击/.test(clause)) {
         if (/超特大|極大|极大|超絶|超绝/.test(clause)) pct = 360;
@@ -328,13 +335,13 @@ function parseSingleSkill(sk) {
     }
 
     // 6) 神绊专属增伤（独立记录，绝不混入通用全队增伤！）
-    if (/(?:神絆|神绊|バースト|ブレイブ|必杀|必殺)(?:スキル|技能)?(?:ダメージ|傷害|伤害|威力)(?:を|が)?[^。、]{0,14}(?:UP|アップ|上昇|提升|增加|\+)/i.test(clause)) {
+    if (!/上限/.test(clause) && /(?:神絆|神绊|バースト|ブレイブ|必杀|必殺)(?:スキル|技能)?(?:ダメージ|傷害|伤害|威力)(?:を|が)?[^。、]{0,14}(?:UP|アップ|上昇|提升|增加|\+)/i.test(clause)) {
       const val = extractPercentNear(clause, /(?:ダメージ|傷害|伤害|威力)[^。、]{0,12}?(\d{1,3})\s*[%％]/i, 20, 150);
       if (clauseTeam) res.teamBurstDmgUp = Math.max(res.teamBurstDmgUp, val);
       else res.selfBurstDmgUp = Math.max(res.selfBurstDmgUp, val);
     }
     // 武器/能力技能专属增伤
-    else if (/(?:アビリティ|能力|武器(?:スキル|技能)?)(?:ダメージ|傷害|伤害|威力)(?:を|が)?[^。、]{0,14}(?:UP|アップ|上昇|提升|增加|\+)/i.test(clause)) {
+    else if (!/上限/.test(clause) && /(?:アビリティ|能力|武器(?:スキル|技能)?)(?:ダメージ|傷害|伤害|威力)(?:を|が)?[^。、]{0,14}(?:UP|アップ|上昇|提升|增加|\+)/i.test(clause)) {
       const val = extractPercentNear(clause, /(?:ダメージ|傷害|伤害|威力)[^。、]{0,12}?(\d{1,3})\s*[%％]/i, 20, 150);
       if (clauseTeam) res.teamWeaponDmgUp = Math.max(res.teamWeaponDmgUp, val);
       else res.selfWeaponDmgUp = Math.max(res.selfWeaponDmgUp, val);
@@ -368,9 +375,12 @@ function parseSingleSkill(sk) {
       const val = extractPercentNear(clause, /(?:速度|(?<![A-Z])SPD(?![A-Z])|敏捷)[^。、]{0,10}?(\d{1,2}|100)\s*[%％]/i, 15, 100);
       if (clauseTeam) res.teamSpdUp = Math.max(res.teamSpdUp, val);
     }
-    if (/(?:バーストゲージ|神絆ゲージ|神绊槽|奥义槽|SP|ゲージ|チャージ|充能|行动条|行動條)[^。、]{0,14}(?:UP|アップ|上昇|増加|增加|回復|回复|恢復|チャージ|\+)/i.test(clause)) {
-      const val = extractPercentNear(clause, /(?:ゲージ|SP|充能)[^。、]{0,10}?(\d{1,3})/i, 25, 100);
+    if (/(?:バーストゲージ|神絆ゲージ|神绊槽|神絆槽|奥义槽|(?<![A-Z])SP(?![A-Z])|ゲージ|チャージ|充能|行动条|行動條)[^。、]{0,14}(?:UP|アップ|上昇|増加|增加|回復|回复|恢復|チャージ|\+)/i.test(clause)) {
+      const val = extractPercentNear(clause, /(?:ゲージ|神绊槽|神絆槽|奥义槽|(?<![A-Z])SP(?![A-Z])|充能)[^。、]{0,10}?(\d{1,3})/i, 25, 100);
       res.charge = Math.max(res.charge, clauseTeam ? val * 1.3 : val);
+      // 推荐评分与战斗中实际读取到的充能数值分开。
+      const key = clauseTeam ? 'partyCharge' : 'selfCharge';
+      res[key] = Math.max(res[key] || 0, val);
       if (isPassive || /バトル開始時|戦闘開始時|开场|開場/.test(desc)) {
         res.openingCharge = Math.max(res.openingCharge, val);
       }
@@ -593,7 +603,7 @@ function parseSkillFeatures(skills) {
     f.cleanse = Math.max(f.cleanse, p.cleanse);
     f.revive = Math.max(f.revive, p.revive);
 
-    if (p.isActiveCmd) {
+    if (p.isActiveCmd && !p.isBurst) {
       f.activeTeamAtkUp = Math.max(f.activeTeamAtkUp, p.teamAtkUp);
       f.activeTeamMatkUp = Math.max(f.activeTeamMatkUp, p.teamMatkUp);
       f.activeTeamDmgUp = Math.max(f.activeTeamDmgUp, p.teamElemDmgUp, p.teamAllDmgUp);
@@ -1044,6 +1054,15 @@ function evaluateTeam(members, context, extraPassiveFeats = []) {
  * - 副神器默认全属性按综合面板 + 破限/被动价值对比（同色有适度同色连击/EXCEED加成，但异色超高面板或破限神器可入副位！）；
  * - 若用户显式勾选 strictSameAttrSummons=true，则副神器也强制优先同属性。
  */
+function summonPassives(s) {
+  // 召唤动作尚未纳入排轴，不能把召唤后的效果当作开场光环。
+  return parseSkillFeatures((s.skills || []).filter((sk) => !/召唤技|召喚技|召喚スキル/.test(sk.kind)));
+}
+
+function isMainSummon(s, idx) {
+  return num(s.position, idx + 1) === 1;
+}
+
 function assignSummons(teamMembers, evalResult, allSummons, catalogMeta, options) {
   const maxSummons = 5;
   if (!Array.isArray(allSummons) || allSummons.length === 0) return [];
@@ -1063,7 +1082,8 @@ function assignSummons(teamMembers, evalResult, allSummons, catalogMeta, options
       hp: num(st.hp), atk: num(st.atk), matk: num(st.matk), def: num(st.def), mdef: num(st.mdef), spd: num(st.spd), mind: num(st.mind),
       total: num(st.total) || (num(st.hp) + num(st.atk) + num(st.matk) + num(st.def) + num(st.mdef) + num(st.spd)),
     };
-    const feat = parseSkillFeatures(s.skills || []);
+    const feat = options.summonCache?.get(s) || summonPassives(s);
+    options.summonCache?.set(s, feat);
     const gen = computeGenerationMultiplier(s, catalogMeta, options);
     const teamMatchOff = domDmg === 1 ? stats.atk : stats.matk;
     const summonStatBase = Math.max(stats.atk, stats.matk) * 0.45 + teamMatchOff * 0.55 + stats.total * 0.16;
@@ -1091,9 +1111,8 @@ function assignSummons(teamMembers, evalResult, allSummons, catalogMeta, options
   });
 
   const sameAttrSummons = domAttr > 0 ? profiled.filter((s) => s.sameAttr) : profiled;
-  const otherAttrSummons = domAttr > 0 ? profiled.filter((s) => !s.sameAttr) : [];
 
-  const mainPool = sameAttrSummons.length > 0 ? sameAttrSummons : profiled;
+  const mainPool = strictSameAttr || sameAttrSummons.length > 0 ? sameAttrSummons : profiled;
   const byMain = mainPool.slice().sort((a, b) => b.mainScore - a.mainScore);
   const picked = [];
   const usedIds = new Set();
@@ -1103,9 +1122,7 @@ function assignSummons(teamMembers, evalResult, allSummons, catalogMeta, options
     usedIds.add(byMain[0].summonCd || byMain[0].summonId);
   }
 
-  const subOrdered = strictSameAttr
-    ? [...sameAttrSummons.slice().sort((a, b) => b.subScore - a.subScore), ...otherAttrSummons.slice().sort((a, b) => b.subScore - a.subScore)]
-    : profiled.slice().sort((a, b) => b.subScore - a.subScore);
+  const subOrdered = (strictSameAttr ? sameAttrSummons : profiled).slice().sort((a, b) => b.subScore - a.subScore);
 
   for (const s of subOrdered) {
     if (picked.length >= maxSummons) break;
@@ -1174,7 +1191,9 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
   const domDmg = evalResult.dominantDamageKind;
   const buildStyle = options.buildStyle || 'hybrid';
   const equipList = Array.isArray(allEquipments) ? allEquipments : [];
-  const parsedEquips = equipList.map((eq) => parseEquipEntry(eq, domDmg));
+  // 同一轮参考搜索内复用解析结果。单件装备的站位和得意加成在装配时复制。
+  const parsedEquips = options.equipmentCache?.get(domDmg) || equipList.map((eq) => parseEquipEntry(eq, domDmg));
+  options.equipmentCache?.set(domDmg, parsedEquips);
   const byCd = new Map(parsedEquips.map((e) => [e.equipmentCd, e]));
 
   const scoreEquipForChar = (eq, ch, speedBias = 0) => {
@@ -1276,7 +1295,7 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
   }
 
   const summonSpdBonus = Math.round(
-    assignedSummons.reduce((acc, s, idx) => acc + s.stats.spd * (idx === 0 ? 0.2 : 0.1), 0) * 0.2
+    assignedSummons.reduce((acc, s, idx) => acc + s.stats.spd * (isMainSummon(s, idx) ? 0.2 : 0.1), 0) * 0.2
   );
   const getCharNonNullEquips = (ch) => (equipsByCharId.get(ch.characterId) || []).filter(Boolean);
   const getEquipSpd = (ch) => Math.round(getCharNonNullEquips(ch).reduce((acc, e) => acc + e.stats.spd, 0));
@@ -1399,8 +1418,8 @@ function buildAvailableActions(ch, eqs) {
     ct: 0,
     isBurst: true,
     isWeaponAction: false,
-    isDamage: burstSkill ? (burstSkill.isDamage || true) : true,
-    perHitPct: burstSkill && burstSkill.perHitPct > 0 ? burstSkill.perHitPct : 360,
+    isDamage: burstSkill ? burstSkill.isDamage : true,
+    perHitPct: burstSkill ? burstSkill.perHitPct : 360,
     hitCount: burstSkill ? Math.max(1, burstSkill.hitCount) : 1,
     parsed: burstSkill || { duration: 3 },
     description: burstSkill ? burstSkill.description : '消耗100能量释放神绊必杀',
@@ -1507,14 +1526,18 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
   // 仅合并「主副神器被动/光环」和「武器被动」到开场/常驻乘区；主动武器技绝不提前并入！
   const extraPassiveFeats = [];
   let summonCapUp = 0;
+  let summonWeaponCap = 0;
+  let summonBurstCap = 0;
   let sameAttrSummonCount = 0;
   for (let i = 0; i < assignedSummons.length; i++) {
     const s = assignedSummons[i];
     if (initEval.dominantAttr && s.attr === initEval.dominantAttr) sameAttrSummonCount++;
     if (s.feat) {
-      if (i === 0) extraPassiveFeats.push(s.feat);
+      if (isMainSummon(s, i)) extraPassiveFeats.push(s.feat);
       // 副神器破限/被动仅在已解锁/有效时计入上限参考
-      summonCapUp += (s.feat.dmgCapUp || 0) + (s.feat.weaponDmgCapUp || 0) + (s.feat.burstDmgCapUp || 0);
+      summonCapUp += s.feat.dmgCapUp;
+      summonWeaponCap += s.feat.weaponDmgCapUp;
+      summonBurstCap += s.feat.burstDmgCapUp;
     }
   }
   for (const ch of positionedChars) {
@@ -1532,7 +1555,7 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
       const sOff = domDmg === 1 ? num(s.stats && s.stats.atk) : num(s.stats && s.stats.matk);
       // 同色神器享 1.15x 同色白值协同，异色副神器按 1.0x 计算（诚实体现同色代价）
       const colorFactor = (!ev.dominantAttr || s.attr === ev.dominantAttr) ? 1.15 : 1.0;
-      return acc + sOff * colorFactor * (idx === 0 ? 0.28 : 0.14);
+      return acc + sOff * colorFactor * (isMainSummon(s, idx) ? 0.28 : 0.14);
     }, 0)
   );
   const summonPowerSum = assignedSummons.reduce((acc, s) => acc + num(s.stats && s.stats.total), 0);
@@ -1549,10 +1572,14 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
     for (let i = 0; i < slotCount; i++) paddedSlots.push(rawEqSlots[i] || null);
 
     let equipOffContrib = 0;
+    const passive = parseSkillFeatures(ch.feat.parsedSkills.filter((a) => a.isPassive));
     let equipPassiveDmgPct = 0;
+    let equipWeaponDmg = 0;
+    let equipBurstDmg = 0;
+    let equipCap = 0;
     let equipWeaponCapUp = 0;
     let equipBurstCapUp = 0;
-    let equipOpeningCharge = 0;
+    const opening = ch.feat.parsedSkills.filter((a) => a.openingCharge > 0);
 
     for (let i = 0; i < paddedSlots.length; i++) {
       const e = paddedSlots[i];
@@ -1562,10 +1589,13 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
       equipOffContrib += Math.round(eOff * (e.sameWeapon ? 1.2 : 1.0));
       if (!e.isAttrLockedSkill || e.attr === ch.attr) {
         const pf = parseSkillFeatures(e.passiveWeaponSkills || []);
-        equipPassiveDmgPct += pf.selfDmgUp + pf.selfWeaponDmgUp;
+        equipPassiveDmgPct += pf.selfDmgUp + (domDmg === 1 ? pf.selfAtkUp : pf.selfMatkUp);
+        equipWeaponDmg += pf.selfWeaponDmgUp;
+        equipBurstDmg += pf.selfBurstDmgUp;
+        equipCap += pf.dmgCapUp;
         equipWeaponCapUp += pf.weaponDmgCapUp + pf.dmgCapUp;
         equipBurstCapUp += pf.burstDmgCapUp + pf.dmgCapUp;
-        equipOpeningCharge += pf.openingCharge;
+        opening.push(...pf.parsedSkills.filter((a) => a.openingCharge > 0));
       }
       deckEquipments.push({
         characterId: ch.characterId,
@@ -1590,6 +1620,9 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
     teamEffectiveOffSum += effectiveOffStat;
     const turnInfo = equipResult.turnOrder.find((t) => t.characterId === ch.characterId);
     const availableActions = buildAvailableActions(ch, paddedSlots);
+    if (!ch.feat.parsedSkills.some((a) => a.isBurst)) {
+      unverifiedItems.push('「' + (ch.zhName || ch.name) + '」未读取到神绊技能，暂按 360% 单段估算');
+    }
 
     if (ch.eventBonusNote) {
       unverifiedItems.push(`活动加成待核实：「${ch.zhName || ch.name}」${ch.eventBonusNote}`);
@@ -1643,14 +1676,15 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
         aoeDmgMax: ch.feat.aoeDmgMax,
         multiHit: ch.feat.multiHit,
         chase: ch.feat.chase,
-        ignoreDef: ch.feat.ignoreDef,
-        dmgCapUp: ch.feat.dmgCapUp + summonCapUp,
-        weaponDmgCapUp: ch.feat.weaponDmgCapUp + equipWeaponCapUp + summonCapUp,
-        burstDmgCapUp: ch.feat.burstDmgCapUp + equipBurstCapUp + summonCapUp,
-        selfBuffPct: (domDmg === 1 ? ch.feat.selfAtkUp : ch.feat.selfMatkUp) + ch.feat.selfDmgUp + equipPassiveDmgPct,
-        selfBurstDmgUp: ch.feat.selfBurstDmgUp,
-        selfWeaponDmgUp: ch.feat.selfWeaponDmgUp,
-        openingCharge: Math.min(100, ch.feat.openingCharge + equipOpeningCharge),
+        ignoreDef: passive.ignoreDef,
+        dmgCapUp: passive.dmgCapUp + equipCap + summonCapUp,
+        weaponDmgCapUp: passive.dmgCapUp + passive.weaponDmgCapUp + equipWeaponCapUp + summonCapUp + summonWeaponCap,
+        burstDmgCapUp: passive.dmgCapUp + passive.burstDmgCapUp + equipBurstCapUp + summonCapUp + summonBurstCap,
+        selfBuffPct: (domDmg === 1 ? passive.selfAtkUp : passive.selfMatkUp) + passive.selfDmgUp + equipPassiveDmgPct,
+        selfBurstDmgUp: passive.selfBurstDmgUp + equipBurstDmg,
+        selfWeaponDmgUp: passive.selfWeaponDmgUp + equipWeaponDmg,
+        openingCharge: opening.reduce((sum, a) => sum + num(a.selfCharge), 0),
+        partyOpeningCharge: opening.reduce((sum, a) => sum + num(a.partyCharge), 0),
         teamCharge: ch.feat.charge,
         needsActiveFirstDebuff: ch.needsActiveFirstDebuff,
         needsActiveFirstBuff: ch.needsActiveFirstBuff,
@@ -1704,6 +1738,11 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
     reasons.push(`活动掉落/积分加成合计 +${ev.eventDropRateSum}%（独立展示，不计入战斗输出指数）`);
   }
 
+  const hardWarnings = [...(ev.hardWarnings || [])];
+  if (positionedChars.length && positionedChars.length < 5) hardWarnings.push(`当前阵容还有 ${5 - positionedChars.length} 个魂友空位`);
+  if (opts.strictSameAttrSummons && assignedSummons.length < 5 && positionedChars.length) {
+    hardWarnings.push(`当前阵容还有 ${5 - assignedSummons.length} 个神器空位，自动分配只使用同色神器`);
+  }
   const planObj = {
     planId,
     label,
@@ -1723,7 +1762,7 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
     breakdown: ev.breakdown,
     eventDropRateSum: ev.eventDropRateSum,
     eventTeamDmgUp: ev.eventTeamDmgUp,
-    hardWarnings: ev.hardWarnings || [],
+    hardWarnings,
     unverifiedItems,
     reasons,
     upgradeHints,
@@ -1782,17 +1821,20 @@ function simulateBossBattle(plan, boss = {}) {
   if (!plan || !Array.isArray(plan.characters) || plan.characters.length === 0) {
     return {
       bossName: '木桩 Boss', bossAttr: 0, bossAttrName: '无',
-      totalEstDamage: 0, firstTurnDamage: 0, avgTurnDamage: 0, burstCount: 0, totalHitCount: 0,
-      turnsCount: 0, counterLabel: '无阵容', risks: [], turns: [], defaultTurnPlan: {},
+      totalEstDamage: 0, firstTurnDamage: 0, avgTurnDamage: 0, peakTurnDamage: 0, peakTurn: 0,
+      targetHp: 0, killTurn: null, overkillDamage: 0,
+      burstCount: 0, totalHitCount: 0,
+      turnsCount: 0, counterLabel: '无阵容', risks: [], turns: [], conflicts: [], defaultTurnPlan: {},
     };
   }
 
   const bossAttr = clamp(num(boss.attr, 0), 0, 6);
-  const enemyCount = clamp(num(boss.enemyCount, 1), 1, 5);
+  const enemyCount = Math.trunc(clamp(num(boss.enemyCount, 1), 1, 5));
   const bossName = String(boss.name || (bossAttr ? `${ATTR_NAMES[bossAttr]}属性目标` : '无属性木桩'));
   const defLevel = boss.defLevel || 'normal';
   const defMitigation = defLevel === 'extreme' ? 0.62 : (defLevel === 'high' ? 0.78 : 1.0);
-  const turnsCount = clamp(num(boss.turns, 5), 1, 10);
+  const turnsCount = Math.trunc(clamp(num(boss.turns, 5), 1, 10));
+  const targetHp = Math.max(0, num(boss.targetHp, 0));
   const aoePressure = boss.aoePressure || 'mid';
   const buildStyle = boss.buildStyle || plan.buildStyle || 'hybrid';
   const turnPlan = (boss.turnPlan && typeof boss.turnPlan === 'object') ? boss.turnPlan : {};
@@ -1828,7 +1870,7 @@ function simulateBossBattle(plan, boss = {}) {
     : '无属性木桩';
 
   const summonFallbackOff = Array.isArray(plan.summons)
-    ? plan.summons.reduce((acc, s, idx) => acc + (domDmg === 1 ? num(s.atk) : num(s.matk)) * (idx === 0 ? 0.28 : 0.14), 0)
+    ? plan.summons.reduce((acc, s, idx) => acc + (domDmg === 1 ? num(s.atk) : num(s.matk)) * (isMainSummon(s, idx) ? 0.28 : 0.14), 0)
     : 0;
 
   const getCharEffectiveOff = (c) => {
@@ -1845,7 +1887,7 @@ function simulateBossBattle(plan, boss = {}) {
   // 初始化角色能量、技能冷却表
   const gaugeByChar = new Map();
   const cooldownsByChar = new Map(); // charId -> Map<actionId, remainTurns>
-  const teamOpeningCharge = plan.characters.reduce((acc, c) => acc + num(c.combatProfile && c.combatProfile.openingCharge, 0) * 0.3, 0);
+  const teamOpeningCharge = plan.characters.reduce((acc, c) => acc + num(c.combatProfile && c.combatProfile.partyOpeningCharge), 0);
   for (const c of plan.characters) {
     const selfOpen = num(c.combatProfile && c.combatProfile.openingCharge, 0);
     gaugeByChar.set(c.characterId, clamp(Math.round(selfOpen + teamOpeningCharge), 0, 100));
@@ -1875,9 +1917,9 @@ function simulateBossBattle(plan, boss = {}) {
     if (pf.teamCritDmgUp > 0) pushEffect(activeBuffs, 'critDmg', pf.teamCritDmgUp, 99, `${c.zhName || c.name}·被动`);
   }
   // 主神器开场被动
-  if (Array.isArray(plan.summons) && plan.summons[0]) {
-    const ms = plan.summons[0];
-    const sf = parseSkillFeatures(ms.skills || []);
+  const ms = Array.isArray(plan.summons) && plan.summons.find(isMainSummon);
+  if (ms) {
+    const sf = summonPassives(ms);
     const sAtk = domDmg === 1 ? sf.teamAtkUp : sf.teamMatkUp;
     if (sAtk > 0) pushEffect(activeBuffs, 'atkUp', sAtk, 99, `主神器·${ms.zhName || ms.name}`);
     if (sf.teamElemDmgUp + sf.teamAllDmgUp > 0) pushEffect(activeBuffs, 'dmgUp', sf.teamElemDmgUp + sf.teamAllDmgUp, 99, `主神器·${ms.zhName || ms.name}`);
@@ -1938,12 +1980,21 @@ function simulateBossBattle(plan, boss = {}) {
   const defaultTurnPlan = {};
   let totalEstDamage = 0;
   let firstTurnDamage = 0;
+  let peakTurnDamage = 0;
+  let peakTurn = 0;
+  let killTurn = null;
+  let overkillDamage = 0;
   let burstCount = 0;
   let totalHitCount = 0;
-  let anyManualConflict = false;
+  const conflicts = [];
 
   for (let t = 1; t <= turnsCount; t++) {
     defaultTurnPlan[t] = {};
+    for (const [key, actionId] of Object.entries(turnPlan[t] || {})) {
+      if (actionId && !charMap.has(Number(key))) {
+        conflicts.push({ turn: t, characterId: Number(key), actionId, reason: '指定魂友未上阵' });
+      }
+    }
     const turnActions = [];
     let turnDmg = 0;
     let burstInTurn = 0;
@@ -1954,7 +2005,7 @@ function simulateBossBattle(plan, boss = {}) {
       const cp = c.combatProfile || {};
       const actions = Array.isArray(c.availableActions) && c.availableActions.length > 0
         ? c.availableActions
-        : buildAvailableActions(c, c.equips || []);
+        : buildAvailableActions({ ...c, feat: c.feat || parseSkillFeatures(c.skills) }, c.equips || []);
       const cdMap = cooldownsByChar.get(c.characterId) || new Map();
       const gaugeBefore = gaugeByChar.get(c.characterId) || 0;
 
@@ -1963,20 +2014,23 @@ function simulateBossBattle(plan, boss = {}) {
       let chosen = manualActId ? actions.find((a) => a.id === manualActId) : null;
       let conflictReason = '';
 
-      if (chosen) {
+      const auto = pickAutoAction(c, actions, gaugeBefore, cdMap);
+      if (manualActId && !chosen) {
+        conflictReason = '当前技能或武器槽不可用，请重新选择';
+        chosen = { id: String(manualActId), label: String(manualActId), source: '失效指令' };
+      } else if (chosen) {
         // 严格校验能量与冷却，冲突时绝不偷偷替换成其他有利技能！
         if (chosen.requiresGauge > 0 && gaugeBefore < chosen.requiresGauge) {
           conflictReason = `能量不足（当前 ${gaugeBefore}/${chosen.requiresGauge}，差 ${chosen.requiresGauge - gaugeBefore}）`;
-          anyManualConflict = true;
         } else if ((cdMap.get(chosen.id) || 0) > 0) {
           conflictReason = `技能冷却中（剩余 ${cdMap.get(chosen.id)} 回合）`;
-          anyManualConflict = true;
         }
       } else {
-        chosen = pickAutoAction(c, actions, gaugeBefore, cdMap);
+        chosen = auto;
       }
 
-      defaultTurnPlan[t][c.characterId] = chosen.id;
+      if (conflictReason) conflicts.push({ turn: t, characterId: c.characterId, actionId: chosen.id, reason: conflictReason });
+      defaultTurnPlan[t][c.characterId] = auto.id;
 
       let estActDmg = 0;
       let actualHits = 0;
@@ -1989,18 +2043,22 @@ function simulateBossBattle(plan, boss = {}) {
         // 1) 结算实时乘区（仅取当前已生效的 Buff/Debuff，绝不追溯后手！）
         const effAtkUp = getActiveSum(activeBuffs, 'atkUp');
         const effDmgUp = getActiveSum(activeBuffs, 'dmgUp');
-        const effBurstUp = getActiveSum(activeBuffs, 'burstDmgUp');
-        const effWeaponUp = getActiveSum(activeBuffs, 'weaponDmgUp');
+        const effBurstUp = getActiveSum(activeBuffs, 'burstDmgUp') + getActiveSum(activeBuffs, 'burst:' + c.characterId);
+        const selfUp = getActiveSum(activeBuffs, 'self:' + c.characterId);
+        const effWeaponUp = getActiveSum(activeBuffs, 'weaponDmgUp') + getActiveSum(activeBuffs, 'weapon:' + c.characterId);
         const effCritDmg = getActiveSum(activeBuffs, 'critDmg');
         const effEventTeam = getActiveSum(activeBuffs, 'eventTeamDmg');
         const effDefDown = getActiveSum(activeDebuffs, 'defDown');
         const effResDown = getActiveSum(activeDebuffs, 'resDown');
         const effVuln = getActiveSum(activeDebuffs, 'vuln');
 
+        if (selfUp > 0) activeBuffNames.push('自身+' + selfUp + '%');
         if (effAtkUp > 0) activeBuffNames.push(`攻+${Math.round(effAtkUp)}%`);
         if (effDmgUp > 0) activeBuffNames.push(`增伤+${Math.round(effDmgUp)}%`);
         if (chosen.isBurst && effBurstUp > 0) activeBuffNames.push(`神绊+${Math.round(effBurstUp)}%`);
         if (chosen.isWeaponAction && effWeaponUp > 0) activeBuffNames.push(`武器+${Math.round(effWeaponUp)}%`);
+        if (effVuln > 0) activeBuffNames.push(`易伤+${Math.round(effVuln)}%`);
+        if (effCritDmg > 0) activeBuffNames.push(`暴伤+${Math.round(effCritDmg)}%`);
         if (effDefDown > 0) activeBuffNames.push(`降防${Math.round(effDefDown)}%`);
         if (effResDown > 0) activeBuffNames.push(`降耐${Math.round(effResDown)}%`);
         if (effEventTeam > 0) activeBuffNames.push(`活动全队+${Math.round(effEventTeam)}%`);
@@ -2019,7 +2077,7 @@ function simulateBossBattle(plan, boss = {}) {
           const mCrit = 1 + (effCritDmg / 100) * 0.45;
           const mDebuff = 1 + (effDefDown / 100) * 1.05 + (effResDown / 100) * 1.15 + (effVuln / 100) * 1.0;
           const mEvent = (1 + effEventTeam / 100) * (1 + num(cp.eventSelfDmgUp) / 100);
-          const mSelf = 1 + num(cp.selfBuffPct) * 0.008 + (cp.ignoreDef ? 0.1 : 0);
+          const mSelf = 1 + (num(cp.selfBuffPct) + selfUp) * 0.008 + (cp.ignoreDef || p.ignoreDef ? 0.1 : 0);
 
           const perHitBeforeCap = effectiveOff * (chosen.perHitPct / 100) * 1.45 * mAtk * mGenDmg * mSpec * mCrit * mDebuff * mEvent * mSelf * counterF * defMitigation;
 
@@ -2028,7 +2086,8 @@ function simulateBossBattle(plan, boss = {}) {
           const capUpPct = chosen.isBurst
             ? num(cp.burstDmgCapUp)
             : (chosen.isWeaponAction ? num(cp.weaponDmgCapUp) : num(cp.dmgCapUp));
-          const effectivePerHitCap = capBase * (1 + capUpPct / 100);
+          const actionCap = num(p.dmgCapUp) + (chosen.isBurst ? num(p.burstDmgCapUp) : chosen.isWeaponAction ? num(p.weaponDmgCapUp) : 0);
+          const effectivePerHitCap = capBase * (1 + (capUpPct + actionCap) / 100);
           if (perHitBeforeCap > effectivePerHitCap) capLimited = true;
           const perHitFinal = Math.min(perHitBeforeCap, effectivePerHitCap);
 
@@ -2041,6 +2100,10 @@ function simulateBossBattle(plan, boss = {}) {
 
         // 3) 施放本次动作附带的团队 Buff / 破防 / 充能（仅从此行动之后开始生效，不追溯已行动队友！）
         const dur = Math.max(1, num(p.duration, 3));
+        const selfAtk = domDmg === 1 ? num(p.selfAtkUp) : num(p.selfMatkUp);
+        pushEffect(activeBuffs, 'self:' + c.characterId, selfAtk + num(p.selfDmgUp), dur, chosen.label);
+        pushEffect(activeBuffs, 'weapon:' + c.characterId, num(p.selfWeaponDmgUp), dur, chosen.label);
+        pushEffect(activeBuffs, 'burst:' + c.characterId, num(p.selfBurstDmgUp), dur, chosen.label);
         const aAtk = domDmg === 1 ? num(p.teamAtkUp) : num(p.teamMatkUp);
         if (aAtk > 0) pushEffect(activeBuffs, 'atkUp', aAtk, dur, chosen.label);
         if (num(p.teamElemDmgUp) + num(p.teamAllDmgUp) > 0) pushEffect(activeBuffs, 'dmgUp', num(p.teamElemDmgUp) + num(p.teamAllDmgUp), dur, chosen.label);
@@ -2052,22 +2115,21 @@ function simulateBossBattle(plan, boss = {}) {
         if (num(p.elemResDown) > 0) pushEffect(activeDebuffs, 'resDown', num(p.elemResDown), dur, chosen.label);
         if (num(p.vulnUp) > 0) pushEffect(activeDebuffs, 'vuln', num(p.vulnUp), dur, chosen.label);
 
-        if (num(p.charge) > 0) {
-          const addG = Math.min(40, Math.round(num(p.charge) * 0.8));
-          for (const [cid, g] of gaugeByChar.entries()) {
-            gaugeByChar.set(cid, Math.min(100, g + addG));
-          }
-        }
-
-        // 4) 更新能量与冷却
+        // 神绊先消耗能量，再按目标结算技能充能。普通行动回能沿用估算值。
         if (chosen.isBurst) {
           gaugeAfter = 0;
           burstCount++;
           burstInTurn++;
         } else {
           const gain = chosen.id === 'normal' ? 35 : (chosen.isWeaponAction ? 40 : 45);
-          gaugeAfter = Math.min(100, (gaugeByChar.get(c.characterId) || gaugeBefore) + gain);
+          gaugeAfter = gaugeBefore + gain;
         }
+        if (p.partyCharge > 0) {
+          for (const [cid, g] of gaugeByChar.entries()) {
+            if (cid !== c.characterId) gaugeByChar.set(cid, Math.min(100, g + p.partyCharge));
+          }
+        }
+        gaugeAfter = Math.min(100, gaugeAfter + num(p.selfCharge) + num(p.partyCharge));
         gaugeByChar.set(c.characterId, gaugeAfter);
 
         if (chosen.ct > 0) {
@@ -2105,17 +2167,26 @@ function simulateBossBattle(plan, boss = {}) {
     }
 
     if (t === 1) firstTurnDamage = turnDmg;
+    if (turnDmg > peakTurnDamage) {
+      peakTurnDamage = turnDmg;
+      peakTurn = t;
+    }
     totalEstDamage += turnDmg;
+    if (targetHp > 0 && killTurn === null && totalEstDamage >= targetHp) {
+      killTurn = t;
+      overkillDamage = totalEstDamage - targetHp;
+    }
     turns.push({
       turn: t,
       isBurstTurn: burstInTurn > 0,
       turnDamage: turnDmg,
+      cumulativeDamage: totalEstDamage,
       actions: turnActions,
     });
   }
 
   const risks = [];
-  if (anyManualConflict) risks.push('手动排轴中存在冷却未完或能量不足的冲突回合，请查看排轴日志修正');
+  if (conflicts.length) risks.push('手动排轴存在不可执行的指令，请查看冲突格');
   if (Array.isArray(plan.speedWarnings) && plan.speedWarnings.length > 0) risks.push(...plan.speedWarnings);
   if (defLevel !== 'normal' && !(plan.covered || []).some((x) => /降物防|降魔防|降耐/.test(x))) {
     risks.push('高防目标下队伍缺少降防/降耐，建议调整角色或配备主动破防武器');
@@ -2139,12 +2210,62 @@ function simulateBossBattle(plan, boss = {}) {
     firstTurnDamage,
     totalEstDamage,
     avgTurnDamage: Math.round(totalEstDamage / turnsCount),
+    peakTurnDamage,
+    peakTurn,
+    targetHp,
+    killTurn,
+    overkillDamage,
     burstCount,
     totalHitCount,
     risks,
+    conflicts,
     turns,
     defaultTurnPlan,
   };
+}
+
+/**
+ * 局部搜索，只试排自动格。每次按完整回合数回放，后续手动格发生冲突时丢弃该候选。
+ * 返回稀疏计划，保留未涉及的自动格和当前回合范围之外的手动指令。
+ */
+function optimizeTurnPlan(plan, boss = {}) {
+  if (!plan?.characters?.length || plan.characters.length > 5) throw new Error('排轴需要 1 至 5 名魂友');
+  const locked = boss.turnPlan || {};
+  const before = simulateBossBattle(plan, boss);
+  let simulation = before;
+  let turnPlan = Object.fromEntries(Object.entries(locked).map(([t, row]) => [t, { ...row }]));
+  let trials = 0;
+  const changes = [];
+  if (!before.conflicts.length) {
+    const actors = new Map(plan.characters.map((c) => [c.characterId, c]));
+    const cells = before.turns.flatMap((t) => t.actions.map((a) => ({ turn: t.turn, id: a.characterId })));
+    // 第二遍逆序回看，允许前后手的选择互相影响。限定试算次数，避免长轴阻塞。
+    for (const { turn, id } of [...cells, ...cells.slice().reverse()]) {
+      if (locked[turn]?.[id] || trials >= 500) continue;
+      const actions = actors.get(id).availableActions || [];
+      const current = simulation.turns[turn - 1].actions.find((a) => a.characterId === id);
+      const row = { ...turnPlan[turn] };
+      for (const action of actions) {
+        if (trials >= 500) break;
+        if (action.id === current.actionId || action.requiresGauge > current.gaugeBefore) continue;
+        const trial = { ...turnPlan, [turn]: { ...row, [id]: action.id } };
+        const result = simulateBossBattle(plan, { ...boss, turnPlan: trial });
+        trials++;
+        if (result.conflicts.length || result.totalEstDamage <= simulation.totalEstDamage) continue;
+        simulation = result;
+        turnPlan = trial;
+      }
+    }
+    for (const t of simulation.turns) {
+      t.actions.forEach((a, i) => {
+        const old = before.turns[t.turn - 1].actions[i];
+        if (old.actionId === a.actionId) return;
+        changes.push({ turn: t.turn, characterId: a.characterId, name: a.name,
+          from: old.actionLabel, to: a.actionLabel, automatic: !turnPlan[t.turn]?.[a.characterId] });
+      });
+    }
+  }
+  return { turnPlan, simulation, changes, trials, gain: simulation.totalEstDamage - before.totalEstDamage };
 }
 
 /**
@@ -2211,7 +2332,7 @@ function evaluateCustomDeck(roster, customSelection = {}, options = {}) {
       if (!s) continue;
       const hasRealMax = Boolean(s.hasMaxStats !== false && s.maxStats && num(s.maxStats.total) > 0);
       const st = (opts.mode === 'potential' && hasRealMax) ? s.maxStats : (s.stats || {});
-      const feat = parseSkillFeatures(s.skills || []);
+      const feat = summonPassives(s);
       const gen = computeGenerationMultiplier(s, summonMeta, opts);
       assignedSummons.push({
         ...s,
@@ -2256,17 +2377,19 @@ function compareDraftMetrics(roster, draftSelection, baselineSelection, options 
 
   let liveBase = null;
   if (baselineSelection && Array.isArray(baselineSelection.characterIds) && baselineSelection.characterIds.some((x) => num(x) > 0)) {
-    liveBase = evaluateCustomDeck(roster, { ...baselineSelection, isOriginalDeck: true }, { ...options, mode: 'live', bossConfig });
+    const baseBoss = { ...bossConfig, turnPlan: baselineSelection.turnPlan || {} };
+    liveBase = evaluateCustomDeck(roster, { ...baselineSelection, isOriginalDeck: true }, { ...options, mode: 'live', bossConfig: baseBoss });
   }
 
   const liveDraftDmg = liveDraft.simulation ? liveDraft.simulation.totalEstDamage : 0;
   const potDraftDmg = potDraft.simulation ? potDraft.simulation.totalEstDamage : 0;
   const liveBaseDmg = liveBase && liveBase.simulation ? liveBase.simulation.totalEstDamage : 0;
 
-  const swapGainPct = (liveBaseDmg > 0 && liveDraftDmg > 0)
+  const valid = (p) => p && p.simulation && !p.simulation.conflicts.length;
+  const swapGainPct = (valid(liveBase) && valid(liveDraft) && liveBaseDmg > 0 && liveDraftDmg > 0)
     ? Number((((liveDraftDmg - liveBaseDmg) / liveBaseDmg) * 100).toFixed(1))
     : null;
-  const growthGainPct = (liveDraftDmg > 0 && potDraftDmg > 0)
+  const growthGainPct = (valid(liveDraft) && valid(potDraft) && liveDraftDmg > 0 && potDraftDmg > 0)
     ? Number((((potDraftDmg - liveDraftDmg) / liveDraftDmg) * 100).toFixed(1))
     : null;
 
@@ -2368,6 +2491,34 @@ function suggestSpeedFixes(roster, plan, lockedEquipCds = []) {
 /**
  * 新手参考配队入口（降级为次级辅助，统一标注「仅供参考」；无“推荐最优/世代偏老”等主观结论）。
  */
+function countMembersMatchingWeaponTypes(members, allowedTypes) {
+  const allowed = new Set((Array.isArray(allowedTypes) ? allowedTypes : [allowedTypes]).map(Number).filter((x) => x > 0));
+  if (allowed.size === 0 || !Array.isArray(members)) return 0;
+  let count = 0;
+  for (const m of members) {
+    if (!m) continue;
+    const types = Array.isArray(m.weaponTypes) && m.weaponTypes.length > 0
+      ? m.weaponTypes
+      : (num(m.weaponType) > 0 ? [num(m.weaponType)] : []);
+    // 按人数去重：同一名角色同时拥有两个目标专长时只计 1 人
+    if (types.some((t) => allowed.has(Number(t)))) count++;
+  }
+  return count;
+}
+
+function summarizeWeaponSpecialties(members) {
+  const counts = {};
+  for (const m of members || []) {
+    if (!m) continue;
+    const types = Array.isArray(m.weaponTypes) && m.weaponTypes.length > 0
+      ? m.weaponTypes
+      : (num(m.weaponType) > 0 ? [num(m.weaponType)] : []);
+    const uniqueTypes = new Set(types.map(Number).filter((x) => x > 0));
+    for (const wt of uniqueTypes) counts[wt] = (counts[wt] || 0) + 1;
+  }
+  return counts;
+}
+
 function searchTopCharacterTeams(profiledChars, lockedByPos, excludedSet, context) {
   const maxMembers = 5;
   const lockedIds = new Set();
@@ -2377,6 +2528,8 @@ function searchTopCharacterTeams(profiledChars, lockedByPos, excludedSet, contex
   }
 
   let pool = profiledChars.filter((c) => !lockedIds.has(c.characterId) && !excludedSet.has(c.characterId));
+  if (context.strictAttr) pool = pool.filter((c) => c.attr === context.strictAttr);
+  if (context.strictDamage) pool = pool.filter((c) => c.damageKind === context.strictDamage);
   if (context.targetAttr >= 1 && context.targetAttr <= 6) {
     const sameAttr = pool.filter((c) => c.attr === context.targetAttr);
     if (sameAttr.length + lockedList.length >= maxMembers) pool = sameAttr;
@@ -2410,6 +2563,37 @@ function searchTopCharacterTeams(profiledChars, lockedByPos, excludedSet, contex
   if (slotsNeeded === 0 || candidates.length === 0) {
     const team = lockedList.slice(0, maxMembers);
     return [{ members: team, evalResult: evaluateTeam(team, context) }];
+  }
+
+  // 小池精确全枚举：当 C(n, k) <= 60（例如 7 选 5 = 21 队、8 选 5 = 56 队）时直接枚举全部组合，避免启发式漏解
+  const combCount = (n, k) => {
+    if (k < 0 || k > n) return 0;
+    const kk = Math.min(k, n - k);
+    let res = 1;
+    for (let i = 1; i <= kk; i++) {
+      res = (res * (n - kk + i)) / i;
+      if (res > 100) return res;
+    }
+    return Math.round(res);
+  };
+  if (candidates.length >= slotsNeeded && combCount(candidates.length, slotsNeeded) <= 60) {
+    const allCombos = [];
+    const pick = [];
+    const dfs = (start) => {
+      if (pick.length === slotsNeeded) {
+        const members = [...lockedList, ...pick];
+        allCombos.push({ members, evalResult: evaluateTeam(members, context) });
+        return;
+      }
+      for (let i = start; i <= candidates.length - (slotsNeeded - pick.length); i++) {
+        pick.push(candidates[i]);
+        dfs(i + 1);
+        pick.pop();
+      }
+    };
+    dfs(0);
+    allCombos.sort((a, b) => b.evalResult.score - a.evalResult.score);
+    return allCombos;
   }
 
   const BEAM_WIDTH = 24;
@@ -2499,7 +2683,17 @@ function recommendSmartDecks(roster, options = {}) {
     tierOverrides: options.tierOverrides || {},
     equipSlotCount: clamp(num(safeRoster.equipSlotCount || options.equipSlotCount, 3), 1, 5),
   };
-  const bossConfig = options.bossConfig ? { ...options.bossConfig, buildStyle: opts.buildStyle } : null;
+  const byKillTurn = options.rankBy === 'killTurn';
+  const byOutput = options.rankBy === 'output' || byKillTurn;
+  const bossConfig = (options.bossConfig || byOutput)
+    ? { turns: SCENE_CONFIGS[sceneKey].defaultTurns, ...options.bossConfig, buildStyle: opts.buildStyle }
+    : null;
+  opts.equipmentCache = new Map();
+  opts.summonCache = new Map();
+  if (options.strictTeam) {
+    opts.strictAttr = opts.targetAttr;
+    opts.strictDamage = opts.damageType;
+  }
 
   const rawChars = Array.isArray(safeRoster.characters) ? safeRoster.characters : [];
   const rawSummons = Array.isArray(safeRoster.summons) ? safeRoster.summons : [];
@@ -2526,6 +2720,13 @@ function recommendSmartDecks(roster, options = {}) {
     const found = curChars.find((c) => num(c.position) === pos);
     if (found && charById.has(num(found.characterId || found.id))) lockedByPos.set(pos, charById.get(num(found.characterId || found.id)));
   }
+  // 有明确排轴的角色必须参与候选，避免脚本中的指定行动被遗漏。
+  for (const [turn, row] of Object.entries(bossConfig?.turnPlan || {})) {
+    if (+turn < 1 || +turn > bossConfig.turns) continue;
+    for (const [id, action] of Object.entries(row || {})) {
+      if (action && !opts.lockedCharIds.includes(+id)) opts.lockedCharIds.push(+id);
+    }
+  }
   for (const cid of opts.lockedCharIds) {
     if (!charById.has(cid) || [...lockedByPos.values()].some((c) => c.characterId === cid)) continue;
     for (let pos = 1; pos <= 5; pos++) {
@@ -2533,13 +2734,30 @@ function recommendSmartDecks(roster, options = {}) {
     }
   }
   const excludedSet = new Set(opts.excludedCharIds);
+  if (options.strictTeam || bossConfig?.turnPlan && Object.keys(bossConfig.turnPlan).length) {
+    for (const pos of opts.lockedCharPositions) {
+      if (!lockedByPos.has(pos)) throw new Error(`原队第 ${pos} 位没有可锁定的魂友`);
+    }
+    for (const id of opts.lockedCharIds) {
+      if (![...lockedByPos.values()].some((c) => c.characterId === id)) throw new Error(`无法锁定魂友 #${id}，请检查持有情况和空位`);
+    }
+    for (const [pos, c] of lockedByPos) {
+      if (excludedSet.has(c.characterId) || (opts.strictAttr && c.attr !== opts.strictAttr) ||
+          (opts.strictDamage && c.damageKind !== opts.strictDamage)) {
+        throw new Error(`原队第 ${pos} 位「${c.zhName || c.name}」与参考限制冲突，请调整锁位或筛选条件`);
+      }
+    }
+  }
   for (const ch of lockedByPos.values()) excludedSet.delete(ch.characterId);
 
   const buildAndScore = (planId, label, members, subCtx) => {
     const positioned = assignCharacterPositions(members, lockedByPos);
-    const ev0 = evaluateTeam(positioned, subCtx);
-    const summons = assignSummons(positioned, ev0, rawSummons, summonMeta, subCtx);
-    const plan = materializePlan(planId, label, positioned, summons, rawEquips, profiledChars, subCtx, { bossConfig });
+    // 在自动筛选稀缺属性时可能产生混队。以实际编成重算，避免给同一队套上不同属性/物魔面板。
+    const actual = { ...subCtx, targetAttr: 0, damageType: 0 };
+    const ev0 = evaluateTeam(positioned, actual);
+    const summons = assignSummons(positioned, ev0, rawSummons, summonMeta, actual);
+    const plan = materializePlan(planId, label, positioned, summons, rawEquips, profiledChars, actual, { bossConfig });
+    if (byOutput) return { plan, finalRankScore: plan.simulation.totalEstDamage };
     const simBoost = plan.simulation && bossConfig && num(bossConfig.attr) > 0
       ? (1 + (plan.simulation.totalEstDamage / Math.max(plan.teamEffectiveOffSum * 10, 1000)) * 0.14)
       : 1.0;
@@ -2550,20 +2768,42 @@ function recommendSmartDecks(roster, options = {}) {
   const dmgList = opts.damageType === 1 || opts.damageType === 2 ? [opts.damageType] : [1, 2];
   const dmgTag = (d) => (d === 1 ? '物理' : '魔法');
 
+  const compareEvaluated = (a, b) => {
+    if (byKillTurn) {
+      const aKill = a.plan.simulation && a.plan.simulation.killTurn !== null ? a.plan.simulation.killTurn : Infinity;
+      const bKill = b.plan.simulation && b.plan.simulation.killTurn !== null ? b.plan.simulation.killTurn : Infinity;
+      if (aKill !== bKill) return aKill - bKill;
+      const aOver = (a.plan.simulation && a.plan.simulation.overkillDamage) || 0;
+      const bOver = (b.plan.simulation && b.plan.simulation.overkillDamage) || 0;
+      if (bOver !== aOver) return bOver - aOver;
+      const aPeak = (a.plan.simulation && a.plan.simulation.peakTurnDamage) || 0;
+      const bPeak = (b.plan.simulation && b.plan.simulation.peakTurnDamage) || 0;
+      if (bPeak !== aPeak) return bPeak - aPeak;
+    }
+    return b.finalRankScore - a.finalRankScore || b.plan.score - a.plan.score;
+  };
+
+  const singleArchetype = attrList.length * dmgList.length === 1;
+  const evalLimit = num(options.candidateLimit, 0) > 0
+    ? Math.trunc(clamp(num(options.candidateLimit), 1, 60))
+    : (byOutput ? (singleArchetype ? 60 : 8) : (singleArchetype ? 12 : 5));
+
   const archetypeWinners = [];
+  const outputCandidates = [];
   for (const attr of attrList) {
     for (const dmg of dmgList) {
       const subCtx = { ...opts, targetAttr: attr, damageType: dmg };
       const ranked = searchTopCharacterTeams(profiledChars, lockedByPos, excludedSet, subCtx);
-      if (ranked.length === 0) continue;
+      if (!ranked.length || !ranked[0].members.length) continue;
       const topEvaluated = ranked
-        .slice(0, 3)
+        .slice(0, evalLimit)
         .map((r, idx) => buildAndScore(`ref_${attr}_${dmg}_${idx}`, `${ATTR_NAMES[attr]}${dmgTag(dmg)}`, r.members, subCtx))
-        .sort((a, b) => b.finalRankScore - a.finalRankScore);
+        .sort(compareEvaluated);
+      if (byOutput) outputCandidates.push(...topEvaluated.filter((x) => !x.plan.simulation.conflicts.length));
       archetypeWinners.push({ attr, dmg, context: subCtx, best: topEvaluated[0], second: topEvaluated[1] || null });
     }
   }
-  archetypeWinners.sort((a, b) => b.best.finalRankScore - a.best.finalRankScore);
+  archetypeWinners.sort((a, b) => compareEvaluated(a.best, b.best));
 
   const finalPlans = [];
   const usedSignatures = new Set();
@@ -2575,7 +2815,16 @@ function recommendSmartDecks(roster, options = {}) {
     finalPlans.push({ ...plan, planId, label });
   };
 
-  if (archetypeWinners.length > 0) {
+  if (byOutput) {
+    outputCandidates.sort(compareEvaluated);
+    for (const { plan } of outputCandidates) {
+      const idx = finalPlans.length;
+      const killTag = byKillTurn && plan.simulation.killTurn ? ` · ${plan.simulation.killTurn}T 击杀` : '';
+      const label = `参考 ${'ABC'[idx]} · ${plan.simulation.turnsCount}T 指数 ${plan.simulation.totalEstDamage.toLocaleString()}${killTag}（仅供参考）`;
+      pushUniquePlan(plan, `ref_${idx + 1}`, label);
+      if (finalPlans.length === 3) break;
+    }
+  } else if (archetypeWinners.length > 0) {
     const top1 = archetypeWinners[0];
     pushUniquePlan(top1.best.plan, 'ref_1', `参考方案 A · ${ATTR_NAMES[top1.attr]}${dmgTag(top1.dmg)}（仅供参考）`);
     if (opts.targetAttr === 0 || opts.damageType === 0) {
@@ -2599,7 +2848,9 @@ function recommendSmartDecks(roster, options = {}) {
     }
   }
 
+  if (!finalPlans.length) throw new Error('没有符合限制且排轴可执行的候选队伍，请检查筛选条件和手动指令');
   return {
+    rankBy: byKillTurn ? 'killTurn' : (byOutput ? 'output' : 'scene'),
     scene: opts.scene,
     sceneLabel: SCENE_CONFIGS[opts.scene].label,
     buildStyle: opts.buildStyle,
@@ -2614,12 +2865,15 @@ module.exports = {
   BUILD_STYLES,
   parseSingleSkill,
   parseSkillFeatures,
+  countMembersMatchingWeaponTypes,
+  summarizeWeaponSpecialties,
   computeGenerationMultiplier,
   profileCharacter,
   evaluateTeam,
   recommendSmartDecks,
   evaluateCustomDeck,
   simulateBossBattle,
+  optimizeTurnPlan,
   compareDraftMetrics,
   suggestSpeedFixes,
 };

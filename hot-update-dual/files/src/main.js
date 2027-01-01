@@ -30,6 +30,7 @@ const {
   recommendSmartDecks,
   evaluateCustomDeck,
   simulateBossBattle,
+  optimizeTurnPlan,
   compareDraftMetrics,
   suggestSpeedFixes,
 } = require('./smart-deck-engine');
@@ -103,6 +104,7 @@ const IPC_PAGE_ALLOWLIST = {
     'smart-deck:compare-draft',
     'smart-deck:suggest-speed',
     'smart-deck:simulate-boss',
+    'smart-deck:optimize-turns',
     'smart-deck:apply-plan',
     'wiki:get-icon',
   ]),
@@ -4616,6 +4618,7 @@ function recordRecovery(slotId, event, attempt) {
 }
 
 async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = {}) {
+  stageName = formatStageNameForDisplay(slotId, stageName);
   const rs = slots[slotId].runningState;
   if (rs.stopping) return { outcome: 'stopped' };
   const startedAt = Date.now();
@@ -5371,7 +5374,8 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       if (step.action !== 'battle_started') throw new Error('未识别的 RAID 操作结果');
       // A requested event can fall back to regular RAID, or resume a different category.
       if (typeof step.isEventRaid === 'boolean') lastBattleCategory = step.isEventRaid ? 'event' : 'regular';
-      phase = '战斗监控 · ' + step.stageName;
+      const displayStageName = formatStageNameForDisplay(slotId, step.stageName);
+      phase = '战斗监控 · ' + displayStageName;
       emptyWaitStreak = 0;
 
       if (step.isHost && step.room) {
@@ -5384,13 +5388,13 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
       addLog(
         step.relayHit ? 'success' : 'info',
-        `${step.relayHit ? '🤝 ' : '🔥 '}[${battlesDone + 1}/${maxBattles}] 进入「${step.stageName}」${step.deckNote ? `（${step.deckNote}）` : ''}`,
+        `${step.relayHit ? '🤝 ' : '🔥 '}[${battlesDone + 1}/${maxBattles}] 进入「${displayStageName}」${step.deckNote ? `（${step.deckNote}）` : ''}`,
         slotId
       );
 
       let battleOutcome;
       try {
-        battleOutcome = await waitForActiveBattle(slotId, step.stageName, 'RAID', {
+        battleOutcome = await waitForActiveBattle(slotId, displayStageName, 'RAID', {
           raidPollId: ++raidPollSequence,
           room: step.room,
           runDeadline: maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : null,
@@ -5427,24 +5431,24 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         if (maxConsecutiveLosses > 0) break;
       } else if (battleOutcome.outcome === 'suspended_wipe') {
         consecutiveLosses++;
-        addLog('warn', `⚡「${step.stageName}」队伍全灭，已切至后台等待结算。`, slotId);
+        addLog('warn', `⚡「${displayStageName}」队伍全灭，已切至后台等待结算。`, slotId);
       } else if (battleOutcome.outcome === 'suspended_turn') {
         consecutiveLosses = 0;
         addLog(
           'success',
-          `⚡「${step.stageName}」已打满 ${opts.raidSwitchTurn} 回合（伤害 ${(battleOutcome.damage || 0).toLocaleString()}），已挂入后台切下一车！`,
+          `⚡「${displayStageName}」已打满 ${opts.raidSwitchTurn} 回合（伤害 ${(battleOutcome.damage || 0).toLocaleString()}），已挂入后台切下一车！`,
           slotId
         );
       } else if (battleOutcome.outcome === 'lose') {
         consecutiveLosses++;
-        addLog('warn', `「${step.stageName}」讨伐超时或失败`, slotId);
+        addLog('warn', `「${displayStageName}」讨伐超时或失败`, slotId);
       } else if (battleOutcome.outcome === 'win') {
         consecutiveLosses = 0;
-        addLog('success', `✅ 讨伐完成：「${step.stageName}」（进度 ${battlesDone}/${maxBattles}）`, slotId);
+        addLog('success', `✅ 讨伐完成：「${displayStageName}」（进度 ${battlesDone}/${maxBattles}）`, slotId);
       }
 
       await reconnect.bounded(() => pollSingleSlotState(slotId), 15000, slots[slotId].runAbort.signal, '同步 RAID 状态');
-      if (checkGemCircuitBreaker(slotId, gemSnap, `${catLabel}「${step.stageName}」`)) break;
+      if (checkGemCircuitBreaker(slotId, gemSnap, `${catLabel}「${displayStageName}」`)) break;
       gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
       pushState();
       await humanizedSleep(slotId, 500, 1200, 2500);
@@ -7366,7 +7370,7 @@ function launchFromPanel(kind) {
   return async (_event, slotId, origin, extra, expectedAccountKey) => {
     const target = normalizeSlotId(slotId);
     const idCheck = checkExpectedAccountMatch(target, expectedAccountKey);
-    if (!idCheck.ok) return idCheck;
+    if (!idCheck.ok) { pushState(); return idCheck; }
     const events = origin === 'events';
     const plan = buildLaunchPlan(kind, target);
     if (!events && plan.repeat && plan.mode === 'repeat_stage' && !(Number(plan.repeat.stage) > 0)) {
@@ -7375,19 +7379,33 @@ function launchFromPanel(kind) {
     if (!events && kind === 'push' && plan.mode === 'weapon_repeat') {
       return { ok: false, error: '武器碎片连战请前往「专武 / 武器碎片」页勾选具体角色后启动（通用推图入口不自动选角）' };
     }
-    if (target !== normalizeSlotId(config.activeSlot) || extra?.plan !== JSON.stringify(plan) ||
-        (!events && plan.potions.some(p => !p.limited) && extra.confirmed !== true)) {
-      return { ok: false, error: '账号或任务设置已变化，请重新确认' };
+    if (target !== normalizeSlotId(config.activeSlot)) {
+      pushState();
+      return { ok: false, error: '当前操控账号已切换，已刷新状态，请重新确认' };
+    }
+    if (!events && plan.potions.some(p => !p.limited) && extra?.confirmed !== true) {
+      pushState();
+      return { ok: false, error: '当前配置允许消耗常驻药水，已同步最新设置，请重新点击确认' };
+    }
+    if (extra?.plan !== JSON.stringify(plan)) {
+      pushState();
+      return { ok: false, stalePlan: true, error: '任务配置已同步为最新状态，请再点一次启动' };
     }
     const rs = slots[target].runningState;
-    if (rs.running || rs.stopping) return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
+    if (rs.running || rs.stopping) {
+      pushState();
+      return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
+    }
     let scope = null;
     if (events) {
       const event = slots[target].engine?.badges?.activeEvents?.find(e => Number(e.eventId) === extra.eventId);
       const settings = kind === 'raid' ? extra.eventRaid : extra.eventPush;
       const inRange = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
       if (!event || event.isScoreAttack || !inRange(extra.eventId, 1, Number.MAX_SAFE_INTEGER) ||
-          !inRange(settings?.apReserve, 0, 9999)) return { ok: false, error: '活动或 AP 预留无效，请刷新' };
+          !inRange(settings?.apReserve, 0, 9999)) {
+        pushState();
+        return { ok: false, error: '活动或 AP 预留无效，请刷新' };
+      }
       scope = { eventId: extra.eventId, apReserve: settings.apReserve };
       if (kind === 'raid') {
         const { mode, levels, source, help, max } = settings;
@@ -8353,6 +8371,27 @@ function translateRaidBossTitle(rawName, dict) {
   return s;
 }
 
+function formatStageNameForDisplay(slotId, rawStageName) {
+  const s = String(rawStageName || '').trim();
+  if (!s || getSlotRegion(slotId) !== 'jp') return s;
+  try {
+    const dict = getMergedExactDict();
+    const translateSegment = (seg) => {
+      const trimmed = String(seg || '').trim();
+      if (!trimmed) return trimmed;
+      const m = trimmed.match(/^((?:\[[^\]]+\]\s*)*)(.+?)((?:\s*[\[\(（【][^\]\)）】]+[\]\)）】])*)$/);
+      if (!m) return translateRaidBossTitle(trimmed, dict);
+      const head = m[1] || '';
+      const body = (m[2] || '').trim();
+      const tail = m[3] || '';
+      return `${head}${translateRaidBossTitle(body, dict)}${tail}`;
+    };
+    return s.split(/\s*·\s*/).map(translateSegment).join(' · ');
+  } catch {
+    return s;
+  }
+}
+
 ipcMain.handle('helper:reset-raid-report', (_event, slotId, includeReconnects = false) => {
   const target = normalizeSlotId(slotId);
   const ctx = slots[target];
@@ -9118,6 +9157,14 @@ ipcMain.handle('smart-deck:simulate-boss', async (_event, plan, bossConfig) => {
     return { ok: true, simulation };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('smart-deck:optimize-turns', (_event, plan, bossConfig) => {
+  try {
+    return { ok: true, result: optimizeTurnPlan(plan, bossConfig || {}) };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
   }
 });
 

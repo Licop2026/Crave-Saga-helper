@@ -940,7 +940,14 @@ button:disabled {
   font-weight: 600;
 }
 
+.sub-tab-body .plan-grid-table { table-layout: fixed; }
+.plan-note { color: var(--muted); font-size: 11px; margin-top: 4px; }
+.plan-locked { background: var(--card-soft); }
+.plan-locked .plan-note { color: var(--accent); }
+.plan-conflict { background: var(--red-bg); }
+.plan-conflict .plan-note { color: var(--red); font-weight: 600; }
 .plan-grid-table select {
+  min-width: 0;
   width: 100%;
   font-size: 11.5px;
   padding: 3px 5px;

@@ -11400,6 +11400,13 @@
       const attackRange = Number(safeCall(mm, 'getNature', 1) || 1);
       const level = Number(safeCall(ud, 'getLevel', 1));
       const exceedLimit = Number(safeCall(ud, 'getExceedLimit', 0));
+      const awakeLevel = Number(
+        safeCall(ud, 'getAwakeCount', 0) ||
+        safeCall(ud, 'getAwakeLevel', 0) ||
+        safeCall(ud, 'getAwakenCount', 0) ||
+        safeCall(ud, 'getRank', 0) ||
+        0
+      );
       const maxExceedLimit = CharacterMasterUtils && CharacterMasterUtils.getMaxExceedLimit ? Number(CharacterMasterUtils.getMaxExceedLimit(cid) || 4) : 4;
       const maxLevel = Number(safeCall(c, 'getMaxLevel', 0) || (rarity >= 4 ? 80 : 60));
       const fromTs = parseFromTs(mm);
@@ -11419,11 +11426,15 @@
       } catch {}
 
       const skills = [];
-      const pushSk = (kindLabel, obj) => {
+      const pushSk = (kindLabel, obj, skillLevel = 0) => {
         if (!obj || (!obj.name && !obj.description)) return;
-        if (!skills.some((s) => s.name === obj.name && s.description === obj.description)) {
-          skills.push({ kind: kindLabel, name: obj.name || '', description: obj.description || '', ct: Number(obj.ct || 0) });
+        const lv = Number(skillLevel || obj.skillLevel || 0);
+        const existing = skills.find((s) => s.name === obj.name && s.description === obj.description);
+        if (existing) {
+          if (lv > Number(existing.skillLevel || 0)) existing.skillLevel = lv;
+          return;
         }
+        skills.push({ kind: kindLabel, name: obj.name || '', description: obj.description || '', ct: Number(obj.ct || 0), skillLevel: lv });
       };
 
       // 神绊必杀
@@ -11440,13 +11451,20 @@
           pushSk('主动技', resolveAbilityOrSkill(safeCall(sg, 'getSkillId', 0) || safeCall(sg, 'getAbilityId', 0), attackRange));
         }
       }
-      // 运行时模型上的主动/被动技能
+      // 运行时模型上的主动/被动技能（顺带采集实际技能等级）
       try {
         for (const prop of ['abilityModels', 'activeAbilityModels', 'skillModels']) {
           if (Array.isArray(c[prop])) {
             for (const am of c[prop]) {
               const aid = Number(safeCall(am, 'getAbilityId', 0) || safeCall(am && am.mainMaster, 'getAbilityId', 0) || safeCall(am, 'getSkillId', 0) || 0);
-              if (aid) pushSk('主动技', resolveAbilityOrSkill(aid, attackRange));
+              const slv = Number(
+                safeCall(am, 'getLevel', 0) ||
+                safeCall(am, 'getSkillLevel', 0) ||
+                safeCall(am, 'getAbilityLevel', 0) ||
+                safeCall(am && am.userData, 'getLevel', 0) ||
+                0
+              );
+              if (aid) pushSk('主动技', resolveAbilityOrSkill(aid, attackRange), slv);
             }
           }
         }
@@ -11454,7 +11472,8 @@
           for (const pm of c.passiveModels) {
             const pname = safeCall(pm, 'getName', '') || (pm.mainMaster && safeCall(pm.mainMaster, 'getName', ''));
             const pdesc = safeCall(pm, 'getDescription', '') || (pm.effectMaster && safeCall(pm.effectMaster, 'getDescription', ''));
-            if (pname || pdesc) pushSk('被动', { name: pname, description: fmtDesc(pdesc, pm.effectMaster, attackRange), ct: 0 });
+            const plv = Number(safeCall(pm, 'getLevel', 0) || safeCall(pm && pm.userData, 'getLevel', 0) || 0);
+            if (pname || pdesc) pushSk('被动', { name: pname, description: fmtDesc(pdesc, pm.effectMaster, attackRange), ct: 0 }, plv);
           }
         }
       } catch {}
@@ -11473,6 +11492,7 @@
         maxLevel,
         exceedLimit,
         maxExceedLimit,
+        awakeLevel,
         fromTs,
         isLimited: limitedTier === 'fes' || limitedTier === 'seasonal' || limitedTier === 'limited',
         limitedTier,
@@ -11667,6 +11687,24 @@
       })
       .filter(Boolean);
     const currentDeck = allDecks.find((d) => d && d.deckId === reqDeckId) || allDecks[0] || null;
+    const equippedCds = new Set();
+    for (const d of allDecks) {
+      for (const list of Object.values(d.equipmentsByCharId || {})) {
+        for (const cd of list || []) equippedCds.add(String(cd));
+      }
+    }
+    // 优先保留已装备、带主动/被动技能、高稀有度或已培养的武器，避免低面板辅助武器被截断丢弃
+    equipments.sort((a, b) => {
+      const aEq = equippedCds.has(String(a.equipmentCd)) ? 1 : 0;
+      const bEq = equippedCds.has(String(b.equipmentCd)) ? 1 : 0;
+      if (bEq !== aEq) return bEq - aEq;
+      const aSk = a.skills && a.skills.length > 0 ? 1 : 0;
+      const bSk = b.skills && b.skills.length > 0 ? 1 : 0;
+      if (bSk !== aSk) return bSk - aSk;
+      return b.rarity - a.rarity || b.evolutionCount - a.evolutionCount || b.level - a.level || b.stats.total - a.stats.total;
+    });
+    const MAX_EQUIPMENTS = 2000;
+    const finalEquipments = equipments.length > MAX_EQUIPMENTS ? equipments.slice(0, MAX_EQUIPMENTS) : equipments;
 
     return {
       accountIdentity: getAccountIdentity(),
@@ -11678,7 +11716,9 @@
       currentDeck,
       characters,
       summons,
-      equipments: equipments.slice(0, 450),
+      equipments: finalEquipments,
+      totalEquipmentCount: equipments.length,
+      equipmentsTruncated: finalEquipments.length < equipments.length,
     };
   }
 
@@ -12985,6 +13025,7 @@
 
       // Solo Score Attack Orders
       let orders = [];
+      let ordersStatus = isSoloV2 ? 'unknown' : 'not_applicable';
       if (isSoloV2 && svc && typeof svc.getOrder === 'function') {
         try {
           const orderRes = await withTimeout(
@@ -13003,7 +13044,7 @@
             }
             return true;
           });
-          orders = allOrderGroups.slice(0, 40).map((og) => {
+          orders = allOrderGroups.map((og) => {
             const uid = og.getOrderUniqueId ? og.getOrderUniqueId() : 0;
             const effId = og.getOrderEffectId ? og.getOrderEffectId() : 0;
             const om = SoloUtils && SoloUtils.getOrderMaster ? SoloUtils.getOrderMaster(effId) : null;
@@ -13014,7 +13055,10 @@
               selected: selectedSet.has(uid),
             };
           });
-        } catch {}
+          ordersStatus = 'loaded';
+        } catch {
+          ordersStatus = 'unknown';
+        }
       }
 
       results.push({
@@ -13030,6 +13074,8 @@
         remainDailyCount,
         stages: stages.filter((s) => s.inSession),
         orders,
+        ordersStatus,
+        ordersTotal: orders.length,
       });
     }
 
