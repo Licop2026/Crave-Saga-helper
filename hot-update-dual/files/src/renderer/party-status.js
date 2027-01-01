@@ -56,7 +56,7 @@ function loadAvatar(imgEl, url) {
 function syncDeckOptions(decks) {
   const sel = $('deck-select');
   const rows = [
-    ['0', '自动跟随（战斗中实时 / 主力队）'],
+    ['0', '自动跟随（战斗中实时 / 当前编队）'],
     ...(decks || []).map((d) => [
       String(d.id),
       `G${d.group} · #${d.id} · ${d.name}${d.isDefault ? '（主力）' : ''}`,
@@ -107,7 +107,9 @@ function renderStatus(res) {
   // Render speed order strip
   const order = Array.isArray(res.speedOrder) ? res.speedOrder : [];
   speedBar.hidden = order.length === 0;
-  $('speed-note').textContent = res.source === 'battle' ? '战斗实时数值' : '含武器+词条+被动面板';
+  $('speed-note').textContent = res.source === 'battle'
+    ? '战斗实时数值（含全被动）'
+    : '编队静态面板（条件/自私被动请进战斗或练习赛刷新）';
   const orderNodes = [];
   order.forEach((item, idx) => {
     if (idx > 0) {

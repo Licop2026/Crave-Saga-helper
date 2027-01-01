@@ -707,6 +707,8 @@
               <option value="50">50 场</option>
               <option value="100">100 场</option>
               <option value="200">200 场</option>
+              <option value="300">300 场</option>
+              <option value="500">500 场</option>
             </select>
           </div>
           <div class="field-row">
@@ -1235,7 +1237,13 @@
               <div class="card-title">队伍属性与行动排速</div>
               <button type="button" class="mini-btn gold" id="btn-party-refresh">刷新排速</button>
             </div>
-            <div id="party-status-box" class="list-box" style="max-height:220px;">
+            <div class="field-row" style="margin-bottom:6px;">
+              <span class="field-label">查看编队</span>
+              <select id="sel-party-deck">
+                <option value="0">自动（战斗中实时 / 当前编队）</option>
+              </select>
+            </div>
+            <div id="party-status-box" class="list-box" style="max-height:240px;">
               <div class="empty-hint">点击「刷新排速」查看所选编队全员 ATK / MATK / SPD 与行动顺位</div>
             </div>
           </div>
@@ -1964,15 +1972,41 @@
       }
     }
 
+    function syncPartyDeckSelect(decks) {
+      const sel = $('sel-party-deck');
+      if (!sel || !Array.isArray(decks)) return;
+      const curVal = sel.value || '0';
+      const opts = [
+        '<option value="0">自动（战斗中实时 / 当前编队）</option>',
+        ...decks.map((d) => {
+          const grp = Number(d.group) || 1;
+          const label = `G${grp} · #${d.id} · ${d.name || ('编队 ' + d.id)}${d.isDefault ? '（主力）' : ''}`;
+          return `<option value="${escHtml(d.id)}">${escHtml(label)}</option>`;
+        }),
+      ];
+      const sig = opts.join('');
+      if (sel.dataset.sig !== sig) {
+        sel.innerHTML = sig;
+        sel.dataset.sig = sig;
+      }
+      if ([...sel.options].some((o) => o.value === curVal)) sel.value = curVal;
+      else sel.value = '0';
+    }
+
     function renderPartyStatus(st) {
       const box = $('party-status-box');
       if (!box) return;
+      if (st && Array.isArray(st.availableDecks)) syncPartyDeckSelect(st.availableDecks);
       if (!st || !st.ok || !Array.isArray(st.members) || !st.members.length) {
         box.innerHTML = `<div class="empty-hint">${escHtml((st && st.error) || '暂无队伍属性数据')}</div>`;
         return;
       }
+      const isBattle = st.source === 'battle';
+      const sourceNote = isBattle
+        ? '战斗中实时（含全被动/开场Buff）'
+        : '编队静态（条件/自私被动请进战斗或练习赛刷新查看实时值）';
       const ordered = st.members.slice().sort((a, b) => safeNum(a.speedRank, 99) - safeNum(b.speedRank, 99));
-      box.innerHTML = `<div style="font-size:11px;color:var(--gold);padding:3px 6px 6px;border-bottom:1px solid var(--border);">当前编队：${escHtml(st.deckName || st.sourceLabel || '')}（按速度 SPD 降序）</div>` +
+      box.innerHTML = `<div style="font-size:11px;color:var(--gold);padding:3px 6px 6px;border-bottom:1px solid var(--border);">当前：${escHtml(st.sourceLabel || st.deckName || '')}（按 SPD 降序）<div style="font-size:10px;color:var(--muted);margin-top:2px;">${escHtml(sourceNote)}</div></div>` +
         ordered
           .map((m) => {
             const s = m.stats || {};
@@ -2966,10 +3000,13 @@
       renderDeckSnapshots();
       showToast('success', '已清空当前账号的本地编队快照');
     });
-    $('btn-party-refresh').addEventListener('click', () => {
-      const target = resolveConcreteDeckTarget();
-      sendCommand('scanPartyStatus', { deckId: target.deckId });
-    });
+    const refreshPartyStatus = () => {
+      const sel = $('sel-party-deck');
+      const deckId = sel ? Number(sel.value) || 0 : 0;
+      sendCommand('scanPartyStatus', { deckId });
+    };
+    $('btn-party-refresh').addEventListener('click', refreshPartyStatus);
+    if ($('sel-party-deck')) $('sel-party-deck').addEventListener('change', refreshPartyStatus);
 
     // Schedule & Teleports
     $('btn-scan-schedule').addEventListener('click', () => sendCommand('scanSchedule'));

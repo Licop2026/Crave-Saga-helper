@@ -1,16 +1,16 @@
 {
   "region": "dual",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2027-01-01T02:45:58.942Z",
+  "publishedAt": "2027-01-01T12:34:59.414Z",
   "notes": [
-    "日服 RAID/战斗进度条与执行日志接入离线词典自动汉化（如「極・スサノリ降臨！」显示为「极・须左之里降临！」）",
-    "加强 RAID/推图启动配置同步防报错：跨日或配置变更时自动刷新状态并安全重试，避免必须重启才能启动"
+    "RAID 挂机场数上限放宽至 500 场（下限保持 1 防无限挂机）",
+    "队伍排速自动跟随游戏当前查看的编队，并明确标注编队静态面板与战斗实时数值差异"
   ],
   "files": {
     "package.json": {
-      "sha256": "97fe10fde7d994e585d8bed13d70abf004072446f9b85d1ae9f1840d94a5e8be",
+      "sha256": "e5328eb5626f9ee2c4feabbed92f60e7a99f8b1154411c3747b864baf717c72a",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -26,8 +26,8 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "962470a7b9fed5daaf2d9595af629dd9caea78ab622ae9c8082f382d6978bbc8",
-      "size": 895687
+      "sha256": "b633dd910ed3e4dd2e24b1ad2a1fef5c7064d040db85f0f7c69e88708bdae175",
+      "size": 897668
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
@@ -38,7 +38,7 @@
       "size": 22019
     },
     "src/main.js": {
-      "sha256": "43250a760d42855ac98500315526b128cbc44d85b0cb165400c862bf708d1478",
+      "sha256": "952377c8f5b867183a67d3807a8167449b6ae3b32fe43a7717e86578be0e3fac",
       "size": 400255
     },
     "src/official-jp-zh-bundled.json": {
@@ -58,11 +58,11 @@
       "size": 6517
     },
     "src/renderer/app.js": {
-      "sha256": "aa192c78284986496e9e5be4a054c93f31af9fb3c49e02ba1b2bfdc0c2187477",
+      "sha256": "d693f5cbee6dc92728eab2ff802a53be0d21621bf02e4ea1bfb870fe55aa702d",
       "size": 231093
     },
     "src/renderer/index.html": {
-      "sha256": "92e808b0e13063bc8f4c1cc61790a423010c6a8cd59b017e00574ca4e163ed21",
+      "sha256": "3a94a8fd1f8dd511cbdfbb14fec81abcd97c78df4c5642f4f6f358f8080d9fe3",
       "size": 133641
     },
     "src/renderer/logs.html": {
@@ -78,8 +78,8 @@
       "size": 8920
     },
     "src/renderer/party-status.js": {
-      "sha256": "5cd9ca6e864c1d4e3145f4230ae0af7ca0d3e34dcb9645266f4e64016412f5fc",
-      "size": 11043
+      "sha256": "2f1b55eea2bf0dafd56c06d33fee002fa60154b1724d2f43164c91a98c465136",
+      "size": 11116
     },
     "src/renderer/smart-deck.css": {
       "sha256": "9397f56c579785b335329b428694762aa1e3a00f0c897789363f2bf8d94d6f93",

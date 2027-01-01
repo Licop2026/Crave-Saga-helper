@@ -1449,7 +1449,7 @@ function sanitizeSlotOptions(rawOpts) {
     trainingLimit: [1, 20],
     apReserve: [0, 900],
     pushMaxStages: [1, 100],
-    raidMaxBattles: [1, 200],
+    raidMaxBattles: [1, 500],
     miningLimit: [1, 200],
     ringBatchSize: [1, 999],
     ringMaxDraws: [1, 9999],
@@ -5070,7 +5070,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       : 0;
   const scopedMaxBattles =
     fromEventHub && extra && Number.isFinite(Number(extra.maxBattles)) && Number(extra.maxBattles) > 0
-      ? Math.max(1, Math.min(200, Math.floor(Number(extra.maxBattles))))
+      ? Math.max(1, Math.min(500, Math.floor(Number(extra.maxBattles))))
       : null;
   const guardOverrides =
     extra && extra.autoGuardOverrides && typeof extra.autoGuardOverrides === 'object'
@@ -5107,7 +5107,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     ...eventOverrides,
     ...favoriteRaidOverrides,
   };
-  const maxBattles = Math.max(1, Math.min(200, Number(opts.raidMaxBattles) || 20));
+  const maxBattles = Math.max(1, Math.min(500, Number(opts.raidMaxBattles) || 20));
   const catLabel =
     opts.raidCategory === 'regular'
       ? '常驻 RAID'
@@ -7411,7 +7411,7 @@ function launchFromPanel(kind) {
         const { mode, levels, source, help, max } = settings;
         if (!event.isRaidEvent || !['host', 'both', 'rescue'].includes(mode) ||
             !['all', 'guild', 'friend'].includes(source) || typeof help !== 'boolean' ||
-            !inRange(max, 1, 200) || !Array.isArray(levels) || !levels.length ||
+            !inRange(max, 1, 500) || !Array.isArray(levels) || !levels.length ||
             !levels.every(d => event.raidLevels?.some(row => row.value === d))) {
           return { ok: false, error: '请重新选择当前活动开放的 RAID 难度和参战设置' };
         }

@@ -1314,7 +1314,7 @@
     const opts = {
       raidCategory: rawOpts.raidCategory || 'auto',
       raidMode: rawOpts.raidMode || 'rescue',
-      raidMaxBattles: Math.max(1, Math.min(200, Number(rawOpts.raidMaxBattles) || 20)),
+      raidMaxBattles: Math.max(1, Math.min(500, Number(rawOpts.raidMaxBattles) || 20)),
       raidDifficulties:
         Array.isArray(rawOpts.raidDifficulties) && rawOpts.raidDifficulties.length > 0
           ? rawOpts.raidDifficulties.map(Number)

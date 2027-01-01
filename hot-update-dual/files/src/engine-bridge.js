@@ -9099,9 +9099,54 @@
       }
     } catch {}
 
+    const tryReadCurrentDeckSceneDeckId = () => {
+      try {
+        if (typeof cc === 'undefined' || !cc.director || typeof cc.director.getScene !== 'function') return 0;
+        const validIds = new Set(availableDecks.map((d) => Number(d.id)));
+        if (!validIds.size) return 0;
+        const scene = cc.director.getScene();
+        if (!scene) return 0;
+        const queue = [scene];
+        let visited = 0;
+        const pickValid = (v) => {
+          const n = Number(v);
+          return Number.isSafeInteger(n) && validIds.has(n) ? n : 0;
+        };
+        while (queue.length > 0 && visited < 400) {
+          const node = queue.shift();
+          visited++;
+          if (!node || !node.activeInHierarchy) continue;
+          const comps = node._components || [];
+          for (const comp of comps) {
+            if (!comp) continue;
+            const cName = String((comp.constructor && comp.constructor.name) || comp.__classname__ || '');
+            if (!/Deck|Party|Formation/i.test(cName)) continue;
+            const direct =
+              pickValid(comp.currentDeckId) ||
+              pickValid(comp.selectedDeckId) ||
+              pickValid(comp._currentDeckId) ||
+              pickValid(comp._selectedDeckId) ||
+              pickValid(comp.deckId) ||
+              pickValid(comp._deckId) ||
+              pickValid(safeCall(comp, 'getCurrentDeckId', 0)) ||
+              pickValid(safeCall(comp, 'getDeckId', 0)) ||
+              pickValid(safeCall(comp.currentDeck || comp._currentDeck || comp.deckModel || comp._deckModel || comp.deck, 'getDeckId', 0));
+            if (direct > 0) return direct;
+          }
+          if (Array.isArray(node.children)) {
+            for (const ch of node.children) {
+              if (ch && ch.activeInHierarchy) queue.push(ch);
+            }
+          }
+        }
+      } catch {}
+      return 0;
+    };
+
     let source = 'deck';
     let sourceLabel = '编队面板';
-    let deckId = requestedDeckId || mainDeckId;
+    const activeSceneDeckId = !requestedDeckId ? tryReadCurrentDeckSceneDeckId() : 0;
+    let deckId = requestedDeckId || activeSceneDeckId || mainDeckId;
     let deckName = '';
     let members = null;
 

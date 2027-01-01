@@ -321,7 +321,7 @@ function changeEventRaid(e) {
   if (el.id === 'ev-raid-source') plan.source = el.value;
   if (el.id === 'ev-raid-help') plan.help = el.checked;
   if (el.id === 'ev-raid-max') {
-    plan.max = Math.max(1, Math.min(200, Math.floor(Number(el.value) || 1)));
+    plan.max = Math.max(1, Math.min(500, Math.floor(Number(el.value) || 1)));
     el.value = plan.max;
   }
   if (el.dataset.diff) {
@@ -4361,7 +4361,7 @@ const OPTION_PATCH_READERS = {
   'opt-raidMode': () => ({ raidMode: $('opt-raidMode').value }),
   'opt-raidRelayMode': () => ({ raidRelayMode: $('opt-raidRelayMode').value || 'off' }),
   'opt-raidRescueSource': () => ({ raidRescueSource: $('opt-raidRescueSource').value }),
-  'opt-raidMaxBattles': () => ({ raidMaxBattles: Math.max(1, Math.min(200, Number($('opt-raidMaxBattles').value) || 20)) }),
+  'opt-raidMaxBattles': () => ({ raidMaxBattles: Math.max(1, Math.min(500, Number($('opt-raidMaxBattles').value) || 20)) }),
   'opt-raidMaxDurationMin': () => ({ raidMaxDurationMin: Math.max(0, Math.min(720, Math.floor(Number($('opt-raidMaxDurationMin').value) || 0))) }),
   'opt-raidMaxConsecutiveLosses': () => ({ raidMaxConsecutiveLosses: Math.max(0, Math.min(50, Math.floor(Number($('opt-raidMaxConsecutiveLosses').value) || 0))) }),
   'opt-raidMaxEntryCount': () => ({ raidMaxEntryCount: Math.max(0, Math.min(50, Math.floor(Number($('opt-raidMaxEntryCount').value) || 0))) }),

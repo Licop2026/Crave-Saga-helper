@@ -1,27 +1,29 @@
 {
   "region": "dual-android",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2026-12-31T15:01:54.752Z",
+  "publishedAt": "2027-01-01T12:34:59.617Z",
   "notes": [
-    "新增「活动每日限次关 (免扫荡券直打)」推图目标，自动 FULL AUTO 打完需要体力的活动每日限次关，节省扫荡券"
+    "修复安卓端「队伍属性与行动排速」一直锁定第一队不刷新的问题，新增独立编队切换下拉框并支持自动跟随当前编队/战斗实时",
+    "RAID 挂机场数上限放宽至 500 场（新增 300/500 场选项）",
+    "明确标注编队静态面板与战斗实时数值（条件/自私被动可进战斗或练习赛刷新查看）"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "6c2819dc731bc438206972f262e4c6f3e4f5b5a9fab76a7c026d2d82cd7707a0",
-      "size": 893481
+      "sha256": "b633dd910ed3e4dd2e24b1ad2a1fef5c7064d040db85f0f7c69e88708bdae175",
+      "size": 897668
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "android-orchestrator.js": {
-      "sha256": "69dccca5e03471acdd51d85680a1879cc9b54228cceff991a1eb2b2dff6fc220",
+      "sha256": "e2c37dddea6b5a8e919b20b958c0556a652e593c0471fc57bc2fa7de8dc9e9e3",
       "size": 136226
     },
     "panel.html": {
-      "sha256": "e4438cc066e9f92b698f2d1ab58ff019a4456c378591bbfff35382852b19e96e",
-      "size": 201088
+      "sha256": "76cd4bb77f0cf0dc78d98baa07687cd9a74c86010df62fa1d803c2a390550f11",
+      "size": 202882
     }
   }
 }
