@@ -5853,7 +5853,7 @@
       maxLaps = Math.min(maxLaps, Math.max(0, stageMax - todayUsed));
     }
     if (safeCall(stageModel, 'isBattleLimit', false) && userQuestModel) {
-      const remBattle = safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel);
+      const remBattle = resolveStageBattleRemainCount(stageModel, null, stageMaster, userQuestModel, safeCall(stageMaster, 'getStageId', 0));
       if (remBattle !== null && Number.isFinite(Number(remBattle))) {
         maxLaps = Math.max(0, Math.min(maxLaps, Number(remBattle) - 1));
       }
@@ -6499,6 +6499,27 @@
     };
   }
 
+  function resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId) {
+    const pickInt = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
+    const fromBoost = pickInt(safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel));
+    if (fromBoost !== null) return fromBoost;
+    const fromQuest = stageId ? pickInt(safeCall(questModel, 'getStageRemainCount', null, stageId)) : null;
+    if (fromQuest !== null) return fromQuest;
+    const maxBattle = pickInt(safeCall(stageMaster, 'getMaxBattleCount', null));
+    if (maxBattle !== null && maxBattle > 0) {
+      if (!userQuestModel) return maxBattle;
+      const todayClear = pickInt(safeCall(userQuestModel, 'getTodayClearCount', null));
+      if (todayClear !== null) return Math.max(0, maxBattle - todayClear);
+      const todayBattle = pickInt(safeCall(userQuestModel, 'getTodayBattleCount', null));
+      if (todayBattle !== null) return Math.max(0, maxBattle - todayBattle);
+    }
+    return null;
+  }
+
   async function launchQuestStageBattle({
     core,
     service,
@@ -6605,7 +6626,7 @@
         return {action:'blocked', apPotionsUsed, potionItems, summary:'关卡、门票或体力已变化，未发起战斗'};
       }
       if (safeCall(stageModel, 'isBattleLimit', false)) {
-        const remBattle = safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel);
+        const remBattle = resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId);
         if (remBattle === null || !Number.isSafeInteger(Number(remBattle)) || Number(remBattle) <= 0) {
           return {
             action: 'blocked',
@@ -6731,7 +6752,7 @@
       }
       const liveBeforeSubmit = getCore();
       const remaining = safeCall(stageModel, 'isBattleLimit', false)
-        ? safeCall(stageModel, 'getBoostBattleRemainCount', null, userQuestModel) : laps + 1;
+        ? resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId) : laps + 1;
       if (!(Number(remaining) >= laps + 1) || liveBeforeSubmit.sceneMgr !== core.sceneMgr || liveBeforeSubmit.dao !== core.dao ||
           !(UserUtils.getUserBasicData().getCurrentStamina() >= totalApNeeded + apReserve) ||
           (stageMaster.getCostItemCount?.() > 0 && !(core.ItemUtils.getItemCountByTypeAndId(

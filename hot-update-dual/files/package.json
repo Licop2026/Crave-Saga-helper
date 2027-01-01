@@ -1,7 +1,7 @@
 {
   "name": "cravesaga-dual-helper",
   "productName": "神绊双服助手",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "《神绊的导师》日服 (DMM/FANZA) + 台服 (EROLABS) 双服同屏免校准桌面启动器 (macOS / Windows)",
   "main": "src/bootstrap.js",
   "private": true

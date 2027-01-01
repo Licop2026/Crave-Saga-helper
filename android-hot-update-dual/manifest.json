@@ -1,15 +1,15 @@
 {
   "region": "dual-android",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2027-01-01T14:51:23.125Z",
+  "publishedAt": "2027-01-01T15:14:47.899Z",
   "notes": [
-    "根治带自私型继战被动角色（如华利弗、艾舒尔、暗虎、暗船长等）在编队排速中 HP/ATK/MATK/SPD 异常偏低的问题（兼容游戏原生 BulkUpAbnormalState 在非战斗场景缺少 totalTurnCount 导致的被动计算中断）"
+    "修复台服推图/活动限次关（如 EVENT BOSS 剩余 3/3）误报「今日挑战次数已用完或无法核实」的问题（兼容台服客户端无 getBoostBattleRemainCount 方法，自动回退 getStageRemainCount 与 getMaxBattleCount）"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "0e2e8faca18cfcb63ff9481379baa89bc3240500b81e045fc16b90b7f80142d0",
-      "size": 898674
+      "sha256": "e486804a3b4c23ed777ef0b6a1781f1e186483ed9967226e33e1d938db9945b9",
+      "size": 899887
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
