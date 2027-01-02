@@ -101,7 +101,21 @@ function getPendingConsumptions(store, accountKey, region, nowMs = Date.now()) {
   const acc = store && store.accounts && store.accounts[accountKey];
   if (!acc || !acc.pendingOps || typeof acc.pendingOps !== 'object') return [];
   const todayKey = getServerResetDateKey(region, nowMs);
-  return Object.values(acc.pendingOps).filter((p) => p && (!p.date || p.date === todayKey));
+  const active = [];
+  for (const [opId, p] of Object.entries(acc.pendingOps)) {
+    if (!p || typeof p !== 'object') {
+      delete acc.pendingOps[opId];
+      continue;
+    }
+    if (p.date && String(p.date) < todayKey) {
+      delete acc.pendingOps[opId];
+      continue;
+    }
+    if (!p.date || p.date === todayKey) {
+      active.push(p);
+    }
+  }
+  return active;
 }
 
 function recordDailyConsumption(store, { accountKey, region, resource, amount, source = 'auto', note = '', nowMs = Date.now() }) {
@@ -278,10 +292,13 @@ function appendGachaRecord(store, accountKey, rawRecord) {
   const ts = Number(rawRecord.ts) || Date.now();
   const items = Array.isArray(rawRecord.items) ? rawRecord.items.map(sanitizeGachaItem).filter(Boolean) : [];
   const drawCount = Math.max(1, toNonNegInt(rawRecord.drawCount, items.length || 1));
+  const defaultDate = rawRecord.region
+    ? getServerResetDateKey(rawRecord.region, ts)
+    : new Date(ts).toISOString().slice(0, 10);
   const record = {
     id: String(rawRecord.id || `g_${ts}_${Math.random().toString(36).slice(2, 7)}`),
     ts,
-    date: String(rawRecord.date || new Date(ts).toISOString().slice(0, 10)),
+    date: String(rawRecord.date || defaultDate),
     gachaId: toNonNegInt(rawRecord.gachaId, 0),
     gachaName: String(rawRecord.gachaName || (rawRecord.gachaId ? `卡池 #${rawRecord.gachaId}` : '手动记录卡池')).slice(0, 100),
     drawCount,

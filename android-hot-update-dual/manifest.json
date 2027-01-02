@@ -1,27 +1,29 @@
 {
   "region": "dual-android",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "minAppVersion": "1.1.16",
-  "publishedAt": "2027-01-01T15:14:47.899Z",
+  "publishedAt": "2027-01-02T03:53:03.098Z",
   "notes": [
-    "修复台服推图/活动限次关（如 EVENT BOSS 剩余 3/3）误报「今日挑战次数已用完或无法核实」的问题（兼容台服客户端无 getBoostBattleRemainCount 方法，自动回退 getStageRemainCount 与 getMaxBattleCount）"
+    "全模块安全性与防资料不一致弹窗专项加固（安卓端+核心引擎）",
+    "同步核心引擎防误点弹窗/防错扣药水与扫荡券/编队写前校验与卖装保护",
+    "修复安卓编排器并发锁、每日账本持久化、RAID结算超时与面板XSS/配置校验"
   ],
   "files": {
     "engine-bridge.js": {
-      "sha256": "e486804a3b4c23ed777ef0b6a1781f1e186483ed9967226e33e1d938db9945b9",
-      "size": 899887
+      "sha256": "529f04fff365c6f30de1f6979197501e4481d98aca2d07a7cb2c96b93215d16b",
+      "size": 1043622
     },
     "i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "android-orchestrator.js": {
-      "sha256": "e2c37dddea6b5a8e919b20b958c0556a652e593c0471fc57bc2fa7de8dc9e9e3",
-      "size": 136226
+      "sha256": "93c1b95f998ce4b2cbf7470c20c81f11562984616db6b5e098313665f623e6e9",
+      "size": 161267
     },
     "panel.html": {
-      "sha256": "1087ac19246ada6a2b041df05ece677b8e90d7ac14aff96e821252877a245590",
-      "size": 202873
+      "sha256": "f02d1f973c8687553d993e65eee21394f4b3c14d3528fa96a0fac556f0ed5874",
+      "size": 213760
     }
   }
 }

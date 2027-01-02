@@ -39,6 +39,11 @@ let ringSelectedUnitId = 0;
 let ringSelectedSlotNum = 0;
 let ringAutoScannedKey = '';
 const ringAvatarCache = new Map();
+let evDailyBattlePending = false;
+let evDailyPending = false;
+let deckActionPending = false;
+let weaponRunPending = false;
+let favSkipPending = false;
 
 function loadRingAvatar(imgEl, fallbackEl, url) {
   if (!imgEl) return;
@@ -370,6 +375,15 @@ function setPrimaryBtnState(btnId, isRunning, text) {
 function formatNumber(n) {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return '--';
   return Number(n).toLocaleString('zh-CN');
+}
+
+function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function createLogLi(entry) {
@@ -968,8 +982,8 @@ function renderDualControls(state) {
     const resLine = p ? `AP ${p.ap}/${p.maxAp} · RP ${p.bp}/${p.maxBp}` : '等待进游戏';
     overviewCards.push(
       `<button type="button" class="mso-card" data-select-slot="${slotId}" data-active="${isSelected}" data-running="${Boolean(rs.running)}" title="点击切换到账号 ${slotId}">` +
-        `<div class="mso-top"><span class="slot-chip slot-${slotId}">${slotId}</span><span class="mso-name">${shortName}</span></div>` +
-        `<div class="mso-res">${resLine}</div>` +
+        `<div class="mso-top"><span class="slot-chip slot-${slotId}">${slotId}</span><span class="mso-name">${escHtml(shortName)}</span></div>` +
+        `<div class="mso-res">${escHtml(resLine)}</div>` +
         (badges.length ? `<div class="mso-pills">${badges.join('')}</div>` : '') +
       `</button>`
     );
@@ -1208,7 +1222,8 @@ function renderStoryMiningPanel(state) {
 
   const currentPlan = getSlotEventPlanState(activeSlotForEv, opts, state);
   $('btn-ev-boost-deck').disabled ||= !currentPlan.emptyDeck || currentPlan.building || !state.engine?.player?.accountFingerprint;
-  $('btn-ev-daily').disabled ||= currentPlan.building || !$('ev-sweep-deck').value;
+  $('btn-ev-daily').disabled ||= currentPlan.building || evDailyPending || !$('ev-sweep-deck').value;
+  if ($('btn-ev-daily-battle')) $('btn-ev-daily-battle').disabled ||= currentPlan.building || evDailyBattlePending;
   $('btn-ev-push').disabled ||= !$('ev-push-deck').value;
   if (currentPlan.action === 'push' && !$('ev-push-deck').value) $('events-plan-summary').textContent = '指定推图队已不可用，请重新选择。';
   if (currentPlan.action === 'daily' && !$('ev-sweep-deck').value) $('ev-boost-note').textContent = '正在核对指定扫荡队，若编队已清空，请重新选择。';
@@ -1322,14 +1337,17 @@ function renderRingAbilityList(overview, busy) {
     btn.addEventListener('click', async () => {
       if (!ringSelectedUnitId || !ringSelectedSlotNum) return;
       const ctx = captureActiveDeckTargetContext();
-      const unitObj = (overview.units || []).find((u) => Number(u.unitId) === Number(ringSelectedUnitId));
+      const targetUnitId = ringSelectedUnitId;
+      const targetSlotNum = ringSelectedSlotNum;
+      const unitObj = (overview.units || []).find((u) => Number(u.unitId) === Number(targetUnitId));
       const slotObj = unitObj && Array.isArray(unitObj.slots)
-        ? unitObj.slots.find((s) => Number(s.slotNum) === Number(ringSelectedSlotNum))
+        ? unitObj.slots.find((s) => Number(s.slotNum) === Number(targetSlotNum))
         : null;
-      const oldAbility = slotObj && slotObj.ringEffectId ? {
-        ringEffectId: slotObj.ringEffectId,
-        name: slotObj.abilityName || slotObj.name || '',
-        rank: slotObj.rank || 0,
+      const expectedSlotEffectId = Number((slotObj && (slotObj.effectId ?? slotObj.ringEffectId)) || 0);
+      const oldAbility = slotObj && expectedSlotEffectId > 0 ? {
+        ringEffectId: expectedSlotEffectId,
+        name: slotObj.effectName ?? slotObj.abilityName ?? slotObj.name ?? '',
+        rank: slotObj.effectRank ?? slotObj.rank ?? 0,
       } : null;
       let cmp = null;
       if (window.helperApi && typeof window.helperApi.compareRingAbilities === 'function') {
@@ -1344,8 +1362,8 @@ function renderRingAbilityList(overview, busy) {
       const ok = await openActionPreviewModal(
         'ringInstall',
         {
-          unitName: (unitObj && unitObj.name) || `单位 #${ringSelectedUnitId}`,
-          slotNum: ringSelectedSlotNum,
+          unitName: (unitObj && unitObj.name) || `单位 #${targetUnitId}`,
+          slotNum: targetSlotNum,
           oldText,
           newText,
           abilityCount: Number.isSafeInteger(ab.count) ? ab.count : undefined,
@@ -1361,9 +1379,11 @@ function renderRingAbilityList(overview, busy) {
         await window.helperApi.installRingAbility(
           {
             unitType: overview.unitType,
-            unitId: ringSelectedUnitId,
-            slotNum: ringSelectedSlotNum,
+            unitId: targetUnitId,
+            slotNum: targetSlotNum,
             ringEffectId: ab.ringEffectId,
+            expectedSlotEffectId,
+            allowOverwrite: Boolean(isOverwrite),
             expectedAccountKey: ctx.accountKey || undefined,
           },
           ctx.slotId
@@ -1690,7 +1710,7 @@ function renderDeckPanel(state) {
   renderDeckPreview(overview);
   renderDeckPresets(state);
 
-  const hasDeck = Boolean(canAct && deckBuilderSelectedId > 0);
+  const hasDeck = Boolean(canAct && !deckActionPending && deckBuilderSelectedId > 0);
   $('btn-scan-decks').disabled = !canAct;
   $('btn-deck-auto').disabled = !hasDeck;
   $('btn-deck-equips-only').disabled = !hasDeck;
@@ -1761,7 +1781,6 @@ function renderScoreAttackPanel(state) {
   const curStage = stageList.find((s) => s.stageId === saSelectedStageId) || null;
   const limitKnown = Boolean(curEv && (curEv.limitKnown === true || curEv.maxDailyCount > 0));
   const hasRemain = Boolean(curEv && limitKnown && curEv.remainDailyCount > 0);
-  const saOwner = (state.engine && state.engine.player && state.engine.player.accountFingerprint) || '';
   $('sa-remain-cnt').textContent = curEv
     ? limitKnown
       ? `${curEv.remainDailyCount} / ${curEv.maxDailyCount} 次`
@@ -1782,13 +1801,30 @@ function renderScoreAttackPanel(state) {
         chk.type = 'checkbox';
         chk.checked = Boolean(o.selected);
         chk.disabled = !canAct;
-        chk.addEventListener('change', () => {
-          window.helperApi.saToggleOrder({
-            owner: saOwner,
-            eventId: curEv.eventId,
-            orderUniqueId: o.orderUniqueId,
-            isSelected: chk.checked,
-          });
+        chk.addEventListener('change', async () => {
+          const ctx = captureActiveDeckTargetContext();
+          chk.disabled = true;
+          try {
+            const res = await window.helperApi.saToggleOrder(
+              {
+                owner: ctx.accountKey,
+                eventId: curEv.eventId,
+                orderUniqueId: o.orderUniqueId,
+                isSelected: chk.checked,
+              },
+              ctx.slotId
+            );
+            if (res && res.ok === false) {
+              chk.checked = !chk.checked;
+              showToast(res.error || '切换武斗会指令失败', 'warn');
+            }
+          } catch (err) {
+            chk.checked = !chk.checked;
+            showToast((err && err.message) || '切换武斗会指令失败', 'warn');
+          } finally {
+            chk.disabled = false;
+            if (latestState) renderScoreAttackPanel(latestState);
+          }
         });
         const nameEl = document.createElement('span');
         nameEl.className = 'ring-ability-name';
@@ -1813,6 +1849,8 @@ function renderScoreAttackPanel(state) {
     busy && state.runningState.mode === 'scoreAttack' ? '武斗会挑战中…' : '自动 FULL AUTO 出击'
   );
   $('btn-sa-skip').disabled = !(canAct && curEv && curStage && curStage.canSkip && hasRemain);
+  if ($('btn-sa-order-all')) $('btn-sa-order-all').disabled = !canAct;
+  if ($('btn-sa-order-clear')) $('btn-sa-order-clear').disabled = !canAct;
   $('wrap-sa-deck-id').hidden = $('sa-deck-strategy').value !== 'fixed';
 }
 
@@ -2210,6 +2248,8 @@ function renderState(state) {
   const activeEd = state.activeEdition || config.edition || 'tw_com';
   const activeReg = state.activeRegion || (activeEd.startsWith('jp') ? 'jp' : 'tw');
   const activeEdMeta = state.activeEditionMeta || { badgeText: activeReg === 'jp' ? '日服' : '台服', label: activeReg === 'jp' ? '日服' : '台服' };
+  const activeSlotRs = (state.slots && state.slots[activeSlot] && state.slots[activeSlot].runningState) || runningState;
+  const activeSlotLocked = Boolean(activeSlotRs && (activeSlotRs.running || activeSlotRs.stopping));
   if ($('active-edition-select')) {
     const visibleCount = Array.isArray(state.visibleSlots) && state.visibleSlots.length
       ? state.visibleSlots.length
@@ -2220,6 +2260,7 @@ function renderState(state) {
       $('active-edition-select').value = activeEd;
     }
     $('active-edition-select').dataset.region = activeReg;
+    $('active-edition-select').disabled = activeSlotLocked;
   }
   if ($('player-region-badge')) {
     $('player-region-badge').textContent = activeEdMeta.badgeText || (activeReg === 'jp' ? '日服' : '台服');
@@ -2228,9 +2269,18 @@ function renderState(state) {
   for (const sid of [1, 2, 3, 4]) {
     const sel = $(`pane-edition-${sid}`);
     const sInfo = state.slots && state.slots[sid];
-    if (sel && sInfo && sInfo.edition) {
-      if (sel.value !== sInfo.edition) sel.value = sInfo.edition;
-      sel.dataset.region = sInfo.region || (sInfo.edition.startsWith('jp') ? 'jp' : 'tw');
+    const sRs = sInfo && sInfo.runningState;
+    const sLocked = Boolean(sRs && (sRs.running || sRs.stopping));
+    if (sel) {
+      if (sInfo && sInfo.edition) {
+        if (sel.value !== sInfo.edition) sel.value = sInfo.edition;
+        sel.dataset.region = sInfo.region || (sInfo.edition.startsWith('jp') ? 'jp' : 'tw');
+      }
+      sel.disabled = sLocked;
+    }
+    if (sid >= 2) {
+      const closeBtn = $(`btn-close-slot${sid}`);
+      if (closeBtn) closeBtn.disabled = sLocked;
     }
   }
   if ($('cn-stats-hint') && state.i18nStats) {
@@ -2517,8 +2567,8 @@ function renderState(state) {
         : '指定已通关关卡（活动 / 武器碎片 / 主线）';
   }
   if ($('wrap-favorite-skip-ops')) $('wrap-favorite-skip-ops').hidden = pTarget !== 'favorite_repeat';
-  if ($('btn-skip-fav-selected')) $('btn-skip-fav-selected').disabled = busy || !opts.repeatStageId;
-  if ($('btn-skip-fav-all')) $('btn-skip-fav-all').disabled = busy;
+  if ($('btn-skip-fav-selected')) $('btn-skip-fav-selected').disabled = busy || favSkipPending || !opts.repeatStageId;
+  if ($('btn-skip-fav-all')) $('btn-skip-fav-all').disabled = busy || favSkipPending;
   $('wrap-pushDeckId').hidden = (opts.pushDeckStrategy || 'counter') !== 'fixed';
 
   // Sync RAID inputs
@@ -2881,19 +2931,30 @@ for (const btn of document.querySelectorAll('[data-slot-reload]')) {
   });
 }
 
-$('btn-close-slot2').addEventListener('click', () => {
-  window.helperApi.closeSlot(2);
-});
-if ($('btn-close-slot3')) {
-  $('btn-close-slot3').addEventListener('click', () => {
-    window.helperApi.closeSlot(3);
+function bindCloseSlotButton(sid) {
+  const closeBtn = $(`btn-close-slot${sid}`);
+  if (!closeBtn) return;
+  closeBtn.addEventListener('click', async () => {
+    const sRs = latestState?.slots?.[sid]?.runningState;
+    if (closeBtn.disabled || (sRs && (sRs.running || sRs.stopping))) {
+      showToast(`账号 ${sid} 正在运行或停止中，请等待任务结束再关闭`, 'warn');
+      return;
+    }
+    closeBtn.disabled = true;
+    try {
+      const res = await window.helperApi.closeSlot(sid);
+      if (res && res.ok === false && res.error) {
+        showToast(res.error, 'warn');
+      }
+    } finally {
+      const curRs = latestState?.slots?.[sid]?.runningState;
+      closeBtn.disabled = Boolean(curRs && (curRs.running || curRs.stopping));
+    }
   });
 }
-if ($('btn-close-slot4')) {
-  $('btn-close-slot4').addEventListener('click', () => {
-    window.helperApi.closeSlot(4);
-  });
-}
+bindCloseSlotButton(2);
+bindCloseSlotButton(3);
+bindCloseSlotButton(4);
 
 $('btn-proxy').addEventListener('click', () => {
   const drawer = $('proxy-drawer');
@@ -2933,9 +2994,10 @@ if ($('btn-test-mirrors')) {
         box.innerHTML = res.results
           .map((r) => {
             const isFastest = res.fastest && res.fastest.url === r.url;
-            const badge = r.ok ? `${r.latencyMs}ms` : (r.error || '超时');
+            const badge = r.ok ? `${escHtml(r.latencyMs)}ms` : escHtml(r.error || '超时');
             const cls = r.ok ? (isFastest ? 'mirror-chip fastest' : 'mirror-chip ok') : 'mirror-chip fail';
-            return `<button type="button" class="${cls}" data-pick-mirror="${r.url}" title="点击填入该镜像网址">${r.key === 'com' ? '主站' : r.key === 'cloud' ? '备用镜像' : '自定义'} · ${badge}${isFastest ? ' ★' : ''}</button>`;
+            const label = r.key === 'com' ? '主站' : r.key === 'cloud' ? '备用镜像' : '自定义';
+            return `<button type="button" class="${cls}" data-pick-mirror="${escHtml(r.url)}" title="点击填入该镜像网址">${label} · ${badge}${isFastest ? ' ★' : ''}</button>`;
           })
           .join('');
         for (const chip of box.querySelectorAll('[data-pick-mirror]')) {
@@ -3008,17 +3070,37 @@ if ($('btn-tw-diagnostics')) {
   });
 }
 // Dual-Server Edition switchers (Titlebar + Dual-Strip)
+async function applySlotEditionChange(sel, sid) {
+  const activeSlot = latestState ? getActiveSlotFromConfig(latestState.config) : 1;
+  const sRs = latestState?.slots?.[sid]?.runningState || (sid === activeSlot ? latestState?.runningState : null);
+  if (sRs && (sRs.running || sRs.stopping)) {
+    const curEd = latestState?.slots?.[sid]?.edition || (sid === activeSlot ? latestState?.activeEdition : '');
+    if (curEd) sel.value = curEd;
+    showToast(`账号 ${sid} 正在运行或停止中，请先停止后再切换区服`, 'warn');
+    return;
+  }
+  sel.disabled = true;
+  try {
+    const res = await window.helperApi.setSlotEdition(sid, sel.value);
+    if (res && res.ok === false && res.error) {
+      showToast(res.error, 'warn');
+    }
+  } finally {
+    const curRs = latestState?.slots?.[sid]?.runningState || (sid === activeSlot ? latestState?.runningState : null);
+    sel.disabled = Boolean(curRs && (curRs.running || curRs.stopping));
+  }
+}
 if ($('active-edition-select')) {
   $('active-edition-select').addEventListener('change', async () => {
-    const ed = $('active-edition-select').value;
+    const sel = $('active-edition-select');
     const activeSlot = latestState ? getActiveSlotFromConfig(latestState.config) : 1;
-    await window.helperApi.setSlotEdition(activeSlot, ed);
+    await applySlotEditionChange(sel, activeSlot);
   });
 }
 for (const sel of document.querySelectorAll('.pane-edition-select[data-slot-edition]')) {
   sel.addEventListener('change', async () => {
     const sid = Number(sel.dataset.slotEdition) || 1;
-    await window.helperApi.setSlotEdition(sid, sel.value);
+    await applySlotEditionChange(sel, sid);
   });
 }
 
@@ -3209,7 +3291,9 @@ $('btn-run-raid-relay')?.addEventListener('click', async () => {
   }
 });
 $('btn-ev-push')?.addEventListener('click', () => launchTask('push', true));
-$('btn-ev-daily-battle')?.addEventListener('click', () => {
+$('btn-ev-daily-battle')?.addEventListener('click', async () => {
+  const btn = $('btn-ev-daily-battle');
+  if (evDailyBattlePending || launchPending || latestState?.runningState?.running || btn?.disabled) return;
   const slot = latestState?.config?.activeSlot;
   if (!slot) return;
   const activeEvs = latestState?.engine?.badges?.activeEvents || [];
@@ -3221,8 +3305,8 @@ $('btn-ev-daily-battle')?.addEventListener('click', () => {
   const plan = latestState?.launchPlans?.push;
   if (!plan) return showToast('启动配置尚未同步，请稍后重试', 'warn');
   const sweepDeck = Number(planSt?.sweepDeck) || 0;
-  const invokeDailyBattle = (planObj) => window.helperApi.runQuestPush(
-    slot,
+  const invokeDailyBattle = (planObj, targetSlot = ctx.slotId, targetKey = ctx.accountKey) => window.helperApi.runQuestPush(
+    targetSlot,
     'events',
     {
       plan: JSON.stringify(planObj),
@@ -3236,17 +3320,38 @@ $('btn-ev-daily-battle')?.addEventListener('click', () => {
         eventDailyBattle: true,
       },
     },
-    ctx.accountKey || undefined
+    targetKey || undefined
   );
-  invokeDailyBattle(plan).then(async (res) => {
+  evDailyBattlePending = true;
+  if (btn) btn.disabled = true;
+  try {
+    let res = await invokeDailyBattle(plan);
     if (res?.stalePlan) {
       await new Promise((r) => setTimeout(r, 80));
       const freshPlan = latestState?.launchPlans?.push;
-      if (freshPlan) res = await invokeDailyBattle(freshPlan);
+      const freshNow = captureActiveDeckTargetContext();
+      const freshEventId = Number(mapObj[freshNow.slotId]) || (latestState?.engine?.badges?.activeEvents?.[0] ? Number(latestState.engine.badges.activeEvents[0].eventId) || 0 : 0);
+      if (freshPlan &&
+          !latestState?.runningState?.running &&
+          freshNow.slotId === ctx.slotId &&
+          freshNow.accountKey === ctx.accountKey &&
+          freshNow.edition === ctx.edition &&
+          freshEventId === eventId) {
+        res = await invokeDailyBattle(freshPlan, freshNow.slotId, freshNow.accountKey);
+      } else {
+        showToast('账号、区服或活动状态已变化，请重新启动', 'warn');
+        return;
+      }
     }
     if (res && res.ok === false) showToast(res.error || '活动限次关直打未启动', 'warn');
     else if (res && res.ok) showToast('已启动活动每日限次关直打（免扫荡券）', 'success');
-  });
+  } catch (err) {
+    showToast(`活动限次关直打失败：${(err && err.message) || err}`, 'warn');
+  } finally {
+    evDailyBattlePending = false;
+    if (btn) btn.disabled = false;
+    if (latestState) renderStoryMiningPanel(latestState);
+  }
 });
 $('btn-ev-raid')?.addEventListener('click', () => launchTask('raid', true));
 $('btn-run-mining').addEventListener('click', () => {
@@ -3401,6 +3506,23 @@ for (const btnId of ['btn-open-smart-deck', 'btn-top-smart-deck']) {
   }
 }
 
+async function runGuardedDeckAction(btn, errorTitle, actionFn, onSuccess) {
+  if (!btn || btn.disabled || deckActionPending || latestState?.runningState?.running) return;
+  deckActionPending = true;
+  btn.disabled = true;
+  try {
+    const res = await actionFn();
+    if (res && res.ok && typeof onSuccess === 'function') onSuccess(res);
+    else handleDeckIpcResult(errorTitle, res);
+  } catch (err) {
+    showDeckErrorInUi(errorTitle, err && err.message ? err.message : String(err));
+  } finally {
+    deckActionPending = false;
+    btn.disabled = false;
+    if (latestState) renderDeckPanel(latestState);
+  }
+}
+
 $('btn-deck-auto').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
@@ -3412,8 +3534,8 @@ $('btn-deck-auto').addEventListener('click', () => {
   const excludeCharacterPositions = [...document.querySelectorAll('#deck-lock-char-group .pill-toggle')]
     .filter((b) => b.dataset.on === 'true')
     .map((b) => Number(b.dataset.pos));
-  window.helperApi
-    .deckAutoOrganize(
+  void runGuardedDeckAction($('btn-deck-auto'), '智能配队已中止', () =>
+    window.helperApi.deckAutoOrganize(
       {
         deckId: ctx.deckId,
         unitTypes,
@@ -3425,8 +3547,7 @@ $('btn-deck-auto').addEventListener('click', () => {
       },
       ctx.slotId
     )
-    .then((res) => handleDeckIpcResult('智能配队已中止', res))
-    .catch((err) => showDeckErrorInUi('智能配队已中止', err && err.message ? err.message : String(err)));
+  );
 });
 
 async function runDeckUpgradeForge(autoOrganizeFirst) {
@@ -3509,8 +3630,8 @@ if ($('btn-deck-organize-upgrade')) {
 $('btn-deck-equips-only').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
-  window.helperApi
-    .deckOrganizeEquips(
+  void runGuardedDeckAction($('btn-deck-equips-only'), '重配武器已中止', () =>
+    window.helperApi.deckOrganizeEquips(
       {
         deckId: ctx.deckId,
         expectedRegion: ctx.region,
@@ -3518,8 +3639,7 @@ $('btn-deck-equips-only').addEventListener('click', () => {
       },
       ctx.slotId
     )
-    .then((res) => handleDeckIpcResult('重配武器已中止', res))
-    .catch((err) => showDeckErrorInUi('重配武器已中止', err && err.message ? err.message : String(err)));
+  );
 });
 
 $('btn-deck-six-attrs').addEventListener('click', async () => {
@@ -3637,20 +3757,30 @@ $('btn-deck-rename').addEventListener('click', () => {
   const name = ($('deck-rename-input').value || '').trim();
   if (!deckBuilderSelectedId || !name) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
-  window.helperApi
-    .deckRename({ deckId: ctx.deckId, name }, ctx.slotId)
-    .then((res) => {
-      if (res && res.ok) $('deck-rename-input').value = '';
-      else handleDeckIpcResult('重命名编队失败', res);
-    })
-    .catch((err) => showDeckErrorInUi('重命名编队失败', err && err.message ? err.message : String(err)));
+  void runGuardedDeckAction(
+    $('btn-deck-rename'),
+    '重命名编队失败',
+    () =>
+      window.helperApi.deckRename(
+        {
+          deckId: ctx.deckId,
+          name,
+          expectedRegion: ctx.region,
+          expectedAccountKey: ctx.accountKey,
+        },
+        ctx.slotId
+      ),
+    () => {
+      $('deck-rename-input').value = '';
+    }
+  );
 });
 
 $('btn-deck-clear-equips').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
-  window.helperApi
-    .deckClear(
+  void runGuardedDeckAction($('btn-deck-clear-equips'), '卸下武器已中止', () =>
+    window.helperApi.deckClear(
       {
         deckId: ctx.deckId,
         releaseType: 2,
@@ -3659,12 +3789,11 @@ $('btn-deck-clear-equips').addEventListener('click', () => {
       },
       ctx.slotId
     )
-    .then((res) => handleDeckIpcResult('卸下武器已中止', res))
-    .catch((err) => showDeckErrorInUi('卸下武器已中止', err && err.message ? err.message : String(err)));
+  );
 });
 
 $('btn-deck-clear-all').addEventListener('click', async () => {
-  if (!deckBuilderSelectedId || actionModalBusy) return;
+  if (!deckBuilderSelectedId || actionModalBusy || deckActionPending) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const targetDeckId = ctx.deckId;
   const ok = await openActionPreviewModal(
@@ -3676,8 +3805,8 @@ $('btn-deck-clear-all').addEventListener('click', async () => {
     { checkDeckId: targetDeckId, checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
   );
   if (!ok) return;
-  window.helperApi
-    .deckClear(
+  void runGuardedDeckAction($('btn-deck-clear-all'), '清空编队已中止', () =>
+    window.helperApi.deckClear(
       {
         deckId: targetDeckId,
         releaseType: 1,
@@ -3686,21 +3815,21 @@ $('btn-deck-clear-all').addEventListener('click', async () => {
       },
       ctx.slotId
     )
-    .then((res) => handleDeckIpcResult('清空编队已中止', res))
-    .catch((err) => showDeckErrorInUi('清空编队已中止', err && err.message ? err.message : String(err)));
+  );
 });
 
 $('btn-deck-save-preset').addEventListener('click', () => {
   if (!deckBuilderSelectedId) return;
   const ctx = captureActiveDeckTargetContext(deckBuilderSelectedId);
   const presetName = ($('deck-preset-name').value || '').trim();
-  window.helperApi
-    .deckSavePreset({ deckId: ctx.deckId, presetName }, ctx.slotId)
-    .then((res) => {
-      if (res && res.ok) $('deck-preset-name').value = '';
-      else handleDeckIpcResult('保存本地预设失败', res);
-    })
-    .catch((err) => showDeckErrorInUi('保存本地预设失败', err && err.message ? err.message : String(err)));
+  void runGuardedDeckAction(
+    $('btn-deck-save-preset'),
+    '保存本地预设失败',
+    () => window.helperApi.deckSavePreset({ deckId: ctx.deckId, presetName }, ctx.slotId),
+    () => {
+      $('deck-preset-name').value = '';
+    }
+  );
 });
 
 let weaponQuestSignature = '';
@@ -3748,7 +3877,7 @@ function weaponControls(state) {
     (state.weaponQuestOverview ? '' : state.runningState?.running ? '当前任务结束后读取角色' : '进入游戏后自动读取角色');
   status.hidden = !status.textContent;
   const run = $('btn-run-weapon-quest');
-  run.disabled = !ready || !amount;
+  run.disabled = !ready || !amount || weaponRunPending;
   const actionLabel = first ? '首通拿石' : battle ? '普通打关' : '扫荡碎片';
   run.textContent = actionLabel + (amount ? ' · 已选 ' + amount + ' 位' : '');
   $('btn-scan-weapon-quests').disabled = !ready;
@@ -3908,8 +4037,9 @@ $('btn-scan-weapon-quests')?.addEventListener('click', loadWeaponRoles);
 $('btn-run-weapon-quest')?.addEventListener('click', async () => {
   const targets = weaponRows.filter(a=>weaponSelection.has(a.areaId))
     .map(({areaId,unitId,equipmentId})=>({areaId,unitId,equipmentId}));
-  if (weaponLoad || !targets.length || latestState.runningState?.running) return;
+  if (weaponLoad || weaponRunPending || launchPending || actionModalBusy || previewModalResolver || !targets.length || latestState.runningState?.running) return;
   const owner = weaponQuestOwner;
+  const ctx = captureActiveDeckTargetContext();
   const first = weaponMode === 'first';
   const battle = weaponMode === 'battle';
   const opts = {
@@ -3922,14 +4052,36 @@ $('btn-run-weapon-quest')?.addEventListener('click', async () => {
     allowSkipTickets:weaponMode === 'farm' && $('wq-allow-skip-tickets').checked,
     ...(battle ? { apBoostMult: [1, 4, 6].includes(Number($('wq-ap-boost')?.value)) ? Number($('wq-ap-boost').value) : 6 } : {}),
   };
+  if (opts.useApPotion) {
+    const modeLabel = first ? '武器关首通拿石' : battle ? '武器关普通打关' : '武器关扫荡碎片';
+    const confirmed = await openLocalConfirmModal({
+      title: `确认启动${modeLabel}（允许消耗常驻药水）`,
+      lines: [
+        `账号 ${ctx.slotId} · 已选 ${targets.length} 位角色 · 最多 ${opts.maxRuns} 次`,
+        `AP 预留 ${opts.apReserve} · 自动喝 AP 药（允许消耗常驻药水，上限 ${opts.maxApPotions} 瓶）`,
+        ...(opts.allowSkipTickets ? ['允许使用扫荡券'] : []),
+      ],
+      warning: '武器关自动喝药包含常驻 AP 药水；如需保护常驻药水，请取消勾选「允许喝 AP 药」。',
+    });
+    if (!confirmed) return;
+    const nowCtx = captureActiveDeckTargetContext();
+    if (owner !== weaponQuestOwner || nowCtx.slotId !== ctx.slotId || nowCtx.accountKey !== ctx.accountKey || nowCtx.edition !== ctx.edition || latestState?.runningState?.running || weaponLoad) {
+      $('wq-message').textContent = '账号或任务状态已变化，已取消启动';
+      return;
+    }
+  }
   $('wq-message').textContent = '';
+  weaponRunPending = true;
   $('btn-run-weapon-quest').disabled = true;
   try {
-    const result = await window.helperApi.runWeaponQuest(opts, getActiveSlotFromConfig(latestState.config));
+    const result = await window.helperApi.runWeaponQuest(opts, ctx.slotId);
     if (owner === weaponQuestOwner) $('wq-message').textContent = result?.error || result?.result?.summary || '';
   } catch (err) {
     if (owner === weaponQuestOwner) $('wq-message').textContent = err.message;
-  } finally { weaponControls(latestState); }
+  } finally {
+    weaponRunPending = false;
+    weaponControls(latestState);
+  }
 });
 
 // Events Hub / Budokai sub-tab switcher
@@ -4017,6 +4169,8 @@ for (const [id, field, min, max] of [
 
 if ($('btn-ev-daily')) {
   $('btn-ev-daily').addEventListener('click', async () => {
+    const btn = $('btn-ev-daily');
+    if (evDailyPending || launchPending || latestState?.runningState?.running || btn?.disabled) return;
     const slot = latestState?.config?.activeSlot;
     if (!slot) return;
     const activeEvs = latestState?.engine?.badges?.activeEvents || [];
@@ -4035,9 +4189,20 @@ if ($('btn-ev-daily')) {
           }
         : {}),
     };
-    if (!eventId || planSt.building) return;
-    const res = await window.helperApi.runSingleTask('eventDailyQuests', slot, taskOpts, captureActiveDeckTargetContext().accountKey);
-    if (!res?.ok) showToast(res?.error || '扫荡未启动', 'warn');
+    if (!eventId || !planSt || planSt.building) return;
+    const ctx = captureActiveDeckTargetContext();
+    evDailyPending = true;
+    btn.disabled = true;
+    try {
+      const res = await window.helperApi.runSingleTask('eventDailyQuests', ctx.slotId, taskOpts, ctx.accountKey || undefined);
+      if (!res?.ok) showToast(res?.error || '扫荡未启动', 'warn');
+    } catch (err) {
+      showToast((err && err.message) || '扫荡未启动', 'warn');
+    } finally {
+      evDailyPending = false;
+      btn.disabled = false;
+      if (latestState) renderStoryMiningPanel(latestState);
+    }
   });
 }
 if ($('btn-ev-box')) {
@@ -4131,25 +4296,48 @@ $('sa-deck-strategy').addEventListener('change', () => {
   $('wrap-sa-deck-id').hidden = $('sa-deck-strategy').value !== 'fixed';
 });
 
+async function runScoreAttackAction(btn, errorTitle, actionFn) {
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const res = await actionFn();
+    if (res && res.ok === false) {
+      const msg = res.error || errorTitle;
+      showToast(`${errorTitle}：${msg}`, 'warn');
+    }
+  } catch (err) {
+    showToast(`${errorTitle}：${(err && err.message) || err}`, 'warn');
+  } finally {
+    btn.disabled = false;
+    if (latestState) renderScoreAttackPanel(latestState);
+  }
+}
+
 $('btn-run-sa').addEventListener('click', () => {
-  window.helperApi.runScoreAttack({
-    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
+  const btn = $('btn-run-sa');
+  const ctx = captureActiveDeckTargetContext();
+  const payload = {
+    owner: ctx.accountKey,
     eventId: saSelectedEventId,
     stageId: saSelectedStageId,
     deckStrategy: $('sa-deck-strategy').value,
     deckId: Number($('sa-deck-id').value) || 0,
     maxBattles: Math.max(1, Math.min(30, Number($('sa-max-battles').value) || 3)),
-  });
+  };
+  void runScoreAttackAction(btn, '武斗会出击失败', () => window.helperApi.runScoreAttack(payload, ctx.slotId));
 });
 
 $('btn-sa-skip').addEventListener('click', () => {
-  window.helperApi.saSkip({
-    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
+  const btn = $('btn-sa-skip');
+  const ctx = captureActiveDeckTargetContext();
+  const payload = {
+    owner: ctx.accountKey,
     eventId: saSelectedEventId,
     stageId: saSelectedStageId,
     deckStrategy: $('sa-deck-strategy').value,
     deckId: Number($('sa-deck-id').value) || 0,
-  });
+  };
+  void runScoreAttackAction(btn, '武斗会扫荡失败', () => window.helperApi.saSkip(payload, ctx.slotId));
 });
 
 $('btn-sa-order-all').addEventListener('click', () => {
@@ -4157,11 +4345,14 @@ $('btn-sa-order-all').addEventListener('click', () => {
     (e) => e.eventId === saSelectedEventId
   );
   if (!ev || !ev.orders || !ev.orders.length) return;
-  window.helperApi.saToggleOrder({
-    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
+  const btn = $('btn-sa-order-all');
+  const ctx = captureActiveDeckTargetContext();
+  const payload = {
+    owner: ctx.accountKey,
     eventId: ev.eventId,
     items: ev.orders.filter((o) => !o.selected).map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: true })),
-  });
+  };
+  void runScoreAttackAction(btn, '全选武斗会指令失败', () => window.helperApi.saToggleOrder(payload, ctx.slotId));
 });
 
 $('btn-sa-order-clear').addEventListener('click', () => {
@@ -4169,11 +4360,14 @@ $('btn-sa-order-clear').addEventListener('click', () => {
     (e) => e.eventId === saSelectedEventId
   );
   if (!ev || !ev.orders || !ev.orders.length) return;
-  window.helperApi.saToggleOrder({
-    owner: (latestState && latestState.engine && latestState.engine.player && latestState.engine.player.accountFingerprint) || '',
+  const btn = $('btn-sa-order-clear');
+  const ctx = captureActiveDeckTargetContext();
+  const payload = {
+    owner: ctx.accountKey,
     eventId: ev.eventId,
     items: ev.orders.filter((o) => o.selected).map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: false })),
-  });
+  };
+  void runScoreAttackAction(btn, '清空武斗会指令失败', () => window.helperApi.saToggleOrder(payload, ctx.slotId));
 });
 
 $('btn-clear-log').addEventListener('click', () => {
@@ -4219,64 +4413,82 @@ $('opt-growthAttr').addEventListener('change', (event) => {
 
 for (const btn of document.querySelectorAll('.single-run')) {
   btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
     const taskKey = btn.dataset.run;
     const ctx = captureActiveDeckTargetContext();
-    if (taskKey === 'equipSale') {
-      const maxRarity = Number(latestState?.activeProfile?.options?.equipSaleMaxRarity || 2);
-      const prevRes = await window.helperApi.previewEquipSale(maxRarity, ctx.slotId).catch((e) => ({ ok: false, error: e?.message || String(e) }));
-      if (!prevRes || !prevRes.ok || !prevRes.preview) {
-        showDeckErrorInUi('无法预览待售武器', (prevRes && prevRes.error) || '读取武器库存失败，已取消出售。');
+    btn.disabled = true;
+    try {
+      if (taskKey === 'equipSale') {
+        const maxRarity = Number(latestState?.config?.options?.equipSaleMaxRarity || 2);
+        const prevRes = await window.helperApi.previewEquipSale(maxRarity, ctx.slotId).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (!prevRes || !prevRes.ok || !prevRes.preview) {
+          showDeckErrorInUi('无法预览待售武器', (prevRes && prevRes.error) || '读取武器库存失败，已取消出售。');
+          return;
+        }
+        const prev = prevRes.preview;
+        if (!prev.candidateCount) {
+          showDeckErrorInUi('无可出售武器', prev.summary || '当前没有符合安全条件的低星武器可出售。');
+          return;
+        }
+        const ok = await openActionPreviewModal(
+          'equipSale',
+          {
+            maxRarity: prev.maxRarity || maxRarity,
+            candidateCount: prev.candidateCount,
+            rarityBreakdown: prev.rarityBreakdown,
+            sampleNames: prev.sampleNames,
+            protectedCount: prev.protectedCount,
+          },
+          { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+        );
+        if (!ok) return;
+        await window.helperApi.runSingleTask(
+          taskKey,
+          ctx.slotId,
+          {
+            equipSaleConfirmed: true,
+            equipSaleMaxRarity: maxRarity,
+            requireExpectedCds: true,
+            expectedCds: Array.isArray(prev.candidateCds) ? prev.candidateCds : [],
+            expectedAccountKey: ctx.accountKey || undefined,
+          },
+          ctx.accountKey || undefined
+        );
         return;
       }
-      const prev = prevRes.preview;
-      if (!prev.candidateCount) {
-        showDeckErrorInUi('无可出售武器', prev.summary || '当前没有符合安全条件的低星武器可出售。');
+      if (taskKey === 'eventBoxGacha') {
+        const ok = await openActionPreviewModal(
+          'eventBoxGacha',
+          {
+            boxStrategy: 'daily',
+            maxDraws: '不限',
+            allowBoxReset: true,
+          },
+          { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
+        );
+        if (!ok) return;
+        await window.helperApi.runSingleTask(
+          taskKey,
+          ctx.slotId,
+          { expectedAccountKey: ctx.accountKey || undefined },
+          ctx.accountKey || undefined
+        );
         return;
       }
-      const ok = await openActionPreviewModal(
-        'equipSale',
-        {
-          maxRarity: prev.maxRarity || maxRarity,
-          candidateCount: prev.candidateCount,
-          rarityBreakdown: prev.rarityBreakdown,
-          sampleNames: prev.sampleNames,
-          protectedCount: prev.protectedCount,
-        },
-        { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
-      );
-      if (!ok) return;
-      await window.helperApi.runSingleTask(
-        taskKey,
-        ctx.slotId,
-        {
-          equipSaleConfirmed: true,
-          expectedCds: Array.isArray(prev.candidateCds) ? prev.candidateCds : [],
-          expectedAccountKey: ctx.accountKey || undefined,
-        },
-        ctx.accountKey || undefined
-      );
-      return;
+      await window.helperApi.runSingleTask(taskKey, ctx.slotId, undefined, ctx.accountKey || undefined);
+    } finally {
+      if (latestState) {
+        const busyNow = Boolean(latestState.runningState?.running);
+        const engNow = latestState.engine;
+        const placeNow = engNow?.place;
+        const canRunNow = Boolean(engNow?.connected && (placeNow?.inGame || placeNow?.onTitle) && !busyNow);
+        const tKey = btn.dataset.task || '';
+        const capNow = tKey && engNow?.capabilities?.[tKey];
+        btn.disabled = !canRunNow || Boolean(capNow && capNow.supported === false);
+      } else {
+        btn.disabled = false;
+      }
     }
-    if (taskKey === 'eventBoxGacha') {
-      const ok = await openActionPreviewModal(
-        'eventBoxGacha',
-        {
-          boxStrategy: 'daily',
-          maxDraws: '不限',
-          allowBoxReset: true,
-        },
-        { checkRegion: ctx.region, checkAccountKey: ctx.accountKey }
-      );
-      if (!ok) return;
-      await window.helperApi.runSingleTask(
-        taskKey,
-        ctx.slotId,
-        { expectedAccountKey: ctx.accountKey || undefined },
-        ctx.accountKey || undefined
-      );
-      return;
-    }
-    window.helperApi.runSingleTask(taskKey, ctx.slotId, undefined, ctx.accountKey || undefined);
   });
 }
 
@@ -4852,7 +5064,7 @@ function renderEnhancedPanels(state) {
 
   // 3. Custom Glossary count
   if ($('cn-glossary-count')) {
-    const cnt = Number(state.customGlossaryCount || 0);
+    const cnt = Number(state.i18nStats?.customGlossaryCount || 0);
     $('cn-glossary-count').textContent = `个人术语表：${cnt} 条`;
   }
 
@@ -5379,7 +5591,9 @@ function syncRepeatSelection(opts, accountChanged) {
   }
 
   async function runFavoriteSkip(scope) {
-    const slot = latestState && latestState.config && latestState.config.activeSlot;
+    if (favSkipPending || launchPending || actionModalBusy || previewModalResolver || latestState?.runningState?.running) return;
+    const ctx = captureActiveDeckTargetContext();
+    const slot = ctx.slotId;
     const raw = String(sel.value || '');
     const [src, idStr] = raw.split(':');
     const stageId = Number(idStr) || 0;
@@ -5388,8 +5602,37 @@ function syncRepeatSelection(opts, accountChanged) {
       return;
     }
     const maxCount = Math.max(1, Math.min(50, Math.floor(Number($('opt-pushMaxStages')?.value) || 10)));
-    const targetBtn = scope === 'all' ? skipAllBtn : skipSelBtn;
-    if (targetBtn) targetBtn.disabled = true;
+    const opts = latestState?.config?.options || {};
+    const useApPotion = $('opt-pushUseApPotion') ? $('opt-pushUseApPotion').checked : Boolean(opts.pushUseApPotion);
+    const limitedOnly = $('opt-pushApLimitedOnly') ? $('opt-pushApLimitedOnly').checked : (opts.pushApLimitedOnly !== false);
+    const allowsPermanentPotion = Boolean(useApPotion && !limitedOnly) || Boolean(latestState?.launchPlans?.push?.potions?.some((p) => !p.limited));
+    const largeTicketCount = maxCount >= 10;
+    if (allowsPermanentPotion || largeTicketCount) {
+      const lines = [
+        `账号 ${ctx.slotId} · ${scope === 'all' ? '一键扫荡全部可扫荡收藏副本' : `扫荡所选收藏副本 (#${stageId})`}`,
+        `单关最多扫荡 ${maxCount} 次（消耗扫荡券与 AP）`,
+      ];
+      if (allowsPermanentPotion) {
+        const maxPot = Math.max(0, Math.floor(Number($('opt-pushMaxApPotions')?.value ?? opts.pushMaxApPotions ?? 5) || 0));
+        lines.push(`已开启自动喝药且允许消耗常驻 AP 药水（上限 ${maxPot} 瓶）`);
+      }
+      const confirmed = await openLocalConfirmModal({
+        title: allowsPermanentPotion ? '确认收藏扫荡（允许消耗常驻药水）' : '确认大批量收藏扫荡',
+        lines,
+        warning: allowsPermanentPotion
+          ? '如需保护常驻 AP 药水，请取消后勾选「仅喝限时 / 活动水」。'
+          : '本次单次扫荡上限较大，请确认扫荡券及 AP 消耗符合预期。',
+      });
+      if (!confirmed) return;
+      const nowCtx = captureActiveDeckTargetContext();
+      if (nowCtx.slotId !== ctx.slotId || nowCtx.accountKey !== ctx.accountKey || nowCtx.edition !== ctx.edition || latestState?.runningState?.running) {
+        if (favHint) favHint.textContent = '账号或任务状态已变化，已取消扫荡';
+        return;
+      }
+    }
+    favSkipPending = true;
+    if (skipSelBtn) skipSelBtn.disabled = true;
+    if (skipAllBtn) skipAllBtn.disabled = true;
     try {
       const res = await window.helperApi.skipFavoriteStages(
         { scope, stageId, source: src || '', maxCount },
@@ -5401,8 +5644,14 @@ function syncRepeatSelection(opts, accountChanged) {
       if (res && res.ok) {
         void refreshRepeatStages();
       }
+    } catch (err) {
+      if (favHint) favHint.textContent = (err && err.message) || '收藏扫荡失败';
     } finally {
-      if (targetBtn) targetBtn.disabled = false;
+      favSkipPending = false;
+      const busyNow = Boolean(latestState?.runningState?.running);
+      const curRepeatId = latestState?.config?.options?.repeatStageId;
+      if (skipSelBtn) skipSelBtn.disabled = busyNow || !curRepeatId;
+      if (skipAllBtn) skipAllBtn.disabled = busyNow;
     }
   }
 

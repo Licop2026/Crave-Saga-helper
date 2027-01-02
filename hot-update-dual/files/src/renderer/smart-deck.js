@@ -62,11 +62,17 @@ function displayUnitName(u) {
   return (u && (u.zhName || u.name)) || '';
 }
 
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|x-icon);base64,[A-Za-z0-9+/=\s]+$/i;
+
+function isSafeImageDataUrl(dataUrl) {
+  return typeof dataUrl === 'string' && SAFE_IMAGE_DATA_URL_RE.test(dataUrl.trim());
+}
+
 function avatarHtml(iconPath, fallbackText, small = false) {
   const cls = small ? 'unit-avatar sm' : 'unit-avatar';
   if (iconPath && iconDataCache.has(iconPath)) {
     const src = iconDataCache.get(iconPath);
-    if (src) return `<div class="${cls}"><img src="${src}" alt=""></div>`;
+    if (src && isSafeImageDataUrl(src)) return `<div class="${cls}"><img src="${esc(src)}" alt=""></div>`;
   }
   const attr = iconPath ? ` data-icon-url="${esc(iconPath)}"` : '';
   return `<div class="${cls}"${attr}>${esc(fallbackText || '?')}</div>`;
@@ -75,7 +81,7 @@ function avatarHtml(iconPath, fallbackText, small = false) {
 function equipAvatarHtml(iconPath, fallbackText) {
   if (iconPath && iconDataCache.has(iconPath)) {
     const src = iconDataCache.get(iconPath);
-    if (src) return `<div class="equip-avatar"><img src="${src}" alt=""></div>`;
+    if (src && isSafeImageDataUrl(src)) return `<div class="equip-avatar"><img src="${esc(src)}" alt=""></div>`;
   }
   const attr = iconPath ? ` data-icon-url="${esc(iconPath)}"` : '';
   return `<div class="equip-avatar"${attr}>${esc(fallbackText || '武')}</div>`;
@@ -91,11 +97,15 @@ async function hydrateAvatars(rootEl) {
       let dataUrl = iconDataCache.get(url);
       if (dataUrl === undefined) {
         try { dataUrl = await window.smartDeckApi.getIcon(url, state.slotId); } catch { dataUrl = null; }
-        iconDataCache.set(url, dataUrl || '');
+        iconDataCache.set(url, isSafeImageDataUrl(dataUrl) ? dataUrl.trim() : '');
+        dataUrl = iconDataCache.get(url);
       }
-      if (dataUrl) {
+      if (dataUrl && isSafeImageDataUrl(dataUrl)) {
         node.removeAttribute('data-icon-url');
-        node.innerHTML = `<img src="${dataUrl}" alt="">`;
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = dataUrl.trim();
+        node.replaceChildren(img);
       }
     })
   );
@@ -1389,11 +1399,22 @@ async function previewOptimizedTurns(draft) {
 function openPreviewWriteModal() {
   const draft = getActiveDraft();
   const orig = getOriginalDraft();
-  if (!draft || !draft.evaluated || !state.deckId) return;
+  if (!draft || !draft.evaluated || !state.deckId || state.busy) return;
+  const capturedCtx = {
+    slotId: state.slotId,
+    deckId: state.deckId,
+    accountKey: String((state.accountIdentity && state.accountIdentity.accountKey) || '').trim(),
+    region: String((state.accountIdentity && state.accountIdentity.region) || '').trim(),
+    reqVersion: state.reqVersion,
+  };
+  if (!capturedCtx.accountKey) {
+    setStatus('写入已阻止：尚未确认当前账号身份，请先点击「同步阵容」后再试', 'err');
+    return;
+  }
   const p = draft.evaluated;
-  const targetDeck = state.decks.find((d) => d.deckId === state.deckId);
-  const deckName = targetDeck ? targetDeck.name : `编队 #${state.deckId}`;
-  const reg = (state.accountIdentity && state.accountIdentity.region) || '';
+  const targetDeck = state.decks.find((d) => d.deckId === capturedCtx.deckId);
+  const deckName = targetDeck ? targetDeck.name : `编队 #${capturedCtx.deckId}`;
+  const reg = capturedCtx.region;
 
   const origCharIds = orig ? orig.characterIds : [0, 0, 0, 0, 0];
   const diffLines = [0, 1, 2, 3, 4].map((i) => {
@@ -1424,24 +1445,40 @@ function openPreviewWriteModal() {
   $('btn-cancel-write').addEventListener('click', closeModal);
   $('btn-confirm-write').addEventListener('click', async () => {
     closeModal();
-    await executeWriteToGame(draft);
+    await executeWriteToGame(draft, capturedCtx);
   });
 }
 
-async function executeWriteToGame(draft) {
-  const p = draft.evaluated;
-  if (!p || !state.slotId || !state.deckId || state.busy) return;
+async function executeWriteToGame(draft, capturedCtx) {
+  const p = draft && draft.evaluated;
+  if (!p || state.busy) return;
+  const currentAccountKey = String((state.accountIdentity && state.accountIdentity.accountKey) || '').trim();
+  const currentRegion = String((state.accountIdentity && state.accountIdentity.region) || '').trim();
+  if (
+    !capturedCtx ||
+    !capturedCtx.accountKey ||
+    !capturedCtx.slotId ||
+    !capturedCtx.deckId ||
+    state.slotId !== capturedCtx.slotId ||
+    state.deckId !== capturedCtx.deckId ||
+    currentAccountKey !== capturedCtx.accountKey ||
+    currentRegion !== capturedCtx.region ||
+    state.reqVersion !== capturedCtx.reqVersion
+  ) {
+    setStatus('写入已中止：预览期间游戏窗口、目标编队、账号或区服已发生变化，请重新同步并预览后再写入', 'err');
+    return;
+  }
   state.busy = true;
   updateButtons();
   setStatus('正在备份原编队快照、原子写入并回读核对…');
   try {
-    const res = await window.smartDeckApi.applyPlan(state.slotId, {
-      deckId: state.deckId,
+    const res = await window.smartDeckApi.applyPlan(capturedCtx.slotId, {
+      deckId: capturedCtx.deckId,
       characters: p.writePayload.characters,
       summons: p.writePayload.summons,
       equipments: p.writePayload.equipments,
-      expectedAccountKey: state.accountIdentity ? state.accountIdentity.accountKey : '',
-      expectedRegion: state.accountIdentity ? state.accountIdentity.region : '',
+      expectedAccountKey: capturedCtx.accountKey,
+      expectedRegion: capturedCtx.region,
     });
     if (!res || !res.ok) throw new Error((res && res.error) || '写入失败');
     const verified = res.result && res.result.verified !== false;

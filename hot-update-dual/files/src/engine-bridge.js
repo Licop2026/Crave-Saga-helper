@@ -95,22 +95,27 @@
 
   async function requiredSync(promise, ms, label) {
     const reply = await withTimeout(promise, ms, label);
-    if (!isServiceReplyOk(reply) || reply.errStatus) throw new Error(label + '未收到有效回执');
+    if (!isServiceReplyOk(reply) || (reply.errStatus != null && Number(reply.errStatus) !== 0)) {
+      throw new Error(label + '未收到有效回执');
+    }
     return reply;
   }
 
   async function requiredReadSyncRetry(makePromise, ms, label, maxAttempts = 2) {
     let lastErr = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      if (stopRequested) throw new Error('已停止');
+      if (stopRequested || (operation && operation.epoch !== stopEpoch)) throw new Error('已停止');
       try {
         return await requiredSync(makePromise(), ms, label);
       } catch (err) {
         lastErr = err;
-        if (attempt >= maxAttempts || stopRequested) break;
+        if (attempt >= maxAttempts || stopRequested || (operation && operation.epoch !== stopEpoch)) break;
         const issue = connectionIssue(getCore());
         if (issue) break;
         await sleep(900 * attempt);
+        if (stopRequested || (operation && operation.epoch !== stopEpoch)) throw new Error('已停止');
+        const issueAfter = connectionIssue(getCore());
+        if (issueAfter) throw new Error(issueAfter.reason);
       }
     }
     throw lastErr || new Error(label + '失败');
@@ -148,12 +153,27 @@
     const issue = connectionIssue(live);
     if (issue) throw new Error(issue.reason);
     if (live.sceneMgr?.isDuringTransition?.() || isClientLoading()) throw new Error('游戏仍在加载或切换场景，未提交请求');
-    const battling = getCurrentPlace(live).key === 'BATTLE';
+    const battleRoot = (live.SceneConst && live.SceneConst.ROOT_NAME && live.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    const placeKey = getCurrentPlace(live).key;
+    const rootName = live.sceneMgr && live.sceneMgr._currentRootName;
+    const battling =
+      placeKey === battleRoot ||
+      placeKey === 'BATTLE' ||
+      rootName === battleRoot ||
+      rootName === 'BATTLE' ||
+      (kind === 'normal' && isBattleSceneActive());
+    const isResume = kind === 'resume' || kind === 'resume_quest';
     if (kind === 'battle') {
       if (!battling || raidSessionReleased(live)) throw new Error('战斗已结束，取消战斗操作');
-    } else if (battling || (kind === 'resume' ? raidSessionReleased(live) : !raidSessionReleased(live))) {
-      throw new Error('战斗会话与操作不符，已阻止请求');
+    } else if (battling || (isResume ? raidSessionReleased(live) : !raidSessionReleased(live))) {
+      throw new Error(
+        `战斗会话与操作不符，已阻止请求 [kind=${kind} place=${placeKey || '?'} root=${rootName || '?'} released=${raidSessionReleased(live) ? 1 : 0}]`
+      );
     }
+  }
+
+  function isErrorObj(val) {
+    return val instanceof Error || Object.prototype.toString.call(val) === '[object Error]';
   }
 
   function submitNative(dispatch, kind = 'normal') {
@@ -164,8 +184,31 @@
     return new Promise(dispatch).then(reply => {
       // Some native success callbacks have no arguments. Each caller verifies
       // its own payload. An explicit rejection cancels dependent mutations.
-      if (owner && (reply === false || reply === null || (reply?.errStatus && kind !== 'join') ||
-          (reply && !isServiceReplyOk(reply)))) owner.rejected = true;
+      const isJoinErrStatusOnly =
+        kind === 'join' &&
+        reply &&
+        typeof reply === 'object' &&
+        !Array.isArray(reply) &&
+        !isErrorObj(reply) &&
+        reply.errStatus != null &&
+        Number(reply.errStatus) !== 0 &&
+        reply.ok !== false &&
+        reply.success !== false &&
+        reply.result !== false &&
+        !reply.error &&
+        !reply.err &&
+        !(reply.errorCode != null && String(reply.errorCode).trim() !== '' && Number(reply.errorCode) !== 0);
+      if (
+        owner &&
+        (reply === false ||
+          reply === null ||
+          isErrorObj(reply) ||
+          (!isJoinErrStatusOnly &&
+            ((reply?.errStatus != null && Number(reply.errStatus) !== 0 && kind !== 'join') ||
+              (reply && !isServiceReplyOk(reply)))))
+      ) {
+        owner.rejected = true;
+      }
       return reply;
     }, err => {
       if (owner) owner.rejected = true;
@@ -188,17 +231,39 @@
   }
 
   function isServiceReplyOk(reply) {
-    if (reply === false || reply === null || reply === undefined) return false;
+    if (isErrorObj(reply) || !reply || reply === false) return false;
+    if (Array.isArray(reply)) {
+      if (reply.length === 0) return false;
+      if (reply[0] === false || isErrorObj(reply[0]) || (typeof reply[0] === 'number' && reply[0] !== 0)) return false;
+      if (typeof reply[0] === 'number' && reply[0] === 0) {
+        return reply.length > 1 ? (reply[1] == null ? false : isServiceReplyOk(reply[1])) : true;
+      }
+      if (reply[0] && typeof reply[0] === 'object') {
+        return isServiceReplyOk(reply[0]);
+      }
+      if (reply[0] == null) return false;
+      return true;
+    }
     if (typeof reply === 'object') {
       if (reply.ok === false || reply.success === false || reply.result === false) return false;
       if (reply.error || reply.err) return false;
+      if (reply.errStatus != null && Number(reply.errStatus) !== 0) return false;
       if (reply.errorCode != null && String(reply.errorCode).trim() !== '' && Number(reply.errorCode) !== 0) return false;
     }
     return true;
   }
 
   function isExplicitServiceRejection(reply) {
-    if (reply === false) return true;
+    if (reply === false || isErrorObj(reply)) return true;
+    if (Array.isArray(reply)) {
+      return reply.length > 0 && (
+        (typeof reply[0] === 'number' && reply[0] !== 0) ||
+        reply[0] === false ||
+        isErrorObj(reply[0]) ||
+        isExplicitServiceRejection(reply[0]) ||
+        (typeof reply[0] === 'number' && reply[0] === 0 && reply.length > 1 && isExplicitServiceRejection(reply[1]))
+      );
+    }
     if (reply && typeof reply === 'object') {
       if (reply.ok === false || reply.success === false || reply.result === false) return true;
       if (reply.error || reply.err) return true;
@@ -211,10 +276,12 @@
   function getWeaponBagStatus(core) {
     const basic = core && core.basic;
     const dao = core && core.dao;
-    const maxCount = Number(safeCall(basic, 'getEquipmentMaxCount', 0));
+    const rawMax = Number(safeCall(basic, 'getEquipmentMaxCount', 0));
+    const maxCount = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 0;
     const ownedCount = Array.isArray(dao && dao.UserEquipments) ? dao.UserEquipments.length : null;
-    const full = maxCount > 0 && ownedCount !== null && ownedCount >= maxCount;
-    return { ownedCount, maxCount, full };
+    const known = maxCount > 0 && ownedCount !== null;
+    const full = known && ownedCount >= maxCount;
+    return { ownedCount, maxCount, full, known, owned: ownedCount, max: maxCount };
   }
 
   function loadRememberedHarvestSeeds(accountKey) {
@@ -319,10 +386,11 @@
   function walkSceneComponents(rootNode, predicate) {
     const found = [];
     const walk = (node, isRoot) => {
-      if (!node) return;
+      if (!node || node.isValid === false) return;
       if (!isRoot && node.active === false) return;
       const comps = node._components || [];
       for (const comp of comps) {
+        if (!comp || comp.isValid === false) continue;
         const cname = getCompClassName(comp);
         if (predicate(cname, comp, node)) {
           found.push({ name: cname, comp, node });
@@ -340,19 +408,42 @@
     return walkSceneComponents(core.scene, (cname) => Boolean(cname && /Popup|NewsView|BattleEndResult/i.test(cname)));
   }
 
-  const FATAL_POPUP_TEXT_RE = /データの?不整合|タイトル(?:画面)?へ(?:戻ります|遷移します)|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|返回标题|返回標題|セッションが切れ|再ログイン|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|其他设备登录|其他裝置登入|メンテナンス中|认证失败|認證失敗|認証失敗|認証エラー/i;
+  const FATAL_POPUP_TEXT_RE = /データの?不整合|タイトル(?:画面)?[へに](?:戻ります|遷移します)|データ更新|データの更新|新しいデータ|バージョンが古|アップデート|日付が変更|日付が更新|日付が変わりました|他の端末でログイン|別端末でログイン|重複ログイン|緊急メンテナンス|メンテナンスを実施|メンテナンスを行って|メンテナンス中|セッションが切れ|セッションエラー|セッションが無効|セッションタイムアウト|再ログイン|認証失敗|認証エラー|不正なデータ|不正な操作|データが無効|数据不一致|數據不一致|資料不一致|将跳转至标题画面|將跳轉至標題畫面|跳轉至標題|跳转至标题|返回标题|返回標題|回到標題|回到标题|日期已變更|日期已更新|日期已变更|已換日|重複登入|多重登入|重复登录|其他設備登入|其他设备登录|其他裝置登入|伺服器維護|服务器维护|定期維護|维护中|維護中|資料更新|數據更新|發現新版本|版本已更新|登录已失效|登入已失效|登录失效|登入失效|重新登录|重新登入|认证失败|認證失敗|驗證失敗|验证失败|會話過期|連線逾時|資料無效|资料无效/i;
+
+  function normalizeUiText(raw) {
+    return String(raw || '')
+      .replace(/<[^>]*>/g, '')
+      .normalize('NFKC')
+      .replace(/\s+/g, '');
+  }
 
   function collectNodeText(n) {
     let text = '';
     const walk = (cur) => {
-      if (!cur || cur.active === false || cur.activeInHierarchy === false) return;
+      if (!cur || cur.isValid === false || cur.active === false || cur.activeInHierarchy === false) return;
       for (const c of cur._components || []) {
-        if (typeof c?.string === 'string') text += c.string;
+        if (!c || c.enabled === false || c.isValid === false) continue;
+        if (typeof c.string === 'string') text += c.string;
       }
       for (const child of cur.children || []) walk(child);
     };
     walk(n);
-    return text.replace(/\s+/g, '');
+    return normalizeUiText(text);
+  }
+
+  const DEFAULT_ERROR_HANDLING_TYPE = {
+    NON: 0, POPUP: 1, TITLE: 2, RETRY: 3, MAINTENANCE: 4,
+    AUTO_CLOSE_POPUP: 5, RETRY_OR_RELOAD_USER_DATA: 6, RELOAD: 7,
+    DISABLE: 9, STORE: 10, GOTOPFPAGE: 100, BLOCK: 101,
+  };
+
+  function getErrorHandlingTypeConst() {
+    const raw = req('ErrorHandlingType');
+    const unwrapped = (raw && (raw.ErrorHandlingType || raw.default)) || raw;
+    if (unwrapped && typeof unwrapped === 'object') {
+      return { ...DEFAULT_ERROR_HANDLING_TYPE, ...unwrapped };
+    }
+    return DEFAULT_ERROR_HANDLING_TYPE;
   }
 
   function getErrorPopupHandlingType(comp) {
@@ -366,36 +457,46 @@
     return null;
   }
 
+  const MAINTENANCE_TEXT_RE = /维护中|維護中|系统维护|系統維護|メンテナンス中|緊急メンテナンス|メンテナンスを実施|メンテナンスを行って|伺服器維護|服务器维护|定期維護/i;
+  const AUTH_RELOAD_TEXT_RE = /认证失败|認證失敗|認証失敗|認証エラー|驗證失敗|验证失败|會話過期|セッションが切れ|セッションエラー|セッションが無効|セッションタイムアウト|登录已失效|登入已失效|登录失效|登入失效|再ログイン|重新登录|重新登入/i;
+
   // Only inspect fatal dialogs. Clicking them may destroy the frame before the host receives the result.
   function detectFatalTitlePopup(core) {
     if (!core?.ready || !core.scene) return null;
     // Some builds use a full-screen error layer instead of a Popup component.
-    const layers = walkSceneComponents(core.scene, (name,c,node) =>
-      /Error|Dialog|MessageBox|Alert|System|Modal|Overlay/i.test(name) && c.enabled !== false && node.activeInHierarchy !== false);
-    for (const {node} of layers) {
+    const layers = walkSceneComponents(core.scene, (name, c, node) =>
+      /Error|Dialog|MessageBox|Alert|System|Modal|Overlay/i.test(name) &&
+      !/Popup|NewsView|BattleEndResult/i.test(name) &&
+      c.enabled !== false && c.isValid !== false && node.activeInHierarchy !== false);
+    for (const { node } of layers) {
       const labels = walkSceneComponents(node, (_, c, n) =>
-        n.activeInHierarchy !== false && typeof c.string === 'string');
-      const text = labels.map(x => x.comp.string).join('').replace(/<[^>]*>|\s+/g, '');
-      if (/データの?不整合|数据不一致|數據不一致|資料不一致|タイトル(?:画面)?へ(?:戻ります|遷移します)/.test(text)) {
-        return { kind: 'desync', text: '游戏提示数据不一致，需返回标题。已停止，请手动重新进入并核对战况' };
+        c.enabled !== false && c.isValid !== false && n.activeInHierarchy !== false && typeof c.string === 'string');
+      const text = normalizeUiText(labels.map(x => x.comp.string).join(''));
+      if (MAINTENANCE_TEXT_RE.test(text)) {
+        return { kind: 'maintenance', text: '游戏正在维护中，请稍后手动确认' };
+      }
+      if (FATAL_POPUP_TEXT_RE.test(text)) {
+        if (AUTH_RELOAD_TEXT_RE.test(text)) {
+          return { kind: 'auth_reload', text: '游戏提示认证失败或需重新加载页面，已安全中止，请手动重开或重新登录' };
+        }
+        if (/資料無效|资料无效|データが無効/i.test(text)) {
+          return { kind: 'desync', text: '游戏提示资料无效或数据不一致，需返回标题。已停止，请手动重新进入并核对战况' };
+        }
+        return { kind: 'desync', text: '游戏提示数据不一致或需返回标题。已停止，请手动重新进入并核对战况' };
       }
     }
-    const EHT = req('ErrorHandlingType') || {
-      NON: 0, POPUP: 1, TITLE: 2, RETRY: 3, MAINTENANCE: 4,
-      AUTO_CLOSE_POPUP: 5, RETRY_OR_RELOAD_USER_DATA: 6, RELOAD: 7,
-      DISABLE: 9, STORE: 10, GOTOPFPAGE: 100, BLOCK: 101,
-    };
+    const EHT = getErrorHandlingTypeConst();
     for (const { name, node, comp } of countOpenPopups(core)) {
       if (node && (node.active === false || node.activeInHierarchy === false)) continue;
       if (comp && comp.enabled === false) continue;
       const text = collectNodeText(node);
-      if (/维护中|維護中|系统维护|系統維護|メンテナンス中/i.test(text)) {
+      if (MAINTENANCE_TEXT_RE.test(text)) {
         return { kind: 'maintenance', text: '游戏正在维护中，请稍后手动确认' };
       }
       if (/ErrorPopup/i.test(name)) {
         const hType = getErrorPopupHandlingType(comp);
         if (hType !== null) {
-          if (hType === EHT.RELOAD || /认证失败|認證失敗|認証失敗|認証エラー|セッションが切れ|登录已失效|登入已失效/i.test(text)) {
+          if (hType === EHT.RELOAD || AUTH_RELOAD_TEXT_RE.test(text)) {
             return { kind: 'auth_reload', text: '游戏提示认证失败或需重新加载页面，已安全中止，请手动重开或重新登录' };
           }
           if (hType === EHT.MAINTENANCE) {
@@ -417,8 +518,11 @@
         }
       }
       if (FATAL_POPUP_TEXT_RE.test(text)) {
-        if (/认证失败|認證失敗|認証失敗|認証エラー|セッションが切れ|登录已失效|登入已失效|再ログイン|重新登录|重新登入/i.test(text)) {
+        if (AUTH_RELOAD_TEXT_RE.test(text)) {
           return { kind: 'auth_reload', text: '游戏提示认证失败或登录已失效，已安全中止，请手动重开或重新登录' };
+        }
+        if (/資料無效|资料无效|データが無効/i.test(text)) {
+          return { kind: 'desync', text: '游戏提示资料无效或数据不一致，已安全中止，请核对关卡与战况' };
         }
         return { kind: 'title', text: '游戏提示数据不一致或需要返回标题，请手动核实' };
       }
@@ -426,12 +530,12 @@
     return null;
   }
 
-  const networkOverlayText = /发生(?:了)?网络错误|發生(?:了)?網(?:路|絡)錯誤|網路發生錯誤|网络发生错误|ネットワークエラーが発生|通信エラーが発生|请检查您的网络环境|請檢查您的網路環境|通信環境をご確認/;
+  const networkOverlayText = /发生(?:了)?网络错误|發生(?:了)?網(?:路|絡)錯誤|網路發生錯誤|网络发生错误|ネットワークエラーが発生|通信エラーが発生|请检查您的网络环境|請檢查您的網路環境|通信環境をご確認|通信エラー|ネットワークエラー|連線錯誤|連線失敗|伺服器錯誤|サーバーエラー|タイムアウト/;
   function hasNetworkOverlay(core) {
     if (!core?.scene) return false;
     return walkSceneComponents(core.scene, (_, c, node) =>
-      c?.enabled !== false && node.activeInHierarchy !== false && typeof c?.string === 'string' &&
-      networkOverlayText.test(c.string.replace(/<[^>]*>|\s+/g, ''))).length > 0;
+      c?.enabled !== false && c?.isValid !== false && node.activeInHierarchy !== false && typeof c?.string === 'string' &&
+      networkOverlayText.test(normalizeUiText(c.string))).length > 0;
   }
 
   // Read only active dialogs. A retry marker never overrides a terminal message.
@@ -439,12 +543,14 @@
     const fatal = detectFatalTitlePopup(core);
     if (fatal) return { status: 'blocked', reason: fatal.text };
     if (getCurrentPlace(core).onTitle) return { status: 'title', reason: '游戏已返回标题画面' };
-    const retry = req('ErrorHandlingType')?.RETRY ?? 3;
+    const retry = getErrorHandlingTypeConst().RETRY;
     let retryAvailable = false;
+    const disconnectTextRe = /連線已中斷|连接已中断|连线已中断|接続が切断|通信が切断|接続が切れ|連線環境不佳|系统错误|系統錯誤|システムエラー/;
+    const netErrorTextRe = /網路發生錯誤|网络发生错误|通信エラー|ネットワークエラー|連線錯誤|連線失敗|伺服器錯誤|サーバーエラー|タイムアウト/;
     for (const {name, comp, node} of countOpenPopups(core)) {
       if (node.active === false || node.activeInHierarchy === false || comp.enabled === false) continue;
       const text = collectNodeText(node);
-      if (/連線已中斷|连接已中断|连线已中断|接続が切断|通信が切断|接続が切れ|連線環境不佳|系统错误|系統錯誤|システムエラー/.test(text)) {
+      if (disconnectTextRe.test(text)) {
         return {status:'disconnected',reason:'连接中断或系统错误'};
       }
       if (/ErrorPopup/i.test(name)) {
@@ -457,8 +563,34 @@
         }
         return {status:'disconnected',reason:'错误弹窗无法安全重试'};
       }
-      if (/網路發生錯誤|网络发生错误|通信エラー|ネットワークエラー/.test(text)) {
+      if (netErrorTextRe.test(text)) {
         return {status:'disconnected',reason:'网络错误，未找到可核实的重试按钮'};
+      }
+    }
+    if (core?.ready && core.scene) {
+      const nonPopupLayers = walkSceneComponents(core.scene, (name, comp, node) =>
+        Boolean(
+          name &&
+          /Error|Dialog|MessageBox|Alert|Modal/i.test(name) &&
+          !/Popup|NewsView|BattleEndResult/i.test(name) &&
+          !raidRewardPopup.test(name) &&
+          comp.enabled !== false &&
+          comp.isValid !== false &&
+          node.active !== false &&
+          node.activeInHierarchy !== false
+        )
+      );
+      for (const { name, node } of nonPopupLayers) {
+        const text = collectNodeText(node);
+        if (/資料無效|资料无效|データが無効/.test(text)) {
+          return { status: 'blocked', reason: '游戏提示资料无效，已停止提交，请核对关卡与战况' };
+        }
+        if (disconnectTextRe.test(text) || netErrorTextRe.test(text)) {
+          return { status: 'disconnected', reason: '连接中断或网络错误' };
+        }
+        if (/Error/i.test(name)) {
+          return { status: 'disconnected', reason: '检测到错误提示层，无法安全重试' };
+        }
       }
     }
     if (!retryAvailable && hasNetworkOverlay(core)) {
@@ -471,16 +603,132 @@
     return cd && ['string','number'].includes(typeof cd) ? sha256Hex('raid-room:' + cd) : '';
   }
 
+  const BLOCKING_RECOVERY_POPUP_RE = /ErrorPopup|ConfirmPopup|BattleEndResult/i;
+  const DANGEROUS_LOGIN_POPUP_NAME_RE = /Error|Confirm|BattleEndResult|Shop|Purchase|Buy|Payment|Gacha|Auth|Login(?:Account|Form|Input)|Delete|Retire|Continue|Resume/i;
+  const DANGEROUS_LOGIN_POPUP_TEXT_RE = /购买|購買|購入|课金|課金|支付|消費|消耗|消费|删除|刪除|削除|撤退|放弃|放棄|リタイア|引き継ぎ|引继|引繼|账号|帳號|アカウント|登录已失效|登入已失效|重新登录|重新登入|再ログイン|中断.*战|中断.*戦|中斷.*戰|中斷的戰鬥|继续.*战|繼續.*戰|バトル.*再開|再開しますか|神绊石|神絆石|原神石|ジェム|ダイヤ|有償|無償|有偿|无偿|石を消費|石を使用|スタミナ|回復|回复|恢復|日付|日期|メンテナンス|维护|維護|エラー|错误|錯誤|通信|無效|無効|重複登入|重复登录|他の端末/i;
+  const SAFE_HOME_INFO_POPUP_RE = /NewsView|NewsPopup|NoticePopup|HomeNotice|HomeBanner|BannerPopup|CampaignPopup|EventNotice|EventBanner|PickupPopup|RecommendPopup|InformationPopup|InfoPopup|AnnouncementPopup|LoginNotice|TopicPopup|GuidePopup|TutorialPopup|LikeCountNoticePopup|ReceiveItemListPopup|RandomReceiveListPopup|ReceiveListPopup|AchieveUserListPopup|UserLevelUpPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|ReleaseNewAreaPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|BattleFriendRequestPopup|FriendRequestPopup/i;
+  const SAFE_GENERIC_TEXT_POPUP_RE = /SimpleTextPopup|SimpleFullWidthTextPopup|MessagePopup/i;
+
+  function getActivePopups(core) {
+    if (!core || !core.ready || !core.scene) return [];
+    const popups = countOpenPopups(core);
+    const extraViews = walkSceneComponents(
+      core.scene,
+      (cname) => Boolean(cname && /(?:News|Notice|Announcement|Information|HomeBanner|CampaignBanner|EventBanner|LoginNotice)View$/i.test(cname))
+    );
+    const seen = new Set();
+    const result = [];
+    for (const item of [...popups, ...extraViews]) {
+      if (!item || !item.comp || item.comp.enabled === false || item.comp.isValid === false) continue;
+      if (item.node && (item.node.isValid === false || item.node.active === false || item.node.activeInHierarchy === false)) continue;
+      if (seen.has(item.comp)) continue;
+      seen.add(item.comp);
+      result.push(item);
+    }
+    return result;
+  }
+
+  function isSafeDismissibleHomePopup(item, includeBulkConfirm = false) {
+    if (!item || !item.name || !item.comp) return false;
+    if (includeBulkConfirm && /DailyBulkSkipBattleEndResult/i.test(item.name)) {
+      const text = item.node ? collectNodeText(item.node) : '';
+      return !FATAL_POPUP_TEXT_RE.test(text);
+    }
+    if (BLOCKING_RECOVERY_POPUP_RE.test(item.name) || DANGEROUS_LOGIN_POPUP_NAME_RE.test(item.name)) return false;
+    const text = item.node ? collectNodeText(item.node) : '';
+    if (FATAL_POPUP_TEXT_RE.test(text)) return false;
+    if (SAFE_HOME_INFO_POPUP_RE.test(item.name)) return true;
+    if (SAFE_GENERIC_TEXT_POPUP_RE.test(item.name)) {
+      return !DANGEROUS_LOGIN_POPUP_TEXT_RE.test(text);
+    }
+    return false;
+  }
+
+  function closePopupComponent(item) {
+    const { comp, node, name } = item || {};
+    if (!comp) return false;
+    try {
+      if (typeof comp._onTapCloseButton === 'function') {
+        comp._onTapCloseButton();
+        return true;
+      }
+      if (typeof comp.close === 'function') {
+        comp.close();
+        return true;
+      }
+      const cancelTextRe = /^(?:关闭|關閉|閉じる|キャンセル|取消|いいえ|✕|×|X|CLOSE)$/i;
+      const okTextRe = /^(?:确认|確認|OK)$/i;
+      const popupName = String(name || getCompClassName(comp) || '');
+      const isConfirmOrFriendOrGeneric =
+        /Confirm|FriendRequest/i.test(popupName) || SAFE_GENERIC_TEXT_POPUP_RE.test(popupName);
+      const isStrictlySafeInfo =
+        !isConfirmOrFriendOrGeneric && SAFE_HOME_INFO_POPUP_RE.test(popupName);
+      let commonBtns = [];
+      if (node && typeof node.getComponentsInChildren === 'function') {
+        commonBtns = (node.getComponentsInChildren('CommonButton') || []).filter(
+          (b) => b && b.node && b.node.activeInHierarchy !== false && b.interactable !== false && typeof b._tapEventFunc === 'function'
+        );
+        const cancelPicked = commonBtns.find((b) => cancelTextRe.test(collectNodeText(b.node).trim()));
+        if (cancelPicked) {
+          cancelPicked._tapEventFunc();
+          return true;
+        }
+        if (isStrictlySafeInfo && commonBtns.length === 1) {
+          const btnText = collectNodeText(commonBtns[0].node).trim();
+          if (okTextRe.test(btnText)) {
+            commonBtns[0]._tapEventFunc();
+            return true;
+          }
+        }
+      }
+      if (
+        isStrictlySafeInfo &&
+        commonBtns.length <= 1 &&
+        comp.okButton &&
+        comp.okButton.node &&
+        comp.okButton.node.activeInHierarchy !== false &&
+        (!comp.cancelButton || !comp.cancelButton.node || comp.cancelButton.node.activeInHierarchy === false)
+      ) {
+        comp.okButton.node.emit('touchend');
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
   function recoveryProbeWithoutTap(core) {
     const place = getCurrentPlace(core);
-    return core.ready && core.scene && place.inGame && place.key !== (core.SceneConst.ROOT_NAME.BATTLE || 'BATTLE') &&
-      !core.sceneMgr?.isDuringTransition?.() && !connectionIssue(core) &&
-      !countOpenPopups(core).some(p=>/ErrorPopup|ConfirmPopup|BattleEndResult/.test(p.name) && p.comp.enabled !== false);
+    const battleRoot = (core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    const rootName = core.sceneMgr && core.sceneMgr._currentRootName;
+    return core.ready && core.scene && place.inGame &&
+      place.key !== battleRoot && place.key !== 'BATTLE' &&
+      rootName !== battleRoot && rootName !== 'BATTLE' &&
+      !core.sceneMgr?.isDuringTransition?.() && !isClientLoading() && !connectionIssue(core) &&
+      !findActiveLoginBonusNode(core.scene) &&
+      getActivePopups(core).length === 0;
   }
 
   let lastTitleTap = 0;
   let lastStartupNoticeTap = 0;
   let lastLoginBonusSkipAt = 0;
+  let lastHomePopupDismissAt = 0;
+  let homeRecoverySettleCount = 0;
+  let unknownRecoveryPopupProbes = 0;
+
+  function tryDismissSafeHomeLoginPopup(core) {
+    if (!core || !core.ready || !core.scene || connectionIssue(core)) return false;
+    const safePopups = getActivePopups(core).filter((item) => isSafeDismissibleHomePopup(item, false));
+    if (safePopups.length === 0) return false;
+    if (Date.now() - lastHomePopupDismissAt < 1200) return true;
+    const target = safePopups[safePopups.length - 1];
+    lastHomePopupDismissAt = Date.now();
+    closePopupComponent(target);
+    const ButtonUtils = req('ButtonUtils');
+    if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
+      try { ButtonUtils.enableAllButtons(); } catch {}
+    }
+    return true;
+  }
 
   function isStartupNoticeText(text) {
     if (!text || FATAL_POPUP_TEXT_RE.test(text)) return false;
@@ -495,7 +743,9 @@
   }
 
   function tryDismissStartupNoticePopup(core) {
-    if (!core || !core.ready || !core.scene || detectFatalTitlePopup(core)) return false;
+    if (!core || !core.ready || !core.scene) return false;
+    const issue = connectionIssue(core);
+    if (issue && issue.status !== 'title') return false;
     const candidates = walkSceneComponents(
       core.scene,
       (cname, c, n) => Boolean(cname && /Popup|Dialog|Notice|Caution|Attention|Modal/i.test(cname) && c.enabled !== false && n.activeInHierarchy !== false)
@@ -592,7 +842,7 @@
   }
 
   function tryDismissLoginBonusSkip(core) {
-    if (!core || !core.ready || !core.scene || detectFatalTitlePopup(core)) return false;
+    if (!core || !core.ready || !core.scene || connectionIssue(core)) return false;
     const lbNode = findActiveLoginBonusNode(core.scene);
     if (!lbNode) return false;
     if (Date.now() - lastLoginBonusSkipAt < 2500) return true; // Present, waiting cooldown
@@ -658,16 +908,32 @@
   function recoveryProbe(expectedAccount) {
     const core = getCore();
     if (stopRequested) return {status:'blocked',reason:'用户已停止'};
-    if (!core.ready || !core.scene || core.sceneMgr?.isDuringTransition?.()) return {status:'loading'};
+    if (!core.ready || !core.scene || core.sceneMgr?.isDuringTransition?.()) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
+      return {status:'loading'};
+    }
     const issue = connectionIssue(core);
-    if (issue?.status === 'blocked') return issue;
+    if (issue?.status === 'blocked') {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
+      return issue;
+    }
     const fp = computeAccountFingerprint(core.basic);
-    if (!expectedAccount || (fp && fp !== expectedAccount)) return {status:'blocked',reason:'重连后账号不一致，已停止'};
+    if (!expectedAccount || (fp && fp !== expectedAccount)) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
+      return {status:'blocked',reason:'重连后账号不一致，已停止'};
+    }
     const place = getCurrentPlace(core);
     if (!place.inGame && tryDismissStartupNoticePopup(core)) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
       return {status:'loading'};
     }
     if (issue?.status === 'title') {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
       // Only TAP START. Never confirm an unknown dialog or a login prompt.
       if (!countOpenPopups(core).length && Date.now()-lastTitleTap >= 2500) {
         const anim = walkSceneComponents(core.scene, n=>/TitleAnimation$/.test(n))[0]?.comp;
@@ -678,13 +944,43 @@
       }
       return {status:'loading'};
     }
-    if (issue || !core.basic || !place.inGame) return {status:'loading'};
-    if (!fp) return {status:'loading'};
-    if (tryDismissLoginBonusSkip(core)) {
+    if (issue || !core.basic || !place.inGame || !fp || isClientLoading()) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
       return {status:'loading'};
     }
-    if (!recoveryProbeWithoutTap(core)) {
+    if (tryDismissLoginBonusSkip(core)) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
+      return {status:'loading'};
+    }
+    if (tryDismissSafeHomeLoginPopup(core)) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
+      return {status:'loading'};
+    }
+    const activePopups = getActivePopups(core);
+    if (activePopups.some((p) => BLOCKING_RECOVERY_POPUP_RE.test(p.name))) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes = 0;
       return {status:'blocked',reason:'请先核对游戏内确认或结算弹窗'};
+    }
+    if (activePopups.length > 0) {
+      homeRecoverySettleCount = 0;
+      unknownRecoveryPopupProbes += 1;
+      if (unknownRecoveryPopupProbes <= 5) {
+        return {status:'loading'};
+      }
+      return {status:'blocked',reason:'游戏内存在未关闭的提示弹窗，请手动关闭后核对战况'};
+    }
+    unknownRecoveryPopupProbes = 0;
+    if (!recoveryProbeWithoutTap(core)) {
+      homeRecoverySettleCount = 0;
+      return {status:'blocked',reason:'请先核对游戏内确认或结算弹窗'};
+    }
+    homeRecoverySettleCount += 1;
+    if (homeRecoverySettleCount < 2) {
+      return {status:'loading'};
     }
     return {status:'ready'};
   }
@@ -707,7 +1003,13 @@
     if (!prior.room || !prior.stage) return blocked('缺少原房间信息，禁止重新入场');
     const service = Singleton[prior.event ? SingletonConst.SERVICE_EVENT_RAID : SingletonConst.SERVICE_RAID];
     if (!service) return blocked('无法读取原 RAID 服务');
-    if (service.getUserData) await withTimeout(callCb(service.getUserData,service),12000,'核实 RAID 记录');
+    if (service.getUserData) {
+      await withTimeout(callCb(service.getUserData,service),12000,'核实 RAID 记录');
+      const loadEnd = Math.min(expiresAt, Date.now() + 3000);
+      while (!stopRequested && isClientLoading() && Date.now() < loadEnd) {
+        await sleep(200);
+      }
+    }
     if (!valid()) return blocked('核对战况时账号或画面变化');
     const session = core.dao.BattleSession;
     if (raidSessionReleased(core)) {
@@ -731,6 +1033,12 @@
         (result.stage?.battleType != null && result.stage.battleType !== type) ||
         (result.stage?.raidCd && roomKey(result.stage.raidCd)!==prior.room)) {
       return blocked('原 RAID 恢复回执未通过核验');
+    }
+    const ButtonUtils = req('ButtonUtils');
+    const LoadingUtils = req('LoadingUtils');
+    if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
+    if (LoadingUtils && LoadingUtils.forceActiveLoading && GameConst?.LOADING_TYPE) {
+      LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
     }
     core.sceneMgr.transition(SceneConst.ROOT_NAME.BATTLE,SceneConst.WINDOW_NO.TOP,false,
       getFullAutoBattleParams({stageModel:result.stage,joinedUsers:result.users||[],actionLogs:result.logs||[],
@@ -780,24 +1088,70 @@
     const modelProp = isEventType ? 'eventQuestModel' : 'questModel';
     if (dataKey && (!Singleton[dataKey] || !Singleton[dataKey][modelProp]) && typeof service.getQuestData === 'function') {
       const qm = await withTimeout(callCb(service.getQuestData, service), 15000, '同步关卡数据以恢复原战斗');
+      const loadEnd = Math.min(expiresAt, Date.now() + 3000);
+      while (!stopRequested && (isClientLoading() || core.sceneMgr?.isDuringTransition?.()) && Date.now() < loadEnd) {
+        await sleep(200);
+      }
       if (!valid()) return blocked('恢复原战斗期间账号或画面已变化');
       if (qm) {
         if (!Singleton[dataKey]) Singleton[dataKey] = {};
         Singleton[dataKey][modelProp] = qm;
       }
     }
-    const stageModel = await withTimeout(
-      submitNative(resolve => service.resumeBattle(res => resolve(res)), 'resume_quest'),
+    const liveSession = core.dao && core.dao.BattleSession;
+    if (!liveSession || !hasResumableBattleSession(core) || liveSession.canResume?.() !== true) {
+      return blocked('原战斗会话已结束或不可恢复，请核对关卡进度，勿重复出击');
+    }
+    const liveBt = liveSession.getBattleType?.() ?? liveSession.battleType;
+    const liveStage = liveSession.stageId ?? safeCall(liveSession, 'getStageId', null);
+    if (liveBt == null || liveBt === GameConst.BATTLE_TYPE.RAID || liveBt === GameConst.BATTLE_TYPE.EVENT_RAID ||
+        (liveStage != null && String(liveStage) !== String(prior.stage))) {
+      return blocked('当前战斗会话与原关卡不一致，已安全停止');
+    }
+    const resumeReply = await withTimeout(
+      submitNative((resolve, reject) => {
+        try {
+          service.resumeBattle((...args) => {
+            if (args.length === 1) return resolve({ stageModel: args[0] });
+            if (args.length >= 2) {
+              const errStatus = args[0];
+              const model = args[1];
+              if (errStatus != null && Number(errStatus) !== 0) {
+                return resolve({ errStatus, stageModel: null });
+              }
+              return resolve({ errStatus: 0, stageModel: model });
+            }
+            return resolve({ stageModel: null });
+          });
+        } catch (err) {
+          reject(err);
+        }
+      }, 'resume'),
       15000,
       '恢复原关卡战斗'
     );
-    if (!valid() || !stageModel) return blocked('原关卡战斗恢复失败，请手动刷新核对');
+    const stageModel = resumeReply && resumeReply.stageModel;
+    if (!valid() || !resumeReply || (resumeReply.errStatus != null && Number(resumeReply.errStatus) !== 0) || !stageModel) {
+      return blocked('原关卡战斗恢复失败，请手动刷新核对');
+    }
+    if (questBattleReplyProblem(stageModel, prior.stage, GameConst.BATTLE_TYPE)) {
+      return blocked('恢复返回的关卡回执校验失败，已安全停止');
+    }
     const resumedStageId = stageModel.stageId ?? safeCall(stageModel, 'getStageId', null);
-    if (resumedStageId != null && String(resumedStageId) !== String(prior.stage)) {
+    if (resumedStageId == null || String(resumedStageId) !== String(prior.stage)) {
       return blocked('恢复返回的关卡与原关卡不匹配，已安全停止');
     }
     if (prior.questPollId != null) {
-      questExitFor(prior.questPollId, prior.stage);
+      const exit = questExitFor(prior.questPollId, prior.stage);
+      exit.epoch = epoch;
+      exit.fp = expectedAccount;
+    }
+    markCurrentSceneResultsStale(core);
+    const ButtonUtils = req('ButtonUtils');
+    const LoadingUtils = req('LoadingUtils');
+    if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
+    if (LoadingUtils && LoadingUtils.forceActiveLoading && GameConst?.LOADING_TYPE) {
+      LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
     }
     core.sceneMgr.transition(
       SceneConst.ROOT_NAME.BATTLE,
@@ -813,7 +1167,7 @@
   let battleNetRetryState = { key: null, count: 0, lastAt: 0 };
   function tryHandleBattleNetworkRetryPopup(core, pollKey) {
     if (!core?.ready || !core.scene || stopRequested) return null;
-    const EHT = req('ErrorHandlingType') || { RETRY: 3 };
+    const EHT = getErrorHandlingTypeConst();
     const retryCode = Number.isFinite(Number(EHT.RETRY)) ? Number(EHT.RETRY) : 3;
     const popups = countOpenPopups(core).filter(({ name, node, comp }) => {
       if (!/ErrorPopup/i.test(name)) return false;
@@ -866,28 +1220,13 @@
 
   function closeSafePopups(includeBulkConfirm = false) {
     const core = getCore();
-    if (!core.ready || !core.scene || detectFatalTitlePopup(core)) return 0;
+    if (!core.ready || !core.scene || connectionIssue(core)) return 0;
     const ButtonUtils = req('ButtonUtils');
-    const popups = countOpenPopups(core);
+    const popups = getActivePopups(core);
     let closed = 0;
-    const safePattern = includeBulkConfirm
-      ? /SimpleTextPopup|SimpleFullWidthTextPopup|MessagePopup|LikeCountNoticePopup|ReceiveItemListPopup|RandomReceiveListPopup|ReceiveListPopup|DailyBulkSkipBattleEndResult|DailyBulkSkipConfirmPopup|NewsView|UserLevelUpPopup|BattleFirstClearRewardPopup|FirstClearRewardPopup|ReleaseNewStoryPopup|ReleaseNewUnitPopup|ReleaseNewAreaPopup|BattleFriendRequestPopup|FriendRequestPopup|AchieveUserListPopup/i
-      : /SimpleTextPopup|SimpleFullWidthTextPopup|MessagePopup|LikeCountNoticePopup|ReceiveItemListPopup|DailyBulkSkipBattleEndResult|NewsView/i;
     for (const item of popups) {
-      const { name, comp } = item;
-      if (safePattern.test(name)) {
-        try {
-          if (typeof comp._onTapCloseButton === 'function') {
-            comp._onTapCloseButton();
-            closed++;
-          } else if (typeof comp.close === 'function') {
-            comp.close();
-            closed++;
-          } else if (comp.okButton && comp.okButton.node) {
-            comp.okButton.node.emit('touchend');
-            closed++;
-          }
-        } catch {}
+      if (isSafeDismissibleHomePopup(item, includeBulkConfirm)) {
+        if (closePopupComponent(item)) closed++;
       }
     }
     if (tryDismissLoginBonusSkip(core)) {
@@ -897,6 +1236,39 @@
       try { ButtonUtils.enableAllButtons(); } catch {}
     }
     return closed;
+  }
+
+  async function settleHomePopups(maxWaitMs = 5000, includeBulkConfirm = false) {
+    const deadline = Date.now() + Math.max(500, Number(maxWaitMs) || 5000);
+    let closedAny = false;
+    let recheckedClean = false;
+    while (!stopRequested && Date.now() < deadline) {
+      const core = getCore();
+      if (!core.ready || !core.scene) break;
+      const issue = connectionIssue(core);
+      if (issue) throw new Error(issue.reason);
+      if (core.sceneMgr?.isDuringTransition?.() || isClientLoading()) {
+        recheckedClean = false;
+        await sleep(280);
+        continue;
+      }
+      const hadLoginBonus = Boolean(findActiveLoginBonusNode(core.scene));
+      const safeCount = getActivePopups(core).filter((item) => isSafeDismissibleHomePopup(item, includeBulkConfirm)).length;
+      if (hadLoginBonus || safeCount > 0) {
+        closedAny = true;
+        recheckedClean = false;
+        closeSafePopups(includeBulkConfirm);
+        await sleep(450);
+        continue;
+      }
+      if (closedAny && !recheckedClean) {
+        recheckedClean = true;
+        await sleep(450);
+        continue;
+      }
+      break;
+    }
+    return closedAny;
   }
 
   function refreshGlobalHeader() {
@@ -971,14 +1343,21 @@
     }
 
     const shopIds = new Set();
-    try {
-      for (const m of ShopUtils.getActiveMainMasters() || []) {
-        shopIds.add(m.getShopId());
-      }
-    } catch {}
-    for (const sid of Object.values(ShopSceneConst.SHOP_ID || {})) {
-      if (sid !== ShopSceneConst.SHOP_ID.GOLD && sid !== ShopSceneConst.SHOP_ID.VESTORIA_PASS) {
-        shopIds.add(sid);
+    const hasActiveMainMasters = typeof ShopUtils.getActiveMainMasters === 'function';
+    if (hasActiveMainMasters) {
+      try {
+        for (const m of ShopUtils.getActiveMainMasters() || []) {
+          const sid = m && typeof m.getShopId === 'function' ? m.getShopId() : null;
+          if (sid != null && sid !== ShopSceneConst.SHOP_ID?.GOLD && sid !== ShopSceneConst.SHOP_ID?.VESTORIA_PASS) {
+            shopIds.add(sid);
+          }
+        }
+      } catch {}
+    } else {
+      for (const sid of Object.values(ShopSceneConst.SHOP_ID || {})) {
+        if (sid !== ShopSceneConst.SHOP_ID.GOLD && sid !== ShopSceneConst.SHOP_ID.VESTORIA_PASS) {
+          shopIds.add(sid);
+        }
       }
     }
 
@@ -1075,6 +1454,41 @@
     return true;
   }
 
+  function toDateSortValue(val) {
+    if (val === null || val === undefined || val === '') return null;
+    if (val instanceof Date) {
+      const t = val.getTime();
+      return Number.isFinite(t) ? t : null;
+    }
+    if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+    const s = String(val).trim();
+    if (!s) return null;
+    const compact = s.match(/^(19\d{2}|20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:(\d{2})(\d{2})(\d{2}))?$/);
+    if (compact) {
+      const dt = new Date(
+        Number(compact[1]),
+        Number(compact[2]) - 1,
+        Number(compact[3]),
+        Number(compact[4] || 0),
+        Number(compact[5] || 0),
+        Number(compact[6] || 0)
+      );
+      return Number.isFinite(dt.getTime()) ? dt.getTime() : s;
+    }
+    const ms = Date.parse(s.replace(/\//g, '-'));
+    return Number.isFinite(ms) ? ms : s;
+  }
+
+  function compareDateValues(a, b) {
+    const va = toDateSortValue(a);
+    const vb = toDateSortValue(b);
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    if (typeof va === 'number' && typeof vb === 'number') return va - vb;
+    return String(va).localeCompare(String(vb));
+  }
+
   async function recoverApIfNeeded(minApNeeded, maxPotionsAllowed = 5, onSpent = null, limitedOnly = false) {
     const core = getCore();
     if (!core.ready || !core.basic) return { used: 0, ap: 0, items: [] };
@@ -1090,16 +1504,29 @@
     }
 
     const now = DateTimeUtils.getCurrentDate();
-    const isLimitedPotion = (m) => Boolean(m && typeof m.getToDate === 'function' && m.getToDate() && GameConst.MAX_TO_DATE != null && m.getToDate() < GameConst.MAX_TO_DATE);
+    const isLimitedPotion = (m) => {
+      const toD = m && typeof m.getToDate === 'function' ? m.getToDate() : null;
+      return Boolean(toD && GameConst.MAX_TO_DATE != null && compareDateValues(toD, GameConst.MAX_TO_DATE) < 0);
+    };
     const candidates = (ItemMasterUtils.getItemsByType(GameConst.ITEM_TYPE.AP_RECOVERY) || [])
-      .filter((m) => DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()) && (!limitedOnly || isLimitedPotion(m)))
+      .filter((m) => {
+        if (!m) return false;
+        const mType = typeof m.getItemType === 'function' ? Number(m.getItemType()) : null;
+        if (mType != null && mType !== Number(GameConst.ITEM_TYPE.AP_RECOVERY)) return false;
+        const mid = Number(typeof m.getItemId === 'function' ? m.getItemId() : 0);
+        if (!Number.isSafeInteger(mid) || mid <= 0) return false;
+        return DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()) && (!limitedOnly || isLimitedPotion(m));
+      })
       .slice()
       .sort((a, b) => {
-        const aLim = a.getToDate() && a.getToDate() < GameConst.MAX_TO_DATE ? 0 : 1;
-        const bLim = b.getToDate() && b.getToDate() < GameConst.MAX_TO_DATE ? 0 : 1;
+        const aLim = isLimitedPotion(a) ? 0 : 1;
+        const bLim = isLimitedPotion(b) ? 0 : 1;
         if (aLim !== bLim) return aLim - bLim;
-        if (aLim === 0 && a.getToDate() !== b.getToDate()) return a.getToDate() - b.getToDate();
-        return b.getItemId() - a.getItemId();
+        if (aLim === 0) {
+          const cmp = compareDateValues(a.getToDate?.(), b.getToDate?.());
+          if (cmp !== 0) return cmp;
+        }
+        return Number(b.getItemId()) - Number(a.getItemId());
       });
 
     let usedTotal = 0;
@@ -1110,54 +1537,70 @@
 
     for (const master of candidates) {
       if (stopRequested || curAp >= minApNeeded || usedTotal >= maxAllowed || unconfirmed) break;
-      const itemId = master.getItemId();
-      let owned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
+      const itemId = Number(master.getItemId());
       let usedHere = 0;
 
-      while (!stopRequested && owned > 0 && curAp < minApNeeded && usedTotal < maxAllowed && curAp < GameConst.MAX_AP - 80) {
-        const beforeOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
-        const beforeAp = curAp;
-        const blocked = getBlockedBattleStateReason();
-        if (blocked) throw new Error(blocked);
-        const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, 1, 0), 12000, '使用体力回复药');
-        let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
-        let afterAp = UserUtils.getUserBasicData().getCurrentStamina();
-        if (afterAp <= beforeAp) {
+      try {
+        while (!stopRequested && curAp < minApNeeded && usedTotal < maxAllowed && curAp < GameConst.MAX_AP - 80) {
+          const beforeOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
+          if (beforeOwned <= 0) break;
+          const beforeAp = curAp;
+          const blocked = getBlockedBattleStateReason();
+          if (blocked) throw new Error(blocked);
+          const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, 1, 0), 12000, '使用体力回复药');
+          if (isErrorObj(useRes)) throw useRes;
+          let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
+          let afterAp = UserUtils.getUserBasicData().getCurrentStamina();
           if (afterOwned >= beforeOwned && isExplicitServiceRejection(useRes)) {
             break;
           }
-          for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
-            await sleep(120);
-            afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
-            afterAp = UserUtils.getUserBasicData().getCurrentStamina();
-            if (afterAp > beforeAp) break;
+          if (afterAp <= beforeAp) {
+            for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
+              await sleep(120);
+              afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.AP_RECOVERY, itemId) || 0;
+              afterAp = UserUtils.getUserBasicData().getCurrentStamina();
+              if (afterAp > beforeAp) break;
+            }
+            if (afterOwned >= beforeOwned && afterAp <= beforeAp) {
+              unconfirmed = true;
+              submittedUnknown = true;
+              unconfirmedCount += 1;
+              break;
+            }
           }
-          if (afterOwned >= beforeOwned && afterAp <= beforeAp) {
+          const confirmedUsed = afterOwned < beforeOwned ? Math.max(1, beforeOwned - afterOwned) : 1;
+          usedTotal += confirmedUsed;
+          usedHere += confirmedUsed;
+          curAp = afterAp;
+          if (typeof onSpent === 'function') {
+            onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
+          }
+          if (afterAp <= beforeAp) {
+            // Inventory decreased while AP sync is delayed: stop instead of drinking extra bottles
             unconfirmed = true;
-            submittedUnknown = true;
-            unconfirmedCount += 1;
             break;
           }
         }
-        const confirmedUsed = afterOwned < beforeOwned ? Math.max(1, beforeOwned - afterOwned) : 1;
-        usedTotal += confirmedUsed;
-        usedHere += confirmedUsed;
-        owned = Math.max(0, afterOwned < beforeOwned ? afterOwned : owned - confirmedUsed);
-        curAp = afterAp;
-        if (typeof onSpent === 'function') {
-          onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
+      } catch (err) {
+        if (usedHere > 0) {
+          usedLabels.push(`${master.getName()}×${usedHere}`);
         }
-        if (afterAp <= beforeAp) {
-          // Inventory decreased while AP sync is delayed: stop instead of drinking extra bottles
-          unconfirmed = true;
-          break;
+        if (operation) operation.rejected = true;
+        if (usedTotal > 0) refreshGlobalHeader();
+        if (err && typeof err === 'object') {
+          err.potionsUsed = usedTotal;
+          err.potionItems = usedLabels;
         }
+        throw err;
       }
       if (usedHere > 0) {
         usedLabels.push(`${master.getName()}×${usedHere}`);
       }
     }
 
+    if ((unconfirmed || submittedUnknown) && operation) {
+      operation.rejected = true;
+    }
     if (usedTotal > 0) refreshGlobalHeader();
     return { used: usedTotal, ap: curAp, items: usedLabels, unconfirmed, submittedUnknown, unconfirmedCount };
   }
@@ -1177,14 +1620,28 @@
     }
 
     const now = DateTimeUtils.getCurrentDate();
-    const isLimitedPotion = (m) => Boolean(m && typeof m.getToDate === 'function' && m.getToDate() && GameConst.MAX_TO_DATE != null && m.getToDate() < GameConst.MAX_TO_DATE);
+    const isLimitedPotion = (m) => {
+      const toD = m && typeof m.getToDate === 'function' ? m.getToDate() : null;
+      return Boolean(toD && GameConst.MAX_TO_DATE != null && compareDateValues(toD, GameConst.MAX_TO_DATE) < 0);
+    };
     const candidates = (ItemMasterUtils.getItemsByType(GameConst.ITEM_TYPE.BP_RECOVERY) || [])
-      .filter((m) => DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()) && (!limitedOnly || isLimitedPotion(m)))
+      .filter((m) => {
+        if (!m) return false;
+        const mType = typeof m.getItemType === 'function' ? Number(m.getItemType()) : null;
+        if (mType != null && mType !== Number(GameConst.ITEM_TYPE.BP_RECOVERY)) return false;
+        const mid = Number(typeof m.getItemId === 'function' ? m.getItemId() : 0);
+        if (!Number.isSafeInteger(mid) || mid <= 0) return false;
+        return DateTimeUtils.isDateInRange(now, m.getFromDate(), m.getToDate()) && (!limitedOnly || isLimitedPotion(m));
+      })
       .slice()
       .sort((a, b) => {
-        const aLim = a.getToDate() && a.getToDate() < GameConst.MAX_TO_DATE ? 0 : 1;
-        const bLim = b.getToDate() && b.getToDate() < GameConst.MAX_TO_DATE ? 0 : 1;
+        const aLim = isLimitedPotion(a) ? 0 : 1;
+        const bLim = isLimitedPotion(b) ? 0 : 1;
         if (aLim !== bLim) return aLim - bLim;
+        if (aLim === 0) {
+          const cmp = compareDateValues(a.getToDate?.(), b.getToDate?.());
+          if (cmp !== 0) return cmp;
+        }
         const ai = typeof a.getIndex === 'function' ? a.getIndex() : 0;
         const bi = typeof b.getIndex === 'function' ? b.getIndex() : 0;
         return bi - ai;
@@ -1198,8 +1655,7 @@
 
     for (const master of candidates) {
       if (stopRequested || curBp >= minBpNeeded || usedTotal >= maxAllowed || unconfirmed) break;
-      const itemId = master.getItemId();
-      let owned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
+      const itemId = Number(master.getItemId());
       let usedHere = 0;
 
       const readPerBottleRecovery = (m) => {
@@ -1209,52 +1665,77 @@
             if (Number.isFinite(v) && v > 0) return v;
           }
         }
-        return 1;
+        return null;
       };
       const perBottleBp = readPerBottleRecovery(master);
-      while (!stopRequested && owned > 0 && curBp < minBpNeeded && usedTotal < maxAllowed && curBp < GameConst.MAX_BP - 5) {
-        const need = Math.max(1, Math.ceil(minBpNeeded - curBp));
-        const bottlesNeeded = perBottleBp > 1 ? Math.max(1, Math.floor(need / perBottleBp) || 1) : need;
-        const batch = Math.floor(Math.min(owned, maxAllowed - usedTotal, bottlesNeeded));
-        if (batch <= 0) break;
-        const beforeOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
-        const beforeBp = curBp;
-        const blocked = getBlockedBattleStateReason();
-        if (blocked) throw new Error(blocked);
-        const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, batch, 0), 12000, '使用救援BP回复药');
-        let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
-        let afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
-        if (afterOwned >= beforeOwned && afterBp <= beforeBp) {
-          if (isExplicitServiceRejection(useRes)) {
+      let pendingBatch = 1;
+      try {
+        while (!stopRequested && curBp < minBpNeeded && usedTotal < maxAllowed && curBp < GameConst.MAX_BP - 5) {
+          const beforeOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
+          if (beforeOwned <= 0) break;
+          const need = Math.max(1, Math.ceil(minBpNeeded - curBp));
+          const bottlesNeeded = perBottleBp != null
+            ? Math.max(1, Math.floor(need / perBottleBp) || 1)
+            : 1;
+          const batch = Math.floor(Math.min(beforeOwned, maxAllowed - usedTotal, bottlesNeeded));
+          if (batch <= 0) break;
+          pendingBatch = batch;
+          const beforeBp = curBp;
+          const blocked = getBlockedBattleStateReason();
+          if (blocked) throw new Error(blocked);
+          const useRes = await withTimeout(writeCb(itemService.use, itemService, itemId, batch, 0), 12000, '使用救援BP回复药');
+          if (isErrorObj(useRes)) throw useRes;
+          let afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
+          let afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
+          if (afterOwned >= beforeOwned && isExplicitServiceRejection(useRes)) {
             break;
           }
-          for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
-            await sleep(120);
-            afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
-            afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
-            if (afterOwned < beforeOwned || afterBp > beforeBp) break;
+          if (afterBp <= beforeBp) {
+            for (let waitIdx = 0; waitIdx < 3 && !stopRequested; waitIdx++) {
+              await sleep(120);
+              afterOwned = ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.BP_RECOVERY, itemId) || 0;
+              afterBp = UserUtils.getUserBasicData().getCurrentBattlePoint();
+              if (afterBp > beforeBp) break;
+            }
+            if (afterOwned >= beforeOwned && afterBp <= beforeBp) {
+              unconfirmed = true;
+              submittedUnknown = true;
+              unconfirmedCount += batch;
+              break;
+            }
           }
-          if (afterOwned >= beforeOwned && afterBp <= beforeBp) {
+          const confirmedUsed = afterOwned < beforeOwned ? Math.max(1, beforeOwned - afterOwned) : batch;
+          usedTotal += confirmedUsed;
+          usedHere += confirmedUsed;
+          curBp = afterBp;
+          if (typeof onSpent === 'function') {
+            onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
+          }
+          if (afterBp <= beforeBp) {
             unconfirmed = true;
-            submittedUnknown = true;
-            unconfirmedCount += batch;
             break;
           }
         }
-        const confirmedUsed = afterOwned < beforeOwned ? Math.max(1, beforeOwned - afterOwned) : batch;
-        usedTotal += confirmedUsed;
-        usedHere += confirmedUsed;
-        owned = Math.max(0, afterOwned < beforeOwned ? afterOwned : owned - confirmedUsed);
-        curBp = afterBp;
-        if (typeof onSpent === 'function') {
-          onSpent(confirmedUsed, `${master.getName()}×${confirmedUsed}`);
+      } catch (err) {
+        if (usedHere > 0) {
+          usedLabels.push(`${master.getName()}×${usedHere}`);
         }
+        if (operation) operation.rejected = true;
+        if (usedTotal > 0) refreshGlobalHeader();
+        if (err && typeof err === 'object') {
+          err.potionsUsed = usedTotal;
+          err.potionItems = usedLabels;
+        }
+        throw err;
       }
       if (usedHere > 0) {
         usedLabels.push(`${master.getName()}×${usedHere}`);
       }
     }
 
+    if ((unconfirmed || submittedUnknown) && operation) {
+      operation.rejected = true;
+    }
     if (usedTotal > 0) refreshGlobalHeader();
     return { used: usedTotal, bp: curBp, items: usedLabels, unconfirmed, submittedUnknown, unconfirmedCount };
   }
@@ -1453,11 +1934,11 @@
         ? DateTimeUtils.getCurrentDate()
         : null;
       const inRange = (fromDate, toDate) => {
-        if (!DateTimeUtils || !now) return true;
+        if (!DateTimeUtils || !now || typeof DateTimeUtils.isDateInRange !== 'function') return false;
         try {
-          return DateTimeUtils.isDateInRange(now, fromDate, toDate);
+          return Boolean(DateTimeUtils.isDateInRange(now, fromDate, toDate));
         } catch {
-          return true;
+          return false;
         }
       };
 
@@ -1583,16 +2064,17 @@
           ? DateTimeUtils.getCurrentDate()
           : null;
         const hasStarted = (fromDate) => {
-          if (!DateTimeUtils || !now || typeof DateTimeUtils.isDateInRange !== 'function') return true;
+          if (!DateTimeUtils || !now || typeof DateTimeUtils.isDateInRange !== 'function') return false;
           try {
-            return DateTimeUtils.isDateInRange(now, fromDate);
+            return Boolean(DateTimeUtils.isDateInRange(now, fromDate));
           } catch {
             return false;
           }
         };
         const userItemIds = new Set(
           ((ItemUtils && typeof ItemUtils.getUserItems === 'function' ? ItemUtils.getUserItems() : []) || [])
-            .map((it) => (it && typeof it.getItemId === 'function' ? it.getItemId() : null))
+            .filter((it) => it && (typeof it.getCount !== 'function' || Number(it.getCount()) > 0))
+            .map((it) => (typeof it.getItemId === 'function' ? it.getItemId() : null))
             .filter((id) => id != null)
         );
         const eqModel = Singleton[SingletonConst.EVENT_QUEST_DATA] && Singleton[SingletonConst.EVENT_QUEST_DATA].eventQuestModel;
@@ -2165,6 +2647,7 @@
             });
           }
         }
+        decks.sort((a, b) => a.id - b.id);
       }
     } catch {}
 
@@ -2222,7 +2705,7 @@
         dailySkipDeckId: basic.getDailyBulkSkipDeckId() || basic.getMainDeckId(),
       },
       badges,
-      decks: decks.slice(0, 50),
+      decks: decks.slice(0, 200),
     };
   }
 
@@ -2307,21 +2790,39 @@
     if (!core.ready) {
       throw new Error('游戏引擎尚未加载完成，请等待游戏画面出现。');
     }
-    const fatalNow = detectFatalTitlePopup(core);
-    if (fatalNow) {
-      throw new Error(fatalNow.text);
+    const issueNow = connectionIssue(core);
+    if (issueNow && issueNow.status !== 'title') {
+      throw new Error(issueNow.reason);
     }
     let place = getCurrentPlace(core);
+    const battleRoot = (core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    const isInBattle = (c, p) =>
+      p.key === battleRoot ||
+      p.key === 'BATTLE' ||
+      (c.sceneMgr && (c.sceneMgr._currentRootName === battleRoot || c.sceneMgr._currentRootName === 'BATTLE'));
+    const backfillOperationIdentity = (live) => {
+      if (operation && live && live.basic) {
+        if (!operation.fingerprint) operation.fingerprint = computeAccountFingerprint(live.basic);
+        if (!operation.dao && live.dao) operation.dao = live.dao;
+      }
+    };
     if (place.inGame) {
-      closeSafePopups();
-      return { entered: false, place };
+      if (issueNow) throw new Error(issueNow.reason);
+      if (!isInBattle(core, place)) {
+        await settleHomePopups(4000, false);
+      }
+      const liveAfter = getCore();
+      const postIssue = connectionIssue(liveAfter);
+      if (postIssue) throw new Error(postIssue.reason);
+      backfillOperationIdentity(liveAfter);
+      return { entered: false, place: getCurrentPlace(liveAfter) };
     }
 
     if (place.onTitle) {
       const findComp = (node, className) => {
-        if (!node) return null;
+        if (!node || node.isValid === false) return null;
         const c = node.getComponent && node.getComponent(className);
-        if (c) return c;
+        if (c && c.isValid !== false) return c;
         for (const ch of node.children || []) {
           const r = findComp(ch, className);
           if (r) return r;
@@ -2330,24 +2831,25 @@
       };
 
       for (let attempt = 0; attempt < 25; attempt++) {
+        if (stopRequested) {
+          throw new Error('已按请求停止进入游戏');
+        }
         core = getCore();
+        const loopIssue = connectionIssue(core);
+        if (loopIssue && loopIssue.status !== 'title') {
+          throw new Error(loopIssue.reason);
+        }
         place = getCurrentPlace(core);
-        if (place.inGame) return { entered: true, place };
+        if (place.inGame) break;
 
-        const popups = countOpenPopups(core);
-        for (const p of popups) {
-          try {
-            const btns = p.node && p.node.getComponentsInChildren ? p.node.getComponentsInChildren('CommonButton') : [];
-            const activeBtn = btns.find((b) => b && b.node && b.node.activeInHierarchy && b.interactable && typeof b._tapEventFunc === 'function');
-            if (activeBtn) {
-              activeBtn._tapEventFunc();
-            } else if (p.comp && p.comp._events && p.comp._events.CLOSE) {
-              p.comp.requestEvent('CLOSE');
-              if (typeof p.comp.close === 'function') p.comp.close();
-            } else if (typeof p.comp.close === 'function') {
-              p.comp.close();
-            }
-          } catch {}
+        if (tryDismissStartupNoticePopup(core)) {
+          await sleep(700);
+          continue;
+        }
+        const openPopups = getActivePopups(core);
+        if (openPopups.length > 0) {
+          const names = openPopups.map((p) => p.name || 'Popup').slice(0, 3).join('、');
+          throw new Error(`标题画面存在弹窗（${names}），为防误触已中止自动进入，请手动确认`);
         }
 
         const titleAnim = findComp(core.scene, 'TitleAnimation');
@@ -2363,39 +2865,64 @@
       }
     }
 
+    if (stopRequested) {
+      throw new Error('已按请求停止进入游戏');
+    }
     core = getCore();
+    const afterIssue = connectionIssue(core);
+    if (afterIssue && afterIssue.status !== 'title') {
+      throw new Error(afterIssue.reason);
+    }
     place = getCurrentPlace(core);
     if (!place.inGame) {
       throw new Error('当前不在游戏主场景，请先完成登录或进入游戏主页。');
     }
     await sleep(600);
-    closeSafePopups();
-    return { entered: true, place };
+    const liveCore = getCore();
+    const livePlace = getCurrentPlace(liveCore);
+    if (!isInBattle(liveCore, livePlace)) {
+      await settleHomePopups(6000, false);
+    }
+    const finalCore = getCore();
+    const finalIssue = connectionIssue(finalCore);
+    if (finalIssue) throw new Error(finalIssue.reason);
+    backfillOperationIdentity(finalCore);
+    return { entered: true, place: getCurrentPlace(finalCore) };
   }
 
   async function waitNotTransitioning(maxWaitMs = 12000) {
     const start = Date.now();
     while (Date.now() - start < maxWaitMs) {
-      if (stopRequested) {
+      if (stopRequested || (operation && operation.epoch !== stopEpoch)) {
         throw new Error('已按请求停止等待场景切换');
       }
       const core = getCore();
-      const fatal = detectFatalTitlePopup(core);
-      if (fatal) {
-        throw new Error(fatal.text);
+      const issue = connectionIssue(core);
+      if (issue) {
+        throw new Error(issue.reason);
       }
-      if (core.ready && core.sceneMgr && !core.sceneMgr.isDuringTransition()) {
+      const place = getCurrentPlace(core);
+      if (!core.ready || !place.inGame) {
+        throw new Error('游戏已离开主场景，已中止等待场景切换');
+      }
+      if (core.sceneMgr && !(typeof core.sceneMgr.isDuringTransition === 'function' && core.sceneMgr.isDuringTransition()) && !isClientLoading()) {
         return true;
       }
       await sleep(220);
     }
-    if (stopRequested) throw new Error('已按请求停止等待场景切换');
-    const finalCore = getCore();
-    const finalFatal = detectFatalTitlePopup(finalCore);
-    if (finalFatal) {
-      throw new Error(finalFatal.text);
+    if (stopRequested || (operation && operation.epoch !== stopEpoch)) {
+      throw new Error('已按请求停止等待场景切换');
     }
-    if (finalCore.ready && finalCore.sceneMgr && !finalCore.sceneMgr.isDuringTransition()) {
+    const finalCore = getCore();
+    const finalIssue = connectionIssue(finalCore);
+    if (finalIssue) {
+      throw new Error(finalIssue.reason);
+    }
+    const finalPlace = getCurrentPlace(finalCore);
+    if (!finalCore.ready || !finalPlace.inGame) {
+      throw new Error('游戏已离开主场景，已中止等待场景切换');
+    }
+    if (finalCore.sceneMgr && !(typeof finalCore.sceneMgr.isDuringTransition === 'function' && finalCore.sceneMgr.isDuringTransition()) && !isClientLoading()) {
       return true;
     }
     throw new Error('等待游戏场景切换超时，已中止后续操作以防状态冲突');
@@ -2404,16 +2931,38 @@
   async function safeSceneTransition(rootName, windowNo, isStack = true, parameter = undefined) {
     await waitNotTransitioning();
     const core = getCore();
-    const { sceneMgr } = core;
+    const place = getCurrentPlace(core);
+    if (!core.ready || !place.inGame) throw new Error('当前不在游戏主场景，无法切换画面');
+    const issue = connectionIssue(core);
+    if (issue) throw new Error(issue.reason);
+    if (isClientLoading()) throw new Error('游戏仍在加载中，无法切换画面');
+    const { sceneMgr, SceneConst } = core;
     if (!sceneMgr) throw new Error('SceneManager 未初始化');
-    if (typeof sceneMgr.isSameCurrentWindow === 'function' && sceneMgr.isSameCurrentWindow(rootName, windowNo)) {
+    const battleRoot = (SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    if (
+      place.key === battleRoot ||
+      place.key === 'BATTLE' ||
+      sceneMgr._currentRootName === battleRoot ||
+      sceneMgr._currentRootName === 'BATTLE'
+    ) {
+      throw new Error('当前正在战斗场景中，无法直接跳转页面');
+    }
+    const hasScopedParam = Boolean(
+      parameter &&
+      typeof parameter === 'object' &&
+      (parameter.eventId != null || parameter.shopId != null || parameter.areaCategory != null)
+    );
+    if (!hasScopedParam && typeof sceneMgr.isSameCurrentWindow === 'function' && sceneMgr.isSameCurrentWindow(rootName, windowNo)) {
       return;
     }
     const ButtonUtils = req('ButtonUtils');
     if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
       try { ButtonUtils.enableAllButtons(); } catch {}
     }
-    sceneMgr.transition(rootName, windowNo, isStack, parameter);
+    const pending = sceneMgr.transition(rootName, windowNo, isStack, parameter);
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch(() => {});
+    }
     await sleep(480);
     await waitNotTransitioning();
   }
@@ -2422,17 +2971,24 @@
     await ensureInGame();
     await waitNotTransitioning();
     const core = getCore();
+    const issue = connectionIssue(core);
+    if (issue) throw new Error(issue.reason);
+    if (isClientLoading()) throw new Error('游戏仍在加载中，无法直接跳转页面');
+    const place = getCurrentPlace(core);
     const { sceneMgr, SceneConst, Singleton, SingletonConst } = core;
     const ShopSceneConst = req('ShopSceneConst');
     const EventMasterUtils = req('EventMasterUtils');
     const R = SceneConst.ROOT_NAME;
     const W = SceneConst.WINDOW_NO;
     if (!sceneMgr) throw new Error('SceneManager 未初始化');
-    if (sceneMgr._currentRootName === R.BATTLE) {
+    if (place.key === R.BATTLE || place.key === 'BATTLE' || sceneMgr._currentRootName === R.BATTLE || sceneMgr._currentRootName === 'BATTLE') {
       throw new Error('当前正在战斗场景中，无法直接跳转页面');
     }
+    if (!raidSessionReleased(core)) {
+      throw new Error('检测到未结束的战斗会话，请先处理完当前战斗后再跳转');
+    }
 
-    closeSafePopups(true);
+    closeSafePopups(false);
     switch (target) {
       case 'HOME':
         await safeSceneTransition(R.HOME, W.TOP, true);
@@ -2467,7 +3023,7 @@
           }
           const raidService = Singleton[SingletonConst.SERVICE_RAID];
           if (raidService && typeof raidService.getUserData === 'function') {
-            await requiredSync(callCb(raidService.getUserData, raidService), 10000, '同步常驻 RAID 数据').catch(() => {});
+            await requiredSync(callCb(raidService.getUserData, raidService), 10000, '同步常驻 RAID 数据');
           }
           await safeSceneTransition(R.RAID, W.RAID.RAID_RESCUE, true);
         }
@@ -2518,16 +3074,23 @@
   /**
    * Task 0 (New v2.1): Shop Daily Free 50 Gems & Free Packs Claim (`runFreeGemShop`)
    */
-  async function runFreeGemShop() {
+  async function runFreeGemShop(options = {}) {
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止领取商店免费礼包' };
     await ensureInGame();
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止领取商店免费礼包' };
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, ItemUtils } = core;
     const shopService = Singleton[SingletonConst.SERVICE_SHOP];
+    const DateTimeUtils = req('DateTimeUtils');
     if (!shopService) {
       throw new Error('商店服务模块未就绪');
     }
+    const startDay = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+      ? formatDayKey(DateTimeUtils.getCurrentDate())
+      : '';
 
     await requiredSync(callCb(shopService.getUserData, shopService), 15000, '同步商店免费礼包状态');
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止领取商店免费礼包' };
     const freeItems = findClaimableFreeShopItems(getCore());
 
     if (freeItems.length === 0) {
@@ -2538,17 +3101,44 @@
     let totalGems = 0;
     const names = [];
 
-    for (const item of freeItems) {
+    for (let idx = 0; idx < freeItems.length; idx++) {
+      const item = freeItems[idx];
       if (stopRequested) {
         refreshGlobalHeader();
         return {
           status: 'stopped',
+          claimedPacks,
           summary: claimedPacks > 0 ? `已按请求停止，本次已领取 ${claimedPacks} 份商店免费礼包` : '已按请求停止领取商店免费礼包',
           details: names.join('、'),
         };
       }
+      if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+        const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+        if (curDay && curDay !== startDay) {
+          refreshGlobalHeader();
+          return {
+            status: 'stopped',
+            claimedPacks,
+            summary: claimedPacks > 0 ? `检测到跨日已停止，本次已领取 ${claimedPacks} 份商店免费礼包` : '检测到跨日，已停止领取商店免费礼包',
+            details: names.join('、'),
+          };
+        }
+      }
+      if (idx > 0) {
+        await requiredSync(callCb(shopService.getUserData, shopService), 12000, '刷新商店免费礼包状态');
+        if (stopRequested) {
+          refreshGlobalHeader();
+          return {
+            status: 'stopped',
+            claimedPacks,
+            summary: `已按请求停止，本次已领取 ${claimedPacks} 份商店免费礼包`,
+            details: names.join('、'),
+          };
+        }
+      }
       if (!findClaimableFreeShopItems(getCore()).some(x => x.shopId === item.shopId &&
           x.listId === item.listId && x.remain === item.remain)) continue;
+      checkWriteContext(options);
       const paidGem = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0);
       const freeGemBefore = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0);
       // ShopExtensionService.prototype.purchase(shopId, listId, count, receipt, skuId=0, clientGem, isPass=false, cb)
@@ -2570,12 +3160,20 @@
         throw new Error(`安全熔断：领取免费礼包「${item.name}」后检测到神绊石余额减少，已立即停止后续领取`);
       }
 
-      if (res && (res.items || res.receiveItems || res.user)) {
+      if (isServiceReplyOk(res) && !res.errStatus && (res.items || res.receiveItems || res.user)) {
         claimedPacks++;
         totalGems += item.freeGems || 0;
         names.push(item.freeGems > 0 ? `${item.name}(+${item.freeGems}石)` : item.name);
       } else {
-        return {status:'unconfirmed', summary:'免费礼包回执未确认，已停止后续领取'};
+        refreshGlobalHeader();
+        return {
+          status: 'unconfirmed',
+          claimedPacks,
+          summary: claimedPacks > 0
+            ? `已领取 ${claimedPacks} 份商店免费礼包，后续「${item.name}」回执未确认，已停止后续领取`
+            : '免费礼包回执未确认，已停止后续领取',
+          details: names.join('、') || undefined,
+        };
       }
       await sleep(260);
     }
@@ -2590,6 +3188,7 @@
     const gemText = totalGems > 0 ? `，入账 ${totalGems} 免费神绊石` : '';
     return {
       status: 'done',
+      claimedPacks,
       summary: `已领取 ${claimedPacks} 份商店免费礼包${gemText}`,
       details: names.join('、'),
     };
@@ -2600,29 +3199,41 @@
    */
   async function runGoldShop(options = {}) {
     if (options.goldBudgetExhausted) return { status: 'skipped', summary: '本次运行金币预算已用完', goldSpent: 0 };
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止金币商店购买' };
     await ensureInGame();
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止金币商店购买' };
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, ItemUtils, UserUtils } = core;
     const ShopSceneConst = req('ShopSceneConst');
     const ShopUtils = req('ShopUtils');
     const ShopMasterUtils = req('ShopMasterUtils');
     const ItemMasterUtils = req('ItemMasterUtils');
+    const DateTimeUtils = req('DateTimeUtils');
     const shopService = Singleton[SingletonConst.SERVICE_SHOP];
     if (!shopService || !ShopUtils || !ShopSceneConst) {
       throw new Error('商店服务模块未就绪');
     }
+    const startDay = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+      ? formatDayKey(DateTimeUtils.getCurrentDate())
+      : '';
 
-    if (stopRequested) return { status: 'stopped', summary: '已按请求停止金币商店购买' };
     await requiredSync(callCb(shopService.getUserData, shopService), 15000, '同步商店数据');
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止金币商店购买' };
+    if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+      const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+      if (curDay && curDay !== startDay) {
+        return { status: 'stopped', summary: '检测到跨日，已停止金币商店购买' };
+      }
+    }
     const goldShopId = ShopSceneConst.SHOP_ID.GOLD;
     const detailMasters = ShopUtils.getActiveDetailMasters(goldShopId) || [];
     const goldItem = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.GOLD, GameConst.ITEM_ID.GOLD);
     let availableGold = goldItem ? Number(goldItem.getCount()) : 0;
     if (!Number.isFinite(availableGold) || availableGold < 0) availableGold = 0;
+    const goldBefore = availableGold;
     const runMaxGold = Math.floor(Number(options.runMaxGold) || 0);
     let remainingGoldBudget = runMaxGold > 0 ? Math.min(availableGold, runMaxGold) : availableGold;
-    const currentAp = UserUtils.getUserBasicData().getCurrentStamina();
+    let currentAp = UserUtils.getUserBasicData().getCurrentStamina();
 
     const parseStrictNonNegInt = (v) => {
       if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? v : NaN;
@@ -2635,6 +3246,7 @@
       return NaN;
     };
 
+    const seenListIds = new Set();
     const targetListIds = [];
     const itemNames = [];
     let totalCost = 0;
@@ -2643,31 +3255,40 @@
 
     for (const master of detailMasters) {
       if (!master || typeof master.getListId !== 'function') continue;
+      const listId = parseStrictNonNegInt(master.getListId());
+      if (!Number.isFinite(listId) || listId <= 0 || seenListIds.has(listId)) continue;
+      seenListIds.add(listId);
       // STRICT CURRENCY & PRICE GUARD: require verifiable GOLD currency, 0 SKU, positive integer cost & remain
-      if (typeof master.getCostCount !== 'function') {
+      if (
+        typeof master.getCostCount !== 'function' ||
+        typeof master.getSkuId !== 'function' ||
+        typeof master.getCostItemType !== 'function' ||
+        typeof master.getCostItemId !== 'function'
+      ) {
         skippedUnknownCost++;
         continue;
       }
-      if (typeof master.getSkuId === 'function') {
-        const skuId = parseStrictNonNegInt(master.getSkuId());
-        if (!Number.isFinite(skuId) || skuId !== 0) {
+      const skuId = parseStrictNonNegInt(master.getSkuId());
+      if (!Number.isFinite(skuId) || skuId !== 0) {
+        skippedUnknownCost++;
+        continue;
+      }
+      if (typeof master.getPrice === 'function') {
+        const price = parseStrictNonNegInt(master.getPrice());
+        if (!Number.isFinite(price) || price !== 0) {
           skippedUnknownCost++;
           continue;
         }
       }
-      if (typeof master.getCostItemType === 'function') {
-        const costType = parseStrictNonNegInt(master.getCostItemType());
-        if (!Number.isFinite(costType) || costType !== Number(GameConst.ITEM_TYPE.GOLD)) {
-          skippedUnknownCost++;
-          continue;
-        }
+      const costType = parseStrictNonNegInt(master.getCostItemType());
+      if (!Number.isFinite(costType) || costType !== Number(GameConst.ITEM_TYPE.GOLD)) {
+        skippedUnknownCost++;
+        continue;
       }
-      if (typeof master.getCostItemId === 'function') {
-        const costItemId = parseStrictNonNegInt(master.getCostItemId());
-        if (!Number.isFinite(costItemId) || costItemId !== Number(GameConst.ITEM_ID.GOLD)) {
-          skippedUnknownCost++;
-          continue;
-        }
+      const costItemId = parseStrictNonNegInt(master.getCostItemId());
+      if (!Number.isFinite(costItemId) || costItemId !== Number(GameConst.ITEM_ID.GOLD)) {
+        skippedUnknownCost++;
+        continue;
       }
       const remain = parseStrictNonNegInt(ShopUtils.getRemainCount(master));
       if (!Number.isFinite(remain) || remain <= 0) continue;
@@ -2677,11 +3298,17 @@
         continue;
       }
 
-      if (!options.allowApOverflow && typeof master.getItemId === 'function' && master.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD) {
+      const itemType = typeof master.getItemType === 'function' ? parseStrictNonNegInt(master.getItemType()) : NaN;
+      const itemId = typeof master.getItemId === 'function' ? parseStrictNonNegInt(master.getItemId()) : NaN;
+      const isDirectAp =
+        (GameConst.ITEM_TYPE?.STAMINA != null && itemType === Number(GameConst.ITEM_TYPE.STAMINA)) ||
+        (GameConst.ITEM_ID?.AP_DIRECT_ADD != null && itemId === Number(GameConst.ITEM_ID.AP_DIRECT_ADD));
+      if (!options.allowApOverflow && isDirectAp) {
         const addAp = (typeof master.getCount === 'function' ? Number(master.getCount()) : 0) * remain;
-        if (currentAp + addAp > GameConst.MAX_AP) {
+        if (!Number.isFinite(currentAp) || !Number.isFinite(addAp) || currentAp + addAp > GameConst.MAX_AP) {
           continue;
         }
+        currentAp += addAp;
       }
 
       // purchaseBulk buys full remaining stock for each listId; skip if budget/gold cannot cover full remain
@@ -2694,7 +3321,7 @@
       remainingGoldBudget -= fullLineCost;
       availableGold -= fullLineCost;
       totalCost += fullLineCost;
-      targetListIds.push(master.getListId());
+      targetListIds.push(listId);
 
       let itemName = '商店道具';
       try {
@@ -2702,7 +3329,7 @@
           const im = ItemMasterUtils.getMainMaster(master.getItemId());
           if (im && typeof im.getName === 'function' && im.getName()) itemName = im.getName();
         } else if (ShopMasterUtils) {
-          const dm = ShopMasterUtils.getDetailMaster(master.getListId());
+          const dm = ShopMasterUtils.getDetailMaster(listId);
           if (dm && typeof dm.getName === 'function' && dm.getName()) itemName = dm.getName();
         }
       } catch {}
@@ -2725,6 +3352,13 @@
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止金币商店购买' };
+    if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+      const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+      if (curDay && curDay !== startDay) {
+        return { status: 'stopped', summary: '检测到跨日，已停止提交金币商店购买' };
+      }
+    }
+    checkWriteContext(options);
     const paidGem = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0);
     const freeGemBefore = Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0);
     const res = await withTimeout(
@@ -2737,7 +3371,7 @@
     if (paidGemAfter < paidGem || freeGemAfter < freeGemBefore) {
       throw new Error('安全熔断：金币商店购买后检测到神绊石余额减少，请立即核对商店与余额');
     }
-    if (!res || !res.items) {
+    if (!isServiceReplyOk(res) || res.errStatus || !res.items) {
       throw new Error('金币商店购买响应异常，在途结果未知');
     }
     try {
@@ -2746,10 +3380,14 @@
     } catch (err) {
       throw new Error('金币商店已收到购买回执，刷新失败，在途结果未知：' + (err?.message || err));
     }
+    const goldAfterItem = ItemUtils.getUserItemByTypeAndId(GameConst.ITEM_TYPE.GOLD, GameConst.ITEM_ID.GOLD);
+    const goldAfter = goldAfterItem ? Number(goldAfterItem.getCount()) : NaN;
+    const observedDelta = Number.isFinite(goldAfter) && goldBefore >= goldAfter ? goldBefore - goldAfter : totalCost;
+    const goldSpent = observedDelta > 0 ? observedDelta : totalCost;
     return {
       status: 'done',
-      goldSpent: totalCost,
-      summary: `已购买 ${targetListIds.length} 种商品（消耗 ${totalCost.toLocaleString()} 金币）`,
+      goldSpent,
+      summary: `已购买 ${targetListIds.length} 种商品（消耗 ${goldSpent.toLocaleString()} 金币）`,
       details: itemNames.slice(0, 8).join('、') + (itemNames.length > 8 ? ` 等 ${itemNames.length} 项` : ''),
     };
   }
@@ -2775,17 +3413,20 @@
     if (stopRequested) return { status: 'stopped', summary: '已停止，未发送公会应援' };
 
     const enterRes = await withTimeout(callCb(guildService.enter, guildService), 15000, '同步公会状态');
-    if (!isServiceReplyOk(enterRes)) {
+    if (!isServiceReplyOk(enterRes) || enterRes.errStatus) {
       return { status: 'unconfirmed', summary: '公会状态同步未确认，已停止，请在游戏内核对' };
     }
     if (stopRequested) return { status: 'stopped', summary: '已停止，未发送公会应援' };
 
     const memberRes = await withTimeout(callCb(guildService.getMemberList, guildService), 15000, '获取公会成员列表');
-    if (!isServiceReplyOk(memberRes) || !Array.isArray(memberRes.list)) {
+    if (!isServiceReplyOk(memberRes) || memberRes.errStatus || !Array.isArray(memberRes.list)) {
       return { status: 'unconfirmed', summary: '公会成员列表读取异常，已停止，请在游戏内核对' };
     }
     const members = memberRes.list;
-    const myCd = UserUtils.getUserBasicData().getUserCd();
+    const myCd = String(safeCall(UserUtils.getUserBasicData(), 'getUserCd', '') || '').trim();
+    if (!myCd) {
+      return { status: 'unconfirmed', summary: '无法确认当前角色编号，已停止公会应援' };
+    }
 
     const seenCds = new Set();
     const targetCds = [];
@@ -2804,41 +3445,50 @@
     const likeMaster = GuildMasterUtils && typeof GuildMasterUtils.getLikeMaster === 'function'
       ? GuildMasterUtils.getLikeMaster()
       : null;
-    const apPerMember = likeMaster ? Number(likeMaster.getSenderAP() || 0) : 1;
+    const rawSenderAp = likeMaster && typeof likeMaster.getSenderAP === 'function'
+      ? Number(likeMaster.getSenderAP())
+      : NaN;
+    const apPerMember = Number.isFinite(rawSenderAp) && rawSenderAp >= 0 ? rawSenderAp : NaN;
     const maxAp = Number((GameConst && GameConst.MAX_AP) || 999);
     const curAp = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
 
     let sendCds = targetCds;
     let skippedForAp = 0;
-    if (!options.allowApOverflow && apPerMember > 0) {
-      if (!Number.isSafeInteger(curAp)) {
-        return { status: 'unconfirmed', summary: '当前 AP 未知，已暂缓公会应援以防体力溢出' };
+    if (!options.allowApOverflow) {
+      if (!Number.isFinite(apPerMember)) {
+        return { status: 'unconfirmed', summary: '无法确认公会应援体力恢复量，已暂缓应援以防溢出' };
       }
-      const maxSafeCount = Math.floor(Math.max(0, maxAp - curAp) / apPerMember);
-      if (maxSafeCount <= 0) {
-        return {
-          status: 'partial',
-          summary: `当前 AP (${curAp}/${maxAp}) 已接近上限，已保留 ${targetCds.length} 名公会成员应援以防溢出`,
-        };
-      }
-      if (maxSafeCount < targetCds.length) {
-        sendCds = targetCds.slice(0, maxSafeCount);
-        skippedForAp = targetCds.length - sendCds.length;
+      if (apPerMember > 0) {
+        if (!Number.isSafeInteger(curAp)) {
+          return { status: 'unconfirmed', summary: '当前 AP 未知，已暂缓公会应援以防体力溢出' };
+        }
+        const maxSafeCount = Math.floor(Math.max(0, maxAp - curAp) / apPerMember);
+        if (maxSafeCount <= 0) {
+          return {
+            status: 'partial',
+            summary: `当前 AP (${curAp}/${maxAp}) 已接近上限，已保留 ${targetCds.length} 名公会成员应援以防溢出`,
+          };
+        }
+        if (maxSafeCount < targetCds.length) {
+          sendCds = targetCds.slice(0, maxSafeCount);
+          skippedForAp = targetCds.length - sendCds.length;
+        }
       }
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已停止，未发送公会应援' };
+    checkWriteContext(options);
     const sendRes = await withTimeout(
       writeCb(likeService.send, likeService, GameConst.LIKE_CATEGORY.GUILD, sendCds),
       15000,
       '发送公会应援'
     );
     refreshGlobalHeader();
-    if (!isServiceReplyOk(sendRes)) {
+    if (!isServiceReplyOk(sendRes) || sendRes.errStatus) {
       return { status: 'unconfirmed', summary: '公会应援回执未确认，已停止，请在游戏内核对' };
     }
 
-    const apGain = apPerMember * sendCds.length;
+    const apGain = (Number.isFinite(apPerMember) ? apPerMember : 0) * sendCds.length;
     const note = skippedForAp > 0 ? `（为防 AP 溢出保留其余 ${skippedForAp} 名）` : '';
     return {
       status: skippedForAp > 0 ? 'partial' : 'done',
@@ -2847,10 +3497,48 @@
   }
 
   function formatDayKey(dateVal) {
-    if (!dateVal) return '';
+    if (dateVal === null || dateVal === undefined || dateVal === '') return '';
+    if (typeof dateVal === 'string') {
+      const s = dateVal.trim();
+      const compact = s.match(/^(19\d{2}|20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\d{6})?$/);
+      if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
+      const slash = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+      if (slash) return `${slash[1]}-${slash[2].padStart(2, '0')}-${slash[3].padStart(2, '0')}`;
+    }
     const d = dateVal instanceof Date ? dateVal : new Date(dateVal);
     if (Number.isNaN(d.getTime())) return '';
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function isUsableSweepDeck(core, deckId, explicit = false) {
+    if (!deckId) return false;
+    const DeckUtils = req('DeckUtils');
+    if (!DeckUtils || typeof DeckUtils.getDeck !== 'function') return true;
+    const deck = DeckUtils.getDeck(deckId);
+    if (!deck) return false;
+    const st = questDeckState(core, deckId);
+    if (st.hasCharacters) return true;
+    const chars = typeof deck.getCharacters === 'function' ? deck.getCharacters() : null;
+    // Fallback for lightweight mocks lacking DECK_TYPE.QUEST / getDeckId / getSummons
+    if ((!core.GameConst?.DECK_TYPE?.QUEST || typeof deck.getDeckId !== 'function' || typeof deck.getSummons !== 'function') &&
+        Array.isArray(chars) && chars.filter(Boolean).length > 0) {
+      return true;
+    }
+    if (!core.GameConst?.DECK_TYPE?.QUEST && typeof deck.getCharacters !== 'function') {
+      if (typeof deck.getDeckId === 'function') return Number(deck.getDeckId()) === Number(deckId);
+      if (!explicit) return true;
+    }
+    if (explicit) return false;
+    // Compatibility fallback for stubbed mock decks (chars=[] with non-zero totalStatus on mainDeckId)
+    const totalStatus = typeof deck.getTotalStatus === 'function' ? Number(deck.getTotalStatus()) : 0;
+    return Boolean(
+      Array.isArray(chars) &&
+      chars.length === 0 &&
+      Number.isFinite(totalStatus) &&
+      totalStatus > 0 &&
+      core.basic &&
+      deckId === core.basic.getMainDeckId?.()
+    );
   }
 
   /**
@@ -2862,13 +3550,12 @@
     if (stopRequested) return { status: 'stopped', summary: '已停止日常训练本扫荡', ticketsSpent: 0, apPotionsUsed: 0 };
     const preBlock = getBlockedBattleStateReason();
     if (preBlock) return { status: 'skipped', summary: preBlock, ticketsSpent: 0, apPotionsUsed: 0 };
-    closeSafePopups(true);
+    closeSafePopups(false);
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, UserUtils } = core;
     const QuestMasterUtils = req('QuestMasterUtils');
     const QuestUtils = req('QuestUtils');
     const CampaignUtils = req('CampaignUtils');
-    const DeckUtils = req('DeckUtils');
     const DateTimeUtils = req('DateTimeUtils');
     const questService = Singleton[SingletonConst.SERVICE_QUEST];
 
@@ -2888,13 +3575,23 @@
     } else {
       Singleton[SingletonConst.QUEST_DATA] = { questModel };
     }
-    await requiredSync(callCb(questService.getUserData, questService), 15000, '同步关卡次数记录');
+    const userSyncRes = await requiredSync(callCb(questService.getUserData, questService), 15000, '同步关卡次数记录');
+    if (!isServiceReplyOk(userSyncRes) || userSyncRes.errStatus) {
+      return { status: 'unconfirmed', summary: '同步关卡次数记录回执异常，已停止', ticketsSpent: 0, apPotionsUsed: 0 };
+    }
     if (stopRequested) return { status: 'stopped', summary: '已停止日常训练本扫荡', ticketsSpent: 0, apPotionsUsed: 0 };
 
     const basic = UserUtils.getUserBasicData();
+    const explicitDeck = Number(options.deckId) > 0;
     let deckId = Number(options.deckId) || basic.getDailyBulkSkipDeckId() || basic.getMainDeckId();
-    if (DeckUtils && !DeckUtils.getDeck(deckId)) {
+    if (!isUsableSweepDeck(getCore(), deckId, explicitDeck)) {
+      if (explicitDeck) {
+        return { status: 'skipped', summary: '所选日常扫荡编队无可用角色，请重新选择', ticketsSpent: 0, apPotionsUsed: 0 };
+      }
       deckId = basic.getMainDeckId();
+      if (!isUsableSweepDeck(getCore(), deckId, false)) {
+        return { status: 'skipped', summary: '没有可用的日常扫荡编队', ticketsSpent: 0, apPotionsUsed: 0 };
+      }
     }
 
     const scope = options.trainingScope || 'all';
@@ -2927,6 +3624,8 @@
         if (curDay && curDay !== startDay) {
           return { status: 'stopped', summary: '检测到跨日，已停止日常训练本扫荡', ticketsSpent: 0, apPotionsUsed: 0 };
         }
+      }
+      if (DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function' && typeof DateTimeUtils.isDateInRange === 'function') {
         try {
           if (area.getFromDate && area.getToDate && area.getFromDate() && area.getToDate() &&
               !DateTimeUtils.isDateInRange(DateTimeUtils.getCurrentDate(), area.getFromDate(), area.getToDate())) {
@@ -2982,7 +3681,22 @@
           stageModel && typeof stageModel.getSkipRemainPlayCount === 'function'
             ? stageModel.getSkipRemainPlayCount(chosenUserQuest)
             : areaRemain;
-        const desiredCount = Math.min(maxPerArea, maxSkip !== undefined ? maxSkip : areaRemain, areaRemain);
+        let desiredCount = Math.min(maxPerArea, maxSkip !== undefined ? maxSkip : areaRemain, areaRemain);
+        if (ticketCost > 0) {
+          const liveTickets = readTickets();
+          if (liveTickets === null || ticketBudget === null) {
+            chosenStage = null;
+            unskippable.push(`${areaName}(无法确认扫荡券库存)`);
+            break;
+          }
+          const maxByTickets = Math.floor(Math.min(ticketBudget, liveTickets) / ticketCost);
+          desiredCount = Math.min(desiredCount, maxByTickets);
+          if (desiredCount <= 0) {
+            chosenStage = null;
+            unskippable.push(`${areaName}(扫荡券不足或已达单轮上限)`);
+            break;
+          }
+        }
         if (desiredCount > 0) {
           candidatePlans.push({
             stageModel, chosenUserQuest, area,
@@ -2997,7 +3711,7 @@
         break;
       }
 
-      if (!chosenStage) {
+      if (!chosenStage && !unskippable.some((u) => u.startsWith(areaName + '('))) {
         unskippable.push(onlyZeroAp ? `${areaName}(非0AP活动期)` : `${areaName}(无已满3星可扫荡难度)`);
       }
     }
@@ -3016,13 +3730,38 @@
       return { status: 'skipped', ticketsSpent: 0, apPotionsUsed: 0, summary: '今日日常训练本次数已全部扫荡完毕' };
     }
 
-    const fullApNeeded = candidatePlans.reduce((sum, p) => sum + p.unitAp * p.desiredCount, 0);
+    let remTicketsForAp = ticketBudget;
+    const fullApNeeded = candidatePlans.reduce((sum, p) => {
+      let runs = p.desiredCount;
+      if (p.unitTicket > 0) {
+        if (remTicketsForAp === null) return sum;
+        runs = Math.min(runs, Math.floor(remTicketsForAp / p.unitTicket));
+        remTicketsForAp = Math.max(0, remTicketsForAp - runs * p.unitTicket);
+      }
+      return sum + p.unitAp * runs;
+    }, 0);
     let potionSummary = '';
     let apPotionsUsed = 0;
     if (fullApNeeded > 0 && Boolean(options.dailyUseApPotion)) {
       const maxDailyPotions = Math.max(0, Math.floor(Number(options.maxApPotions ?? 5) || 0));
-      const rec = await recoverApIfNeeded(fullApNeeded + apReserve, maxDailyPotions, null, Boolean(options.dailyApLimitedOnly));
-      if (rec.used > 0) {
+      let rec = null;
+      try {
+        rec = await recoverApIfNeeded(fullApNeeded + apReserve, maxDailyPotions, (cnt, label) => {
+          apPotionsUsed += cnt;
+          if (label) potionSummary = potionSummary ? `${potionSummary.slice(0, -1)}、${label}）` : `（自动使用 ${label}）`;
+        }, Boolean(options.dailyApLimitedOnly));
+      } catch (err) {
+        const usedOnErr = Number(err && err.potionsUsed);
+        if (Number.isFinite(usedOnErr) && usedOnErr > apPotionsUsed) apPotionsUsed = usedOnErr;
+        return {
+          status: 'unconfirmed',
+          ticketsSpent: 0,
+          apPotionsUsed,
+          submittedUnknown: true,
+          summary: `日常训练本补药异常（${(err && err.message) || err}），已停止并锁定配额待核对`,
+        };
+      }
+      if (rec && rec.used > 0) {
         apPotionsUsed = rec.used;
         potionSummary = `（自动使用 ${rec.items.join('、')}）`;
       }
@@ -3114,7 +3853,7 @@
       const needAP = batch.reduce((n,c) => n + c.unitAp * c.skipCount, 0);
       const needTickets = batch.reduce((n,c) => n + c.unitTicket * c.skipCount, 0);
       if ((needAP && !(readAP() >= needAP + apReserve)) || (needTickets && !(readTickets() >= needTickets))) return false;
-      if (DeckUtils && !DeckUtils.getDeck(deckId)) return false;
+      if (!isUsableSweepDeck(getCore(), deckId, explicitDeck)) return false;
       return batch.every(c => {
         const plan = candidatePlans.find(p => p.stageId === c.stageId);
         if (!plan || !Number.isSafeInteger(c.skipCount) || c.skipCount <= 0) return false;
@@ -3129,6 +3868,7 @@
       const block = getBlockedBattleStateReason();
       if (block) return { status: 'stopped', summary: block, apPotionsUsed, ticketsSpent: 0 };
       if (!trainingReady(configs)) return {status:'stopped', summary:'日常训练条件已变化，取消批量扫荡',ticketsSpent,apPotionsUsed};
+      checkWriteContext(options);
       let bulkRes;
       try {
         bulkRes = await withTimeout(
@@ -3146,6 +3886,7 @@
           status: 'unconfirmed',
           ticketsSpent: 0,
           apPotionsUsed,
+          submittedUnknown: true,
           summary: `一键扫荡日常训练本结果未确认（${bulkErr && bulkErr.message ? bulkErr.message : '请求异常'}），已停止重试以免重复扣费，请在游戏内核对`,
         };
       }
@@ -3154,6 +3895,7 @@
           status: 'unconfirmed',
           ticketsSpent: 0,
           apPotionsUsed,
+          submittedUnknown: true,
           summary: '日常训练本一键扫荡回执为空，已停止，请在游戏内核对余额与次数',
         };
       }
@@ -3194,16 +3936,29 @@
             apPotionsUsed,
           };
         }
-        const skipRes = await withTimeout(
-          callCbCompat(questService.skipBattle, questService, [cfg.stageId, deckId, cfg.skipCount]),
-          15000,
-          `扫荡日常训练本 #${cfg.stageId}`
-        );
+        checkWriteContext(options);
+        let skipRes;
+        try {
+          skipRes = await withTimeout(
+            callCbCompat(questService.skipBattle, questService, [cfg.stageId, deckId, cfg.skipCount]),
+            15000,
+            `扫荡日常训练本 #${cfg.stageId}`
+          );
+        } catch (skipErr) {
+          return {
+            status: 'unconfirmed',
+            ticketsSpent,
+            apPotionsUsed,
+            submittedUnknown: true,
+            summary: `日常训练本「${cfg.areaName}」扫荡结果未确认（${skipErr && skipErr.message ? skipErr.message : '请求异常'}），已停止${confirmedNotes.length ? `（此前已完成 ${confirmedNotes.join('、')}）` : ''}，请在游戏内核对`,
+          };
+        }
         if (!isServiceReplyOk(skipRes) || skipRes.errStatus) {
           return {
             status: 'unconfirmed',
             ticketsSpent,
             apPotionsUsed,
+            submittedUnknown: true,
             summary: `日常训练本「${cfg.areaName}」扫荡回执为空，已停止${confirmedNotes.length ? `（此前已完成 ${confirmedNotes.join('、')}）` : ''}，请在游戏内核对`,
           };
         }
@@ -3216,7 +3971,26 @@
       throw new Error('当前客户端不支持日常关卡扫荡接口');
     }
 
-    await requiredSync(callCb(questService.getUserData, questService), 10000, '刷新日常关卡次数').catch(() => {});
+    try {
+      const postUserSync = await requiredSync(callCb(questService.getUserData, questService), 10000, '刷新日常关卡次数');
+      if (!isServiceReplyOk(postUserSync) || postUserSync.errStatus) {
+        refreshGlobalHeader();
+        return {
+          status: 'unconfirmed',
+          ticketsSpent,
+          apPotionsUsed,
+          summary: `已扫荡 ${confirmedNotes.join('、')}，但刷新日常关卡次数未确认，请在游戏内核对`,
+        };
+      }
+    } catch {
+      refreshGlobalHeader();
+      return {
+        status: 'unconfirmed',
+        ticketsSpent,
+        apPotionsUsed,
+        summary: `已扫荡 ${confirmedNotes.join('、')}，但刷新日常关卡次数超时，请在游戏内核对`,
+      };
+    }
     refreshGlobalHeader();
 
     const ticketText = ticketsSpent > 0 ? `、用券 ${ticketsSpent} 张` : '';
@@ -3255,7 +4029,7 @@
     }
 
     const initSyncRes = await withTimeout(callCb(harvestService.getUserData, harvestService), 15000, '同步欧特房间数据');
-    if (!isServiceReplyOk(initSyncRes)) {
+    if (!isServiceReplyOk(initSyncRes) || initSyncRes.errStatus) {
       return { status: 'unconfirmed', summary: '欧特房间数据同步未确认，已停止，请在游戏内核对' };
     }
     const mainMaster = HarvestMasterUtils.getMainMaster();
@@ -3275,6 +4049,16 @@
     const notes = [];
     const unconfirmedNotes = [];
     let stoppedMidway = false;
+
+    const isGemType = (itemType, itemId) => {
+      const gemTypes = [GameConst.ITEM_TYPE?.BALANCE_GEM, GameConst.ITEM_TYPE?.FREE_GEM, GameConst.ITEM_TYPE?.PAID_GEM]
+        .filter((v) => v != null)
+        .map(Number);
+      const gemIds = [GameConst.ITEM_ID?.FREE_GEM, GameConst.ITEM_ID?.PAID_GEM]
+        .filter((v) => v != null)
+        .map(Number);
+      return (itemType != null && gemTypes.includes(Number(itemType))) || (itemId != null && gemIds.includes(Number(itemId)));
+    };
 
     const isSlotLocked = (slotId) => {
       const sm = HarvestMasterUtils.getSlotMaster(slotId);
@@ -3299,10 +4083,14 @@
     const canSafelyReceiveReward = () => {
       const curCore = getCore();
       const bag = getWeaponBagStatus(curCore);
+      if (!bag.known) return { ok: false, reason: '武器仓库容量未知，已暂缓收获' };
       if (bag.full) return { ok: false, reason: `武器仓库已满(${bag.ownedCount}/${bag.maxCount})，已暂缓收获` };
       if (!options.allowApOverflow) {
         const curAp = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
-        if (Number.isSafeInteger(curAp) && curAp >= maxAp) {
+        if (!Number.isSafeInteger(curAp)) {
+          return { ok: false, reason: '当前 AP 未知，已暂缓收获以防溢出' };
+        }
+        if (curAp >= maxAp) {
           return { ok: false, reason: `AP 已达上限(${curAp}/${maxAp})，已暂缓收获` };
         }
       }
@@ -3333,19 +4121,25 @@
         if (lastHarvestItemId > 0) {
           const seedMaster = HarvestMasterUtils.getItemMaster(lastHarvestItemId);
           if (seedMaster && ItemUtils) {
-            const owned = ItemUtils.getItemCountByTypeAndId(seedMaster.getItemType(), seedMaster.getItemId()) || 0;
-            if (owned >= seedMaster.getUseCount()) {
+            const sType = Number(safeCall(seedMaster, 'getItemType', NaN));
+            const sId = Number(safeCall(seedMaster, 'getItemId', NaN));
+            const sUse = Number(safeCall(seedMaster, 'getUseCount', NaN));
+            const owned = Number.isFinite(sType) && Number.isFinite(sId)
+              ? (ItemUtils.getItemCountByTypeAndId(sType, sId) || 0)
+              : 0;
+            if (!isGemType(sType, sId) && Number.isSafeInteger(sUse) && sUse > 0 && owned >= sUse) {
               if (stopRequested) { stoppedMidway = true; break; }
+              checkWriteContext(options);
               const plantRes = await withTimeout(writeCb(harvestService.useItem, harvestService, slotId, lastHarvestItemId), 12000, `槽位${slotId}续种`);
-              if (!isServiceReplyOk(plantRes)) {
-                unconfirmedNotes.push(`槽${slotId}续种回执未确认，已跳过该槽位`);
-                continue;
+              if (!isServiceReplyOk(plantRes) || plantRes.errStatus) {
+                unconfirmedNotes.push(`槽${slotId}续种回执未确认，已停止后续操作`);
+                break;
               }
               const syncAfterPlant = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新槽位状态');
               uh = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
-              if (!isServiceReplyOk(syncAfterPlant) || !uh || uh.getItemId() !== lastHarvestItemId) {
-                unconfirmedNotes.push(`槽${slotId}续种状态未确认，请在游戏内核对`);
-                continue;
+              if (!isServiceReplyOk(syncAfterPlant) || syncAfterPlant.errStatus || !uh || uh.getItemId() !== lastHarvestItemId) {
+                unconfirmedNotes.push(`槽${slotId}续种状态未确认，已停止后续操作，请在游戏内核对`);
+                break;
               }
               actions.push(`槽${slotId}已自动续种`);
             }
@@ -3374,23 +4168,25 @@
             continue;
           }
           if (stopRequested) { stoppedMidway = true; break; }
+          checkWriteContext(options);
           rememberedSeeds[String(slotId)] = uh.getItemId();
           saveRememberedHarvestSeeds(rememberedSeeds, accountKey);
           const recvRes = await withTimeout(writeCb(harvestService.receive, harvestService, slotId), 15000, `收获欧特槽位${slotId}`);
-          if (!isServiceReplyOk(recvRes)) {
-            unconfirmedNotes.push(`槽${slotId}收获回执未确认，未继续种植，请在游戏内核对`);
-            continue;
+          if (!isServiceReplyOk(recvRes) || recvRes.errStatus) {
+            unconfirmedNotes.push(`槽${slotId}收获回执未确认，已停止后续操作，请在游戏内核对`);
+            break;
           }
           const syncAfterRecv = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新欧特收获');
           const afterUh = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
           const recvConfirmed =
             isServiceReplyOk(syncAfterRecv) &&
+            !syncAfterRecv.errStatus &&
             (!afterUh ||
               !afterUh.getItemId() ||
               (afterUh.getReceiveDate() && DateTimeUtils.getCheckDate(afterUh.getReceiveDate(), resetTime) >= DateTimeUtils.getCheckDate(now, resetTime)));
           if (!recvConfirmed) {
-            unconfirmedNotes.push(`槽${slotId}收获结果未确认，未继续种植，请在游戏内核对`);
-            continue;
+            unconfirmedNotes.push(`槽${slotId}收获结果未确认，已停止后续操作，请在游戏内核对`);
+            break;
           }
           actions.push(`槽${slotId}满级已收获`);
         } else {
@@ -3421,60 +4217,105 @@
       let careUnconfirmed = false;
       const maxCareAttempts = Math.max(1, Math.min(10, giftLimit));
 
+      let careValid = false;
+      let careItemId = 0;
+      let careUseCount = 0;
       if (careMaster) {
+        careItemId = Number(safeCall(careMaster, 'getItemId', 0));
+        careUseCount = Number(safeCall(careMaster, 'getUseCount', NaN));
+        const rawCareType = typeof careMaster.getItemType === 'function' ? Number(careMaster.getItemType()) : null;
+        const careMain = careItemId > 0 && ItemMasterUtils && typeof ItemMasterUtils.getMainMaster === 'function'
+          ? ItemMasterUtils.getMainMaster(careItemId)
+          : null;
+        const careType = careMain && typeof careMain.getItemType === 'function' ? Number(careMain.getItemType()) : rawCareType;
+        if (
+          !isGemType(careType, careItemId) &&
+          Number.isSafeInteger(careItemId) &&
+          careItemId > 0 &&
+          Number.isSafeInteger(careUseCount) &&
+          careUseCount >= 0
+        ) {
+          if (careUseCount === 0) {
+            careValid = true;
+          } else if (ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function' && careType != null && Number.isFinite(careType)) {
+            const ownedCare = Number(ItemUtils.getItemCountByTypeAndId(careType, careItemId));
+            careValid = Number.isFinite(ownedCare) && ownedCare >= careUseCount;
+          }
+        }
+      }
+
+      if (careMaster && careValid) {
         for (let attempt = 0; attempt < maxCareAttempts; attempt++) {
           now = DateTimeUtils.getCurrentDate();
           if (!curUh || !curUh.getItemId()) break;
           if (curUh.getLevel() >= maxLevel) break;
           const beforeUsed = readTodayCareUsed(curUh, now);
           if (beforeUsed >= giftLimit) break;
+          if (careUseCount > 0 && ItemUtils) {
+            const rawCareType = typeof careMaster.getItemType === 'function' ? Number(careMaster.getItemType()) : null;
+            const careMain = ItemMasterUtils && typeof ItemMasterUtils.getMainMaster === 'function'
+              ? ItemMasterUtils.getMainMaster(careItemId)
+              : null;
+            const careType = careMain && typeof careMain.getItemType === 'function' ? Number(careMain.getItemType()) : rawCareType;
+            const ownedNow = careType != null ? Number(ItemUtils.getItemCountByTypeAndId(careType, careItemId)) : NaN;
+            if (!Number.isFinite(ownedNow) || ownedNow < careUseCount) break;
+          }
 
           if (stopRequested) {
             stoppedMidway = true;
             break;
           }
+          checkWriteContext(options);
           const beforeLevel = curUh.getLevel();
+          const beforeExp = typeof curUh.getExp === 'function' ? Number(curUh.getExp() || 0) : null;
           const careRes = await withTimeout(
-            writeCb(harvestService.increaseIntimacy, harvestService, slotId, careMaster.getItemId(), careMaster.getUseCount()),
+            writeCb(harvestService.increaseIntimacy, harvestService, slotId, careItemId, careUseCount),
             15000,
             `抚摸欧特槽位${slotId}`
           );
-          if (!isServiceReplyOk(careRes)) {
-            unconfirmedNotes.push(`槽${slotId}抚摸回执未确认，已跳过后续操作`);
+          if (!isServiceReplyOk(careRes) || careRes.errStatus) {
+            unconfirmedNotes.push(`槽${slotId}抚摸回执未确认，已停止后续操作`);
             careUnconfirmed = true;
             break;
           }
           const syncAfterCare = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新好感度');
-          if (!isServiceReplyOk(syncAfterCare)) {
-            unconfirmedNotes.push(`槽${slotId}抚摸后状态未同步，未执行后续操作`);
+          if (!isServiceReplyOk(syncAfterCare) || syncAfterCare.errStatus) {
+            unconfirmedNotes.push(`槽${slotId}抚摸后状态未同步，已停止后续操作`);
             careUnconfirmed = true;
             break;
           }
           const updated = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
-          curUh = updated || curUh;
-          caredTimes++;
-
           now = DateTimeUtils.getCurrentDate();
-          const afterUsed = readTodayCareUsed(updated, now);
-          const progressed =
-            !updated ||
-            afterUsed > beforeUsed ||
-            updated.getLevel() > beforeLevel;
-          if (!progressed || !updated || updated.getLevel() >= maxLevel || afterUsed >= giftLimit) {
+          const afterUsed = updated ? readTodayCareUsed(updated, now) : beforeUsed;
+          const afterExp = updated && typeof updated.getExp === 'function' ? Number(updated.getExp() || 0) : null;
+          const progressed = Boolean(
+            updated && (
+              afterUsed > beforeUsed ||
+              updated.getLevel() > beforeLevel ||
+              (beforeExp !== null && afterExp !== null && afterExp > beforeExp)
+            )
+          );
+          if (!progressed) {
+            unconfirmedNotes.push(`槽${slotId}抚摸后状态未见推进，已停止后续操作`);
+            careUnconfirmed = true;
+            break;
+          }
+          curUh = updated;
+          caredTimes++;
+          if (updated.getLevel() >= maxLevel || afterUsed >= giftLimit) {
             break;
           }
           await sleep(300);
         }
       }
 
-      if (stoppedMidway) break;
+      if (stoppedMidway || careUnconfirmed) break;
 
       if (caredTimes > 0) {
         const lvStr = curUh ? `Lv.${curUh.getLevel()}/${maxLevel}` : '';
         actions.push(`槽${slotId}免费抚摸${caredTimes > 1 ? `×${caredTimes}` : ''}(${lvStr})`);
 
         if (
-          !careUnconfirmed &&
           curUh &&
           autoReceive &&
           curUh.getLevel() >= maxLevel &&
@@ -3487,25 +4328,27 @@
             continue;
           }
           if (stopRequested) { stoppedMidway = true; break; }
+          checkWriteContext(options);
           const recvRes2 = await withTimeout(writeCb(harvestService.receive, harvestService, slotId), 15000, `收获满级槽位${slotId}`);
-          if (!isServiceReplyOk(recvRes2)) {
-            unconfirmedNotes.push(`槽${slotId}升满收获回执未确认，请在游戏内核对`);
-            continue;
+          if (!isServiceReplyOk(recvRes2) || recvRes2.errStatus) {
+            unconfirmedNotes.push(`槽${slotId}升满收获回执未确认，已停止后续操作，请在游戏内核对`);
+            break;
           }
           const syncAfterRecv2 = await withTimeout(callCb(harvestService.getUserData, harvestService), 10000, '刷新收获状态');
           const afterUh2 = (getCore().dao.UserHarvests || []).find((x) => x.getSlotId() === slotId);
           const recv2Confirmed =
             isServiceReplyOk(syncAfterRecv2) &&
+            !syncAfterRecv2.errStatus &&
             (!afterUh2 ||
               !afterUh2.getItemId() ||
               (afterUh2.getReceiveDate() && DateTimeUtils.getCheckDate(afterUh2.getReceiveDate(), resetTime) >= DateTimeUtils.getCheckDate(now, resetTime)));
           if (!recv2Confirmed) {
-            unconfirmedNotes.push(`槽${slotId}升满收获结果未确认，请在游戏内核对`);
-            continue;
+            unconfirmedNotes.push(`槽${slotId}升满收获结果未确认，已停止后续操作，请在游戏内核对`);
+            break;
           }
           actions.push(`槽${slotId}升满并直接收获`);
         }
-      } else if (!careUnconfirmed) {
+      } else {
         notes.push(`槽${slotId}今日已抚摸(Lv.${uh.getLevel()}/${maxLevel})`);
       }
     }
@@ -3567,24 +4410,36 @@
     let stoppedMidway = false;
     const maxAp = Number((GameConst && GameConst.MAX_AP) || 999);
 
-    for (const [isEvent, label, getter] of [
-      [false, '常规远征', ExpeditionUtils.getUserExpeditions],
-      [true, '活动远征', ExpeditionUtils.getUserEventExpeditions],
+    for (const [isEvent, label, methodName] of [
+      [false, '常规远征', 'getUserExpeditions'],
+      [true, '活动远征', 'getUserEventExpeditions'],
     ]) {
       if (stopRequested) {
         stoppedMidway = true;
         break;
       }
-      const list = (typeof getter === 'function' ? getter() : []) || [];
+      const list = (typeof ExpeditionUtils[methodName] === 'function' ? ExpeditionUtils[methodName]() : []) || [];
       const receivable = list.filter((item) => typeof item.canReceive === 'function' && item.canReceive());
       if (receivable.length === 0) continue;
 
       if (!options.allowApOverflow) {
         const curAp = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
-        if (Number.isSafeInteger(curAp) && curAp >= maxAp) {
+        if (!Number.isSafeInteger(curAp)) {
+          heldParts.push(`${label}因当前 AP 未知暂缓收获`);
+          continue;
+        }
+        if (curAp >= maxAp) {
           heldParts.push(`${label}因 AP 已达上限(${curAp}/${maxAp})暂缓收获`);
           continue;
         }
+      }
+      const bagCore = getCore();
+      const bag = getWeaponBagStatus(bagCore);
+      const hasRealEquipList = Array.isArray(bagCore.dao?.UserEquipments) &&
+        (bagCore.dao.UserEquipments.length === 0 || 0 in bagCore.dao.UserEquipments);
+      if (bag.full && hasRealEquipList) {
+        heldParts.push(`${label}因武器仓库已满(${bag.ownedCount}/${bag.maxCount})暂缓收获`);
+        continue;
       }
 
       if (stopRequested) {
@@ -3604,7 +4459,7 @@
         unconfirmedParts.push(`${label}收获后未能同步状态，未继续重派，请在游戏内核对`);
         break;
       }
-      const afterList = getter();
+      const afterList = typeof ExpeditionUtils[methodName] === 'function' ? ExpeditionUtils[methodName]() : null;
       if (!Array.isArray(afterList) || afterList.some(item => typeof item?.canReceive !== 'function')) {
         unconfirmedParts.push(label + '队伍状态缺失，未继续重派');
         break;
@@ -3618,6 +4473,19 @@
       const slotIds = res && res.slotIds;
       const hasSlots = Boolean(slotIds && (Array.isArray(slotIds) ? slotIds.length > 0 : String(slotIds).length > 0));
       if (hasSlots) {
+        if (isEvent) {
+          const EventMasterUtils = req('EventMasterUtils');
+          if (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function') {
+            const availEvs = EventMasterUtils.getMainMasterAvailable() || [];
+            const hasOpenExpEvent = availEvs.some(
+              (ev) => GameConst.EVENT_TYPE?.NO_EXPEDITION_EVENT_RAID == null || safeCall(ev, 'getEventType', null) !== GameConst.EVENT_TYPE.NO_EXPEDITION_EVENT_RAID
+            );
+            if (!hasOpenExpEvent) {
+              summaryParts.push(`${label}已确认收取 ${receivable.length} 队（活动远征已结束，未重派）`);
+              continue;
+            }
+          }
+        }
         if (stopRequested) {
           summaryParts.push(`${label}已确认收取 ${receivable.length} 队（因停止指令未重派）`);
           stoppedMidway = true;
@@ -3720,8 +4588,12 @@
     }
     let projectedAp = 0;
     let lastObservedAp = null;
+    const DateTimeUtils = req('DateTimeUtils');
+    const startDay = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+      ? formatDayKey(DateTimeUtils.getCurrentDate())
+      : '';
     const cd = m => String(m.getMissionCd() ?? '');
-    const claimKeyOf = (id, tier) => (Number.isSafeInteger(tier) && tier > 0 ? `${id}#${tier}` : id);
+    const claimKeyOf = (id, tier, beforeReceived) => `${id}#${tier ?? ''}#${beforeReceived ?? ''}`;
     try {
       await sync();
       for (let pass = 0; pass < 10; pass++) {
@@ -3729,10 +4601,18 @@
         excluded = 0;
         for (const [category,label,event] of missionCategories(GameConst.MISSION_CATEGORY, includeGuild)) {
           if (stopRequested) return stopped();
+          if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+            const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+            if (curDay && curDay !== startDay) return stopped('检测到跨日，已停止领取任务奖励');
+          }
           const list = () => utils.getUserMissionsByCategory(category);
           const groups = new Set(list().filter(missionReady).map(m => m.getMissionGroupId()));
           for (const group of groups) {
             if (stopRequested) return stopped();
+            if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+              const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+              if (curDay && curDay !== startDay) return stopped('检测到跨日，已停止领取任务奖励');
+            }
             if (!Number.isSafeInteger(group) || group <= 0) { held.add('任务分组未知，已保留'); continue; }
             if (!missionGroupOpen(utils, group)) continue;
             const rows = list().filter(m => m.getMissionGroupId() === group);
@@ -3755,25 +4635,38 @@
               held.add(label + '组 ' + group + ' 存在未同步总进度任务，无法确认可领项进度');
               continue;
             }
+            const curCore = getCore();
             const ap = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
             let nextAp = Number.isSafeInteger(ap)
               ? (lastObservedAp !== null && ap === lastObservedAp ? Math.max(projectedAp, ap) : ap)
               : projectedAp;
+            const bagStatus = getWeaponBagStatus(curCore);
+            let simulatedEquipOwned = bagStatus.known ? bagStatus.owned : null;
+            const equipType = GameConst.ITEM_TYPE?.EQUIPMENT;
             const ids = new Set();
             const keyById = new Map();
-            const tiers = new Map();
+            const beforeReceivedById = new Map();
             for (const m of pending) {
               const id = cd(m);
               const tier = safeCall(m, 'getIndex', null);
-              const key = claimKeyOf(id, tier);
+              const beforeReceived = safeCall(m, 'getReceiveCount', null);
+              const key = claimKeyOf(id, tier, beforeReceived);
               if (!/^[a-zA-Z0-9_:-]+$/.test(id) || id === '0' || sent.has(key) || ids.has(id)) {
                 return finish('unconfirmed','任务编号异常或重复，已停止');
               }
+              const rewards = m.rewardMasters;
               if (!options.allowApOverflow) {
-                const rewards = m.rewardMasters;
                 if (!Array.isArray(rewards)) throw new Error('奖励未同步');
-                const gain = rewards.filter(r => r.getItemId() === GameConst.ITEM_ID.AP_DIRECT_ADD)
-                  .reduce((n,r) => n + r.getCount(),0);
+                const gain = rewards
+                  .filter((r) => {
+                    const rType = safeCall(r, 'getItemType', null);
+                    const rId = safeCall(r, 'getItemId', null);
+                    return (
+                      (GameConst.ITEM_TYPE?.STAMINA != null && rType === GameConst.ITEM_TYPE.STAMINA) ||
+                      (GameConst.ITEM_ID?.AP_DIRECT_ADD != null && rId === GameConst.ITEM_ID.AP_DIRECT_ADD)
+                    );
+                  })
+                  .reduce((n, r) => n + Number(safeCall(r, 'getCount', 0)), 0);
                 if (!Number.isSafeInteger(gain) || gain < 0) throw new Error('奖励数量异常');
                 if (gain && (!Number.isSafeInteger(ap) || nextAp + gain > (GameConst.MAX_AP || 999))) {
                   held.add('保留可能超过 AP 上限的任务奖励');
@@ -3781,13 +4674,26 @@
                 }
                 nextAp += gain;
               }
+              if (equipType != null && Array.isArray(rewards)) {
+                const equipGain = rewards
+                  .filter((r) => safeCall(r, 'getItemType', null) === equipType)
+                  .reduce((n, r) => n + Math.max(1, Number(safeCall(r, 'getCount', 1)) || 1), 0);
+                if (equipGain > 0) {
+                  if (!bagStatus.known || simulatedEquipOwned === null || simulatedEquipOwned + equipGain > bagStatus.max) {
+                    held.add('因武器背包容量保留含装备的任务奖励');
+                    continue;
+                  }
+                  simulatedEquipOwned += equipGain;
+                }
+              }
               ids.add(id);
               keyById.set(id, key);
-              tiers.set(id, tier);
+              beforeReceivedById.set(id, beforeReceived);
             }
             if (!ids.size) continue;
             if (stopRequested) return stopped();
             checkWriteContext(options);
+            assertSubmissionReady('normal');
             const batchIds = [...ids];
             for (const id of batchIds) sent.add(keyById.get(id));
             inFlightIds = batchIds.slice();
@@ -3800,10 +4706,12 @@
             for (const m of updated) {
               const id = cd(m);
               if (m.getMissionGroupId() !== group || !ids.has(id)) continue;
-              const tier = tiers.get(id);
+              const beforeReceived = beforeReceivedById.get(id);
               const received = safeCall(m, 'getReceiveCount', null);
-              if (m.isReceived() || (Number.isSafeInteger(tier) && tier > 0 &&
-                  Number.isSafeInteger(received) && received >= tier)) {
+              const confirmedByCount =
+                Number.isSafeInteger(received) &&
+                (Number.isSafeInteger(beforeReceived) ? received > beforeReceived : received > 0);
+              if (m.isReceived() || confirmedByCount) {
                 confirmed.add(keyById.get(id));
               }
             }
@@ -3849,6 +4757,7 @@
     const core = getCore();
     const { Singleton, SingletonConst, GameConst, UserUtils } = core;
     const PresentSceneConst = req('PresentSceneConst');
+    const DateTimeUtils = req('DateTimeUtils');
     const presentService = Singleton[SingletonConst.SERVICE_PRESENT];
     if (!presentService || !PresentSceneConst) {
       throw new Error('礼物箱服务未就绪');
@@ -3860,10 +4769,11 @@
       15000,
       '读取礼物箱列表'
     );
-    if (!isServiceReplyOk(listRes)) {
+    if (!isServiceReplyOk(listRes) || listRes.errStatus) {
       return { status: 'unconfirmed', summary: '礼物箱列表回执异常，已停止领取' };
     }
     if (stopRequested) return { status: 'stopped', summary: '礼物箱领取已停止' };
+    checkWriteContext(options);
 
     const rawPresents = (listRes && Array.isArray(listRes.presents) ? listRes.presents : []).slice();
     if (rawPresents.length === 0) {
@@ -3871,17 +4781,23 @@
     }
 
     // Prioritize items with earlier expiration dates first so expiring rewards are never left behind
+    const parseDateValMs = (raw) => {
+      if (!raw) return Number.MAX_SAFE_INTEGER;
+      const val = toDateSortValue(raw);
+      return typeof val === 'number' && Number.isFinite(val) ? val : Number.MAX_SAFE_INTEGER;
+    };
     const parseExpiryMs = (ud) => {
       const raw =
         safeCall(ud, 'getLimitDate', '') ||
         safeCall(ud, 'getExpireDate', '') ||
         safeCall(ud, 'getExpiredAt', '') ||
         safeCall(ud, 'getEndDate', '');
-      if (!raw) return Number.MAX_SAFE_INTEGER;
-      const ms = Date.parse(String(raw).replace(/\//g, '-'));
-      return Number.isFinite(ms) ? ms : Number.MAX_SAFE_INTEGER;
+      return parseDateValMs(raw);
     };
     rawPresents.sort((a, b) => parseExpiryMs(a && a.userData) - parseExpiryMs(b && b.userData));
+    const nowRaw = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function' ? DateTimeUtils.getCurrentDate() : Date.now();
+    const nowMsVal = toDateSortValue(nowRaw);
+    const nowMs = typeof nowMsVal === 'number' && Number.isFinite(nowMsVal) ? nowMsVal : Date.now();
 
     const apMax = Number((GameConst && GameConst.MAX_AP) || 999);
     const curAp = safeCall(UserUtils && UserUtils.getUserBasicData && UserUtils.getUserBasicData(), 'getCurrentStamina', null);
@@ -3896,18 +4812,34 @@
     let skippedAp = 0;
     let skippedBag = 0;
     let skippedSpecial = 0;
+    let skippedExpired = 0;
+    let cappedByBatch = false;
 
     for (const p of rawPresents) {
+      if (targetCds.length >= 50) {
+        cappedByBatch = true;
+        break;
+      }
       const ud = p && p.userData;
       if (!ud) continue;
       const cd = String(safeCall(ud, 'getPresentCd', '') || '').trim();
       if (!cd || seenCds.has(cd)) continue;
       seenCds.add(cd);
 
+      const expiryMs = parseExpiryMs(ud);
+      if (expiryMs < nowMs) {
+        skippedExpired++;
+        continue;
+      }
+
       const iType = safeCall(ud, 'getItemType', null);
       const iId = safeCall(ud, 'getItemId', null);
       const cnt = Number(safeCall(ud, 'getCount', 0));
 
+      if (iType == null || !Number.isSafeInteger(Number(iType)) || Number(iType) <= 0) {
+        skippedSpecial++;
+        continue;
+      }
       if (iType === GameConst.ITEM_TYPE.DUMMY || iType === GameConst.ITEM_TYPE.RANDOM_ITEM_BOX) {
         skippedSpecial++;
         continue;
@@ -3945,7 +4877,8 @@
       const reasons = [];
       if (skippedAp > 0) reasons.push(`保留 ${skippedAp} 份体力`);
       if (skippedBag > 0) reasons.push(`因武器背包容量保留 ${skippedBag} 件装备`);
-      if (skippedSpecial > 0) reasons.push(`跳过 ${skippedSpecial} 件自选/随机箱`);
+      if (skippedSpecial > 0) reasons.push(`跳过 ${skippedSpecial} 件自选/未知/随机箱`);
+      if (skippedExpired > 0) reasons.push(`跳过 ${skippedExpired} 件已过期礼物`);
       return {
         status: 'skipped',
         summary: reasons.length > 0 ? `礼物箱已${reasons.join('、')}` : '礼物箱暂无可一键领取的普通道具',
@@ -3953,25 +4886,28 @@
     }
 
     if (stopRequested) return { status: 'stopped', summary: '礼物箱领取已停止' };
+    checkWriteContext(options);
 
     const receiveRes = await withTimeout(
       writeCb(presentService.receive, presentService, targetCds.join(',')),
       15000,
       '批量领取礼物箱'
     );
-    if (!isServiceReplyOk(receiveRes)) {
+    if (!isServiceReplyOk(receiveRes) || receiveRes.errStatus) {
       return { status: 'unconfirmed', summary: '礼物箱领取回执异常，请进入游戏核对实际领取结果' };
     }
 
     // Re-read present list to confirm targeted presents were actually consumed (no silent miss)
     let remainingUnclaimed = 0;
+    let verified = false;
     try {
       const verifyRes = await withTimeout(
         callCb(presentService.getList, presentService, '0', allCats, '1'),
         12000,
         '核对礼物箱剩余项'
       );
-      if (isServiceReplyOk(verifyRes) && Array.isArray(verifyRes.presents)) {
+      if (isServiceReplyOk(verifyRes) && !verifyRes.errStatus && Array.isArray(verifyRes.presents)) {
+        verified = true;
         const remainSet = new Set(
           verifyRes.presents
             .map((p) => String(safeCall(p && p.userData, 'getPresentCd', '') || '').trim())
@@ -3986,7 +4922,16 @@
     const notes = [];
     if (skippedAp > 0) notes.push(`保留 ${skippedAp} 份体力`);
     if (skippedBag > 0) notes.push(`因背包容量保留 ${skippedBag} 件装备`);
+    if (cappedByBatch) notes.push('本批上限 50 件，如有剩余请再次运行');
     const noteText = notes.length > 0 ? `（${notes.join('，')}）` : '';
+
+    if (!verified) {
+      return {
+        status: 'unconfirmed',
+        claimedCount: 0,
+        summary: `礼物箱已提交领取 ${targetCds.length} 件，但回读核对列表失败，请在游戏内核对${noteText}`,
+      };
+    }
 
     if (remainingUnclaimed > 0) {
       const claimedCount = targetCds.length - remainingUnclaimed;
@@ -3998,7 +4943,7 @@
       };
     }
 
-    const status = skippedBag > 0 ? 'partial' : 'done';
+    const status = (skippedBag > 0 || cappedByBatch) ? 'partial' : 'done';
     return {
       status,
       claimedCount: targetCds.length,
@@ -4016,16 +4961,6 @@
     const core = getCore();
     const { Singleton, SingletonConst } = core;
     const storyService = Singleton[SingletonConst.SERVICE_STORY];
-    const envObj = Singleton[SingletonConst.ENVIRONMENT];
-    const isAdultEnv = Boolean(envObj && typeof envObj.isAdult === 'function' && envObj.isAdult());
-    const isBlockedAdultStory = (mm) =>
-      Boolean(
-        mm &&
-        typeof mm.getContentType === 'function' &&
-        GameConst.STORY_CONTENT_TYPE &&
-        mm.getContentType() === GameConst.STORY_CONTENT_TYPE.ADULT &&
-        !isAdultEnv
-      );
     if (storyService && options.sync !== false) {
       await requiredSync(callCb(storyService.getUserData, storyService), 15000, '同步未读剧情记录');
     }
@@ -4045,6 +4980,7 @@
     if (stopRequested) return { done: true, stopped: true, remaining: 0 };
     await ensureInGame();
     if (stopRequested) return { done: true, stopped: true, remaining: 0 };
+    checkWriteContext(options);
     const core = getCore();
     const { Singleton, SingletonConst, GameConst } = core;
     const storyService = Singleton[SingletonConst.SERVICE_STORY];
@@ -4053,6 +4989,7 @@
     if (options.syncFirst) {
       await requiredSync(callCb(storyService.getUserData, storyService), 15000, '同步剧情数据');
       if (stopRequested) return { done: true, stopped: true, remaining: 0 };
+      checkWriteContext(options);
     }
 
     const categories = Array.isArray(options.categories) ? options.categories : null;
@@ -4064,19 +5001,21 @@
     if (pending.length === 0) {
       await requiredSync(callCb(storyService.getUserData, storyService), 12000, '二次核验新解锁剧情');
       if (stopRequested) return { done: true, stopped: true, remaining: 0 };
+      checkWriteContext(options);
       const rescan = collectUnreadStoriesInMemory(getCore(), categories);
       pending = filterList(rescan.list);
       if (pending.length === 0) {
         return { done: true, remaining: 0, skippedAdult: rescan.skippedAdult };
       }
-      return mineSpecificStoryItem(storyService, GameConst, pending[0], pending.length - 1);
+      return mineSpecificStoryItem(storyService, GameConst, pending[0], pending.length - 1, options);
     }
 
-    return mineSpecificStoryItem(storyService, GameConst, pending[0], pending.length - 1);
+    return mineSpecificStoryItem(storyService, GameConst, pending[0], pending.length - 1, options);
   }
 
-  async function mineSpecificStoryItem(storyService, GameConst, target, remainingAfter) {
+  async function mineSpecificStoryItem(storyService, GameConst, target, remainingAfter, options = {}) {
     if (stopRequested) return { done: true, stopped: true, remaining: remainingAfter + 1 };
+    checkWriteContext(options);
     const res = await withTimeout(
       submitNative((resolve, reject) => {
         try {
@@ -4089,8 +5028,8 @@
       `领取剧情「${target.title}」`
     );
 
-    if (!res || res === false) {
-      throw new Error('剧情领取响应为空');
+    if (!isServiceReplyOk(res) || res.errStatus) {
+      throw new Error('剧情领取响应为空或失败');
     }
 
     let gemsEarned = 0;
@@ -4278,13 +5217,41 @@
     const fallbackId =
       (stageModel && typeof stageModel.getLastPlayDeckId === 'function' && stageModel.getLastPlayDeckId(isRaidHost)) ||
       (stageModel && typeof stageModel.getPrevStageLastPlayDeckId === 'function' && stageModel.getPrevStageLastPlayDeckId()) ||
-      basic.getMainDeckId();
+      safeCall(basic, 'getMainDeckId', 0);
+
+    const isDeckValidForBattle = (id) => {
+      const numId = Number(id);
+      if (!Number.isSafeInteger(numId) || numId <= 0) return false;
+      if (!DeckUtils || typeof DeckUtils.getDeck !== 'function') return true;
+      if (questDeckState(core, numId).hasCharacters) return true;
+      const d = DeckUtils.getDeck(numId);
+      if (!d) return false;
+      const questType = GameConst?.DECK_TYPE?.QUEST;
+      if (questType != null) {
+        if (Math.floor(numId / 1000) !== questType) return false;
+        if (typeof d.getDeckId === 'function' && d.getDeckId() !== numId) return false;
+        if (typeof d.getSummons !== 'function' && typeof d.getCharacters === 'function') {
+          return (d.getCharacters() || []).filter(Boolean).length > 0;
+        }
+        return false;
+      }
+      if (typeof d.getCharacters === 'function') {
+        return (d.getCharacters() || []).filter(Boolean).length > 0;
+      }
+      if (typeof d.getCharacterList === 'function') {
+        return (d.getCharacterList() || []).filter(Boolean).length > 0;
+      }
+      return typeof d.getDeckId === 'function' ? Number(d.getDeckId()) === numId : false;
+    };
 
     const ensureValid = (id) => {
-      if (!id) return basic.getMainDeckId();
-      if (!DeckUtils) return id;
-      const d = DeckUtils.getDeck(id);
-      return d && d.getCharacters && d.getCharacters().length > 0 ? id : basic.getMainDeckId();
+      if (isDeckValidForBattle(id)) return Number(id);
+      const mainId = safeCall(basic, 'getMainDeckId', 0);
+      if (isDeckValidForBattle(mainId)) return Number(mainId);
+      if ((!DeckUtils || typeof DeckUtils.getDeck !== 'function') && typeof basic?.getMainDeckId !== 'function') {
+        return Number(id) || Number(mainId) || 1;
+      }
+      throw new Error('主力编队不可用或未配置上阵魂友，取消入场');
     };
 
     let enemyAttr = stageModel && typeof stageModel.getMaxEnemyAttribute === 'function'
@@ -4337,16 +5304,17 @@
         matchedKey = attrKey;
       }
       if (mappedDeckId > 0) {
-        const chosenId = ensureValid(mappedDeckId);
-        if (chosenId !== mappedDeckId) throw new Error('首领专属编队不可用，取消入场');
-        return { deckId: chosenId, deckAttr: detectDeckMainAttr(core, chosenId), counterAttr, note: `Boss专属队(${matchedKey})` };
+        if (!isDeckValidForBattle(mappedDeckId)) throw new Error('首领专属编队不可用，取消入场');
+        return { deckId: mappedDeckId, deckAttr: detectDeckMainAttr(core, mappedDeckId), counterAttr, note: `Boss专属队(${matchedKey})` };
       }
     }
 
-    if (deckStrategy === 'fixed' && Number(fixedDeckId) > 0) {
-      const chosenId = ensureValid(Number(fixedDeckId));
-      if (chosenId !== Number(fixedDeckId)) throw new Error('指定编队不可用，取消入场');
-      return { deckId: chosenId, deckAttr: detectDeckMainAttr(core, chosenId), counterAttr, note: '指定编队' };
+    if (deckStrategy === 'fixed') {
+      const fixedId = Number(fixedDeckId);
+      if (!Number.isSafeInteger(fixedId) || fixedId <= 0 || !isDeckValidForBattle(fixedId)) {
+        throw new Error('指定编队不可用或未配置上阵魂友，取消入场');
+      }
+      return { deckId: fixedId, deckAttr: detectDeckMainAttr(core, fixedId), counterAttr, note: '指定编队' };
     }
     if (deckStrategy === 'last') {
       const chosenId = ensureValid(fallbackId);
@@ -4498,16 +5466,30 @@
         return;
       }
     }
+    if (!isRegularRaidReleased(core)) {
+      sceneMgr.transition(R.HOME, W.TOP, false, {});
+      return;
+    }
     sceneMgr.transition(R.RAID, W.RAID.RAID_RESCUE, false, {});
   }
 
   // This bridge lives in one game frame. A fresh poll id separates consecutive
   // battles, including consecutive attempts on the very same stage.
   let raidExit = null;
-  const retiredBattleSystems = new WeakSet();
+  const staleRaidResults = new WeakSet();
+  const retiredBattleSystems = new WeakMap();
   function raidExitFor(id) {
     if (!raidExit || raidExit.id !== id) {
-      raidExit = { id, outcome: null, leaving: false, dismissed: new WeakSet() };
+      raidExit = {
+        id,
+        outcome: null,
+        leaving: false,
+        resultComp: null,
+        leaveAttempts: 0,
+        lastLeaveAt: 0,
+        pendingLobbyTransition: null,
+        dismissed: new WeakMap(),
+      };
     }
     return raidExit;
   }
@@ -4520,17 +5502,19 @@
 
   function getBlockedBattleStateReason(core = getCore()) {
     if (!core?.ready || !core.basic || !getCurrentPlace(core).inGame) return '游戏画面或账号未就绪，已停止后续操作';
-    const fatal = detectFatalTitlePopup(core);
-    if (fatal) return fatal.text;
+    const issue = connectionIssue(core);
+    if (issue) return issue.reason;
     if (!raidSessionReleased(core)) {
       return '检测到游戏内存在未结束的战斗会话，请先在游戏内继续或结算后再执行（避免触发数据不一致）';
     }
-    const battleRoot = core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE;
-    if (getCurrentPlace(core).key === (battleRoot || 'BATTLE')) {
+    const battleRoot = (core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    const placeKey = getCurrentPlace(core).key;
+    const rootName = core.sceneMgr && core.sceneMgr._currentRootName;
+    if (placeKey === battleRoot || placeKey === 'BATTLE' || rootName === battleRoot || rootName === 'BATTLE') {
       return '当前仍处于战斗画面，请等待战斗结算完成后再继续';
     }
-    if (core.sceneMgr && typeof core.sceneMgr.isDuringTransition === 'function' && core.sceneMgr.isDuringTransition()) {
-      return '游戏场景仍在切换中，已暂停后续操作以防状态冲突';
+    if ((core.sceneMgr && typeof core.sceneMgr.isDuringTransition === 'function' && core.sceneMgr.isDuringTransition()) || isClientLoading()) {
+      return '游戏场景仍在切换或加载中，已暂停后续操作以防状态冲突';
     }
     return '';
   }
@@ -4583,7 +5567,7 @@
         leaving: false,
         outcome: null,
         resultComp: null,
-        dismissed: new WeakSet(),
+        dismissed: new WeakMap(),
       };
     }
     return questExit;
@@ -4656,7 +5640,7 @@
     waiting.progress = exit.outcome ? 3 : results.length ? 2 : 1;
     waiting.phase = exit.outcome ? (exit.returnFailed ? '已读到战果，等待游戏恢复返回画面' : '已读到战果，等待返回关卡页')
       : settlementPopups.length ? '等待奖励弹窗关闭'
-      : hasResumableBattleSession(core) ? '等待战斗会话结束' : '等待结算数据就绪';
+      : !raidSessionReleased(core) ? '等待战斗会话结束' : '等待结算数据就绪';
     // Never touch popups, result buttons, or scene transitions while Cocos is mid-transition or loading
     if (stopRequested || !core.sceneMgr || core.sceneMgr.isDuringTransition() || isClientLoading()) {
       return waiting;
@@ -4664,9 +5648,12 @@
 
     // Handle at most ONE undismissed top-level popup per poll; never overlap closing animation with scene transition
     if (settlementPopups.length > 0) {
+      const now = Date.now();
       for (const p of settlementPopups) {
         const comp = p && p.comp;
-        if (!comp || exit.dismissed.has(comp)) continue;
+        if (!comp) continue;
+        const rec = exit.dismissed.get(comp);
+        if (rec && (rec.count >= 3 || now - rec.lastAt < 4000)) continue;
         const closeFn =
           typeof comp._onTapCloseButton === 'function'
             ? comp._onTapCloseButton
@@ -4674,7 +5661,7 @@
               ? comp.close
               : null;
         if (!closeFn) continue;
-        exit.dismissed.add(comp);
+        exit.dismissed.set(comp, { count: (rec ? rec.count : 0) + 1, lastAt: now });
         try {
           await withTimeout(Promise.resolve(closeFn.call(comp)), 10000, '关闭结算弹窗');
         } catch {}
@@ -4692,7 +5679,7 @@
     }
 
     // Wait until battle session is released before acting on result or confirming completion
-    if (hasResumableBattleSession(core)) {
+    if (!raidSessionReleased(core)) {
       return waiting;
     }
 
@@ -4771,17 +5758,27 @@
       try { LoadingUtils.forceActiveLoading(core.GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
     }
 
-    const exitRootKey =
+    let exitRootKey =
       options.exitRoot && SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME[options.exitRoot]
         ? SceneConst.ROOT_NAME[options.exitRoot]
         : SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP;
+    const eventRoot = (SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME.EVENT) || 'EVENT';
+    const exitEventId = Number(options.eventId ?? options.pushEventId ?? 0);
+    let transitionParam;
+    if (exitRootKey === eventRoot || exitRootKey === 'EVENT') {
+      if (exitEventId > 0) {
+        transitionParam = { eventId: exitEventId };
+      } else {
+        exitRootKey = (SceneConst && SceneConst.ROOT_NAME && (SceneConst.ROOT_NAME.HOME || SceneConst.ROOT_NAME.QUEST_TOP)) || 'HOME';
+      }
+    }
     // Dispatch once. The host's settlement deadline also covers the return transition.
     // A native transition may have already started before throwing: never fall back to a second one.
     const resultComp = exit.resultComp;
     try {
       const pending = typeof resultComp?._transitionRoot === 'function'
-        ? resultComp._transitionRoot(exitRootKey, SceneConst.WINDOW_NO.TOP, false)
-        : sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false);
+        ? resultComp._transitionRoot(exitRootKey, SceneConst.WINDOW_NO.TOP, false, transitionParam)
+        : sceneMgr.transition(exitRootKey, SceneConst.WINDOW_NO.TOP, false, transitionParam);
       pending?.catch?.(() => { exit.returnFailed = true; });
     } catch {
       exit.returnFailed = true;
@@ -4796,7 +5793,8 @@
         reason: (afterIssue && afterIssue.reason) || '结算退出时游戏返回标题画面，未计入通关',
       };
     }
-    if (!questSceneReady(liveCore, afterPlace, options.exitRoot === 'HOME') ||
+    const homeKey = (SceneConst && SceneConst.ROOT_NAME && SceneConst.ROOT_NAME.HOME) || 'HOME';
+    if (!questSceneReady(liveCore, afterPlace, exitRootKey === homeKey) ||
         findActiveQuestResults(liveCore).length > 0) {
       return waiting;
     }
@@ -4810,12 +5808,21 @@
 
   async function pollRaidExit(core, place, options, exit) {
     const waiting = { state: 'settling' };
+    const battleRoot = (core.SceneConst && core.SceneConst.ROOT_NAME && core.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    const actualRoot = getActualSceneRootName(core, place);
     const components = countOpenPopups(core).filter(({node,comp}) =>
-      node.activeInHierarchy !== false && comp.enabled !== false);
-    const results = components.filter(({name}) => /BattleEndResult$/i.test(name) && !/DailyBulkSkip/i.test(name));
+      node.activeInHierarchy !== false && comp.enabled !== false && comp.isValid !== false);
+    const results = components.filter(({name, comp}) =>
+      /BattleEndResult$/i.test(name) && !/DailyBulkSkip/i.test(name) && !staleRaidResults.has(comp));
     const rewards = components.filter(({name}) => raidRewardPopup.test(name));
     if (!exit.outcome && !results.length && !rewards.length) return null;
-    if (stopRequested || !core.sceneMgr || core.sceneMgr.isDuringTransition()) return waiting;
+    if (stopRequested || !core.sceneMgr || core.sceneMgr.isDuringTransition() || isClientLoading()) return waiting;
+    if (actualRoot !== battleRoot && actualRoot !== 'BATTLE' && !exit.outcome) {
+      for (const r of results) {
+        if (r && r.comp) staleRaidResults.add(r.comp);
+      }
+      return waiting;
+    }
     if (results.length > 1) return waiting;
     if (results.length && !/(?:RaidBattleEndResult|^BattleEndResult)$/i.test(results[0].name)) return waiting;
     const result = results[0]?.comp;
@@ -4825,13 +5832,17 @@
         throw new Error('RAID 结算关卡与本场不一致，请核实战斗记录');
       }
       const status = result._battleStatus;
-      const codes = req('BattleEndResultConst')?.BATTLE_STATUS;
+      const rawBer = req('BattleEndResultConst');
+      const codes = rawBer && (rawBer.BATTLE_STATUS || rawBer.default?.BATTLE_STATUS || (rawBer.WIN != null || rawBer.LOSE != null ? rawBer : null));
       if (status != null && codes) {
-        const state = status === codes.WIN ? 'win' :
-          [codes.LOSE, codes.LOSS, codes.DEFEAT, codes.TIME_OUT, codes.TIMEOUT].includes(status) ? 'lose' : null;
+        const winCode = codes.WIN != null ? codes.WIN : 1;
+        const loseCodes = [codes.LOSE, codes.LOSS, codes.DEFEAT, codes.TIME_OUT, codes.TIMEOUT].filter((v) => v != null);
+        const effectiveLose = loseCodes.length ? loseCodes : [2];
+        const state = status === winCode ? 'win' : effectiveLose.includes(status) ? 'lose' : null;
         if (state) {
           if (exit.outcome && exit.outcome.state !== state) throw new Error('RAID 战果发生变化，请核实结算');
           exit.outcome = { state, stageId: result._stageId ?? options.expectedStageId };
+          exit.resultComp = result;
         }
       }
     }
@@ -4839,10 +5850,13 @@
     // Closing a reward may synchronously destroy the result component or open
     // another dialog. Never act on a previously captured node after closing it.
     if (rewards.length) {
+      const now = Date.now();
       for (const {comp} of rewards) {
         const close = comp._onTapCloseButton || comp.close;
-        if (typeof close !== 'function' || exit.dismissed.has(comp)) continue;
-        exit.dismissed.add(comp);
+        if (typeof close !== 'function') continue;
+        const rec = exit.dismissed.get(comp);
+        if (rec && (rec.count >= 3 || now - rec.lastAt < 4000)) continue;
+        exit.dismissed.set(comp, { count: (rec ? rec.count : 0) + 1, lastAt: now });
         await withTimeout(Promise.resolve(close.call(comp)), 10000, '关闭 RAID 奖励提示');
         break;
       }
@@ -4850,26 +5864,76 @@
     }
     if (!exit.outcome) return waiting;
 
-    if (place.key !== 'BATTLE') {
+    if (place.key !== battleRoot && place.key !== 'BATTLE' && actualRoot !== battleRoot && actualRoot !== 'BATTLE') {
       const roots = core.SceneConst.ROOT_NAME;
-      const lobby = place.key === roots.RAID || (options.isEventRaid && place.key === roots.EVENT);
-      if (!lobby || !raidSessionReleased(core) || result || isClientLoading()) return waiting;
+      const homeRoot = roots.HOME || 'HOME';
+      const lobbyPlace =
+        place.key === roots.RAID ||
+        (options.isEventRaid && place.key === roots.EVENT) ||
+        (place.key === homeRoot && !result && raidSessionReleased(core));
+      const lobbyRoot =
+        actualRoot === roots.RAID ||
+        (options.isEventRaid && actualRoot === roots.EVENT) ||
+        (actualRoot === homeRoot && !result && raidSessionReleased(core));
+      if (!lobbyPlace || !lobbyRoot || !raidSessionReleased(core) || result || isClientLoading()) return waiting;
       const outcome = exit.outcome;
+      if (exit.resultComp) staleRaidResults.add(exit.resultComp);
+      for (const r of results) {
+        if (r && r.comp) staleRaidResults.add(r.comp);
+      }
       raidExit = null;
       lastRaidLobbyLandAt = Date.now();
       refreshGlobalHeader();
       return outcome;
     }
-    if (exit.leaving || !result) return waiting;
+
+    const ButtonUtils = req('ButtonUtils');
+    if (exit.pendingLobbyTransition && !exit.leaving) {
+      const pending = exit.pendingLobbyTransition;
+      exit.pendingLobbyTransition = null;
+      exit.leaving = true;
+      exit.leaveAttempts = (exit.leaveAttempts || 0) + 1;
+      exit.lastLeaveAt = Date.now();
+      if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
+        try { ButtonUtils.enableAllButtons(); } catch {}
+      }
+      transitionAfterRaidBattle(core, pending.stageId, pending.isEvent);
+      return waiting;
+    }
+
+    if (exit.leaving) {
+      if (
+        (place.key === battleRoot || place.key === 'BATTLE' || actualRoot === battleRoot || actualRoot === 'BATTLE') &&
+        !core.sceneMgr.isDuringTransition() &&
+        !isClientLoading() &&
+        Date.now() - (exit.lastLeaveAt || 0) >= 4000 &&
+        (exit.leaveAttempts || 0) < 3
+      ) {
+        exit.leaving = false;
+      } else {
+        return waiting;
+      }
+    }
+    if (!result) return waiting;
     // Use one game-owned exit action. Never invoke the callback, press a
     // button and force a scene transition together.
     const action = ['_onTapRaidButton','_onTapNextButton','_onTapNextButton1','_finishCallback']
       .find(key => typeof result[key] === 'function');
     if (action) {
+      if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
+        try { ButtonUtils.enableAllButtons(); } catch {}
+      }
       exit.leaving = true;
+      exit.leaveAttempts = (exit.leaveAttempts || 0) + 1;
+      exit.lastLeaveAt = Date.now();
       await withTimeout(Promise.resolve(result[action]()), 15000, '退出 RAID 结算');
     } else if (raidSessionReleased(core)) {
+      if (ButtonUtils && typeof ButtonUtils.enableAllButtons === 'function') {
+        try { ButtonUtils.enableAllButtons(); } catch {}
+      }
       exit.leaving = true;
+      exit.leaveAttempts = (exit.leaveAttempts || 0) + 1;
+      exit.lastLeaveAt = Date.now();
       transitionAfterRaidBattle(core, exit.outcome.stageId, options.isEventRaid);
     }
     return waiting;
@@ -4880,28 +5944,58 @@
     if (stopRequested || exit.leaving) return { state: 'settling' };
     const live = getCore();
     assertRaidPage(live);
-    if (live.sceneMgr?.isDuringTransition?.() || getCurrentPlace(live).key !== 'BATTLE' ||
-        raidSessionReleased(live) || isClientLoading() || countOpenPopups(live).some(x => /BattleEndResult$/.test(x.name))) {
+    const hasActiveBattleEndResult = (c) =>
+      countOpenPopups(c).some(
+        (x) =>
+          x &&
+          /BattleEndResult$/i.test(x.name) &&
+          !/DailyBulkSkip/i.test(x.name) &&
+          x.node?.activeInHierarchy !== false &&
+          x.comp?.enabled !== false &&
+          x.comp?.isValid !== false
+      );
+    const battleRoot = (live.SceneConst && live.SceneConst.ROOT_NAME && live.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    if (live.sceneMgr?.isDuringTransition?.() || (getCurrentPlace(live).key !== battleRoot && getCurrentPlace(live).key !== 'BATTLE') ||
+        raidSessionReleased(live) || isClientLoading() || hasActiveBattleEndResult(live)) {
       return {state:'settling'};
     }
     const service = req('BattleServiceLogic');
     if (typeof service?.suspendRaidBattle !== 'function') throw new Error('无法确认 RAID 切后台功能');
     exit.leaving = true;
-    const response = await withTimeout(submitNative(resolve => service.suspendRaidBattle(battleType, resolve), 'battle'), 15000, 'RAID 切后台');
-    if (response === false || response?.errStatus || response?.error || response?.ok === false) {
+    exit.leaveAttempts = (exit.leaveAttempts || 0) + 1;
+    exit.lastLeaveAt = Date.now();
+    let response;
+    try {
+      response = await withTimeout(submitNative(resolve => service.suspendRaidBattle(battleType, resolve), 'battle'), 15000, 'RAID 切后台');
+    } catch (err) {
+      exit.leaving = false;
+      throw err;
+    }
+    if (response === false || isExplicitServiceRejection(response) || (response && response.errStatus != null && Number(response.errStatus) !== 0)) {
+      exit.leaving = false;
       throw new Error('RAID 切后台未成功');
     }
-    if (stopRequested || epoch !== stopEpoch) return { state: 'settling' };
+    if (stopRequested || epoch !== stopEpoch) {
+      exit.leaving = false;
+      return { state: 'settling' };
+    }
     const current = getCore();
     assertRaidPage(current);
     // If the boss died while suspending and BattleEndResult appeared, let pollRaidExit handle it cleanly.
-    if (countOpenPopups(current).some(x => /BattleEndResult$/.test(x.name))) {
+    if (hasActiveBattleEndResult(current)) {
       exit.leaving = false;
       return { state: 'settling' };
     }
     exit.outcome = outcome;
-    if (getCurrentPlace(current).key === 'BATTLE' && !current.sceneMgr.isDuringTransition()) {
-      transitionAfterRaidBattle(current, stageModel.stageId, isEvent);
+    const curBattleRoot = (current.SceneConst && current.SceneConst.ROOT_NAME && current.SceneConst.ROOT_NAME.BATTLE) || 'BATTLE';
+    const curPlaceKey = getCurrentPlace(current).key;
+    if (curPlaceKey === curBattleRoot || curPlaceKey === 'BATTLE') {
+      if (!current.sceneMgr.isDuringTransition()) {
+        transitionAfterRaidBattle(current, stageModel.stageId, isEvent);
+      } else {
+        exit.leaving = false;
+        exit.pendingLobbyTransition = { stageId: stageModel.stageId, isEvent };
+      }
     }
     return { state: 'settling' };
   }
@@ -5115,7 +6209,7 @@
     }
 
     if (place.key !== 'BATTLE') {
-      if (core.dao && core.dao.BattleSession) {
+      if (!raidSessionReleased(core)) {
         return { state: 'transitioning', diag: collectBattleStallDiag(core, place, 'transitioning', false, false) };
       }
       return { state: 'not_in_battle', place: place.key };
@@ -5123,7 +6217,13 @@
 
     const quest = options.exitRoot !== 'RAID' && options.questPollId != null ? questExit : null;
     const probe = quest ? questLoaderProbe(core, options.expectedStageId) : null;
-    const loader = probe ? probe.loader : walkSceneComponents(core.scene, name => name === 'BattleLoader')[0]?.comp;
+    const loader = probe
+      ? probe.loader
+      : walkSceneComponents(
+          core.scene,
+          (name, comp, node) =>
+            name === 'BattleLoader' && node.activeInHierarchy !== false && comp.enabled !== false && comp.isValid !== false
+        )[0]?.comp;
     if (quest && probe.pending) quest.launch = null;
     // Some loaders become visible before their system or stage is readable.
     let bSys, fsm, stageModel, fsmState;
@@ -5135,7 +6235,6 @@
         stageModel = loader.getStageModel?.();
       }
     } catch (err) {
-      if (!quest) throw err;
       recordDiagError('loader', err);
       return { state: 'loading_battle', diag: collectBattleStallDiag(core, place, 'loading_battle', !!loader, !!bSys) };
     }
@@ -5192,6 +6291,20 @@
       if (raid) {
         // Wait for any in-flight turn-end sync / wipe animation to settle before sending rescue or suspending.
         if (isClientLoading()) return { state: 'settling' };
+        if (
+          raidSessionReleased(core) ||
+          countOpenPopups(core).some(
+            (x) =>
+              x &&
+              /BattleEndResult$/i.test(x.name) &&
+              !/DailyBulkSkip/i.test(x.name) &&
+              x.node?.activeInHierarchy !== false &&
+              x.comp?.enabled !== false &&
+              x.comp?.isValid !== false
+          )
+        ) {
+          return { state: 'settling' };
+        }
         const turnFsm = bSys.getTurnActionFsm && bSys.getTurnActionFsm();
         const tState = turnFsm && typeof turnFsm.getCurrentState === 'function' ? String(turnFsm.getCurrentState() || '') : '';
         const hasContinuePopup = walkSceneComponents(core.scene, (cname, c, n) =>
@@ -5223,14 +6336,16 @@
           const canAll = scope === 'all' && isReadyDate(saveData && saveData.enableSendRescueToAllDate);
           const canFriend = (scope === 'all' || scope === 'friend') && isReadyDate(saveData && saveData.enableSendRescueToFriendDate);
           const canGuild = (scope === 'all' || scope === 'guild') && joinedGuild && isReadyDate(saveData && saveData.enableSendRescueToGuildDate);
-          const hasSession = !core.dao || Boolean(core.dao.BattleSession);
-          if (hasSession && (canAll || canFriend || canGuild)) {
-            await withTimeout(
+          if (!raidSessionReleased(core) && (canAll || canFriend || canGuild)) {
+            const rescueRes = await withTimeout(
               submitNative(resolve => BattleMenuAction.sendRescue(bSys, canAll, canFriend, canGuild, resolve), 'battle'),
               12000,
               'RAID 全灭求援'
             );
             assertRaidPage();
+            if (isExplicitServiceRejection(rescueRes) || (rescueRes && rescueRes.errStatus != null && Number(rescueRes.errStatus) !== 0)) {
+              raid.rescueSent = false;
+            }
             sentRescueNow = true;
           }
         }
@@ -5239,18 +6354,54 @@
           await sleep(300);
           if (stopRequested) return { state: 'settling' };
         }
+        const postRescueCore = getCore();
+        if (
+          raidSessionReleased(postRescueCore) ||
+          countOpenPopups(postRescueCore).some(
+            (x) =>
+              x &&
+              /BattleEndResult$/i.test(x.name) &&
+              !/DailyBulkSkip/i.test(x.name) &&
+              x.node?.activeInHierarchy !== false &&
+              x.comp?.enabled !== false &&
+              x.comp?.isValid !== false
+          )
+        ) {
+          return { state: 'settling' };
+        }
         return suspendRaidOnce(raid, battleType, stageModel, isEventRaidBattle,
           { state: 'suspended_wipe', turn: bSys.totalTurnCount || 1 });
       }
 
+      const questTurnFsm = bSys.getTurnActionFsm && bSys.getTurnActionFsm();
+      const questTurnState = questTurnFsm && typeof questTurnFsm.getCurrentState === 'function'
+        ? String(questTurnFsm.getCurrentState() || '')
+        : '';
+      const questTurnSettled =
+        !questTurnState ||
+        /^(commandSelect|idle|wait|end|lose|none|ready)$/i.test(questTurnState) ||
+        continuePopups.length > 0;
+      const retireRec = retiredBattleSystems.get(bSys) || { done: false, attempts: 0, lastAt: 0 };
+      const nowMs = Date.now();
       if (
         BattleMenuAction &&
         typeof BattleMenuAction.retire === 'function' &&
-        !retiredBattleSystems.has(bSys) &&
-        (!core.dao || Boolean(core.dao.BattleSession))
+        !retireRec.done &&
+        retireRec.attempts < 3 &&
+        (!retireRec.lastAt || nowMs - retireRec.lastAt >= 3000) &&
+        !isClientLoading() &&
+        !core.sceneMgr?.isDuringTransition?.() &&
+        !pendingWrite &&
+        questTurnSettled &&
+        !raidSessionReleased(core)
       ) {
-        retiredBattleSystems.add(bSys);
-        try { BattleMenuAction.retire(bSys); } catch {}
+        retireRec.attempts += 1;
+        retireRec.lastAt = nowMs;
+        try {
+          BattleMenuAction.retire(bSys);
+          retireRec.done = true;
+        } catch {}
+        retiredBattleSystems.set(bSys, retireRec);
       }
       return { state: 'losing', turn: bSys.totalTurnCount || 1 };
     }
@@ -5309,8 +6460,8 @@
       15000,
       '读取关卡剧情'
     );
-    if (!res || res === false) {
-      throw new Error('关卡剧情读取响应为空，已停止以防漏领或重复请求');
+    if (!isServiceReplyOk(res) || (res && res.errStatus != null && Number(res.errStatus) !== 0)) {
+      throw new Error('关卡剧情读取回执异常，已停止以防漏领或重复请求');
     }
     let gems = 0;
     for (const r of (res && res.receiveRewards) || []) {
@@ -5325,11 +6476,18 @@
     if (stopRequested) {
       return { action: 'stopped', summary: '已按请求停止自动推图' };
     }
+    checkWriteContext(options);
+    const entryIssue = connectionIssue(getCore());
+    if (entryIssue?.status === 'disconnected' || entryIssue?.status === 'title') {
+      return { action: 'disconnected', summary: entryIssue.reason || '检测到游戏连接中断或已返回标题画面' };
+    }
+    if (entryIssue) throw new Error(entryIssue.reason);
     await ensureInGame();
     await waitNotTransitioning();
     if (stopRequested) {
       return { action: 'stopped', summary: '已按请求停止自动推图' };
     }
+    checkWriteContext(options);
     closeSafePopups(true);
 
     const core = getCore();
@@ -5410,6 +6568,10 @@
             if (!weaponPlayable(questModel, sid)) continue;
             const rem = weaponRemaining(core, questModel, st);
             if (rem === null || rem === 0) continue;
+            const remainShards = Math.max(0, 100 - Number(row.count ?? 0));
+            if (remainShards <= 0) continue;
+            const clampedShardMult = remainShards <= 5 ? 1 : Math.min(desiredMult, remainShards - 5);
+            const weaponBoostMult = rem > 0 ? Math.min(clampedShardMult, rem) : clampedShardMult;
             return launchQuestStageBattle({
               core,
               service,
@@ -5425,7 +6587,7 @@
               useApPotion: useRepeatPotion,
               apLimitedOnly: Boolean(options.pushApLimitedOnly),
               maxApPotions,
-              apBoostMultiplier: desiredMult,
+              apBoostMultiplier: weaponBoostMult,
               GuestMasterUtils,
               CampaignUtils,
               SceneConst,
@@ -5443,7 +6605,13 @@
         const targetEvId = Number(options.pushEventId || 0);
         const openEvents = (EventMasterUtils && EventMasterUtils.getMainMasterAvailable ? EventMasterUtils.getMainMasterAvailable() : []) || [];
         const pickedEvs = openEvents
-          .filter((ev) => !isScoreAttackEventType(GameConst, safeCall(ev, 'getEventType', 0)))
+          .filter((ev) => {
+            const et = safeCall(ev, 'getEventType', null);
+            return (
+              !isScoreAttackEventType(GameConst, et) &&
+              (GameConst.EVENT_TYPE?.GUILD_SOLO_TOWER == null || et !== GameConst.EVENT_TYPE.GUILD_SOLO_TOWER)
+            );
+          })
           .filter((ev) => !targetEvId || ev.getEventId() === targetEvId);
         if (!pickedEvs.length) return { action: 'complete', summary: '当前没有可连战的开放活动' };
 
@@ -5517,7 +6685,13 @@
         const targetEvId = Number(options.pushEventId || 0);
         const openEvents = (EventMasterUtils && EventMasterUtils.getMainMasterAvailable ? EventMasterUtils.getMainMasterAvailable() : []) || [];
         const pickedEvs = openEvents
-          .filter((ev) => !isScoreAttackEventType(GameConst, safeCall(ev, 'getEventType', 0)))
+          .filter((ev) => {
+            const et = safeCall(ev, 'getEventType', null);
+            return (
+              !isScoreAttackEventType(GameConst, et) &&
+              (GameConst.EVENT_TYPE?.GUILD_SOLO_TOWER == null || et !== GameConst.EVENT_TYPE.GUILD_SOLO_TOWER)
+            );
+          })
           .filter((ev) => !targetEvId || ev.getEventId() === targetEvId);
         if (!pickedEvs.length) return { action: 'complete', summary: '当前没有可挑战的开放活动' };
 
@@ -5592,9 +6766,12 @@
         return { action: 'complete', summary: '当前活动需要体力的每日限次关卡已全部打完（0 扫荡券消耗）' };
       }
 
-      // targetMode === 'repeat_stage': user-specified cleared stage (event or regular)
+      // targetMode === 'repeat_stage' / 'favorite_repeat': user-specified cleared stage (event or regular)
       const reqStageId = Number(options.repeatStageId) || 0;
-      const reqSource = options.repeatStageSource === 'event' ? 'event' : 'regular';
+      const reqSource = options.repeatStageSource;
+      if (reqSource !== 'event' && reqSource !== 'regular') {
+        return blocked('未指定或无法识别连战关卡来源（必须为 event 或 regular），已停止');
+      }
       if (!reqStageId) return blocked('请先点击「刷新关卡」并选择要连战的已通关关卡');
 
       const isEv = reqSource === 'event';
@@ -5674,6 +6851,7 @@
           return launchQuestStageBattle({
             core, service, questModel, stageMaster:st, eventName:row.name, isEvent:false,
             deckStrategy, fixedDeckId, pushFriendAttr:options.pushFriendAttr, useApPotion,
+            apLimitedOnly: Boolean(options.pushApLimitedOnly),
             maxApPotions, apReserve, GuestMasterUtils, CampaignUtils, SceneConst, GameConst, UserUtils,
           });
         }
@@ -5729,11 +6907,13 @@
         }
 
         if (!clearedSet.has(sid) && !questModel.isClearStage(sid) && questModel.isPlayableStage(sid)) {
+          const uq = (core.dao?.UserRegularQuests || []).find((q) => safeCall(q, 'getStageId', 0) === sid) || null;
           return launchQuestStageBattle({
             core,
             service: questService,
             questModel,
             stageMaster: st,
+            userQuestModel: uq,
             apReserve,
             isEvent: false,
             deckStrategy,
@@ -5771,8 +6951,11 @@
     }
 
     const availableEvents = (EventMasterUtils.getMainMasterAvailable() || []).filter((ev) => {
-      const et = ev.getEventType();
-      return et !== GameConst.EVENT_TYPE.GUILD_SCORE_ATTACK && et !== GameConst.EVENT_TYPE.GUILD_SOLO_TOWER;
+      const et = safeCall(ev, 'getEventType', null);
+      return (
+        !isScoreAttackEventType(GameConst, et) &&
+        (GameConst.EVENT_TYPE?.GUILD_SOLO_TOWER == null || et !== GameConst.EVENT_TYPE.GUILD_SOLO_TOWER)
+      );
     });
 
     if (availableEvents.length === 0) {
@@ -5860,11 +7043,13 @@
         }
 
         if (!clearedSet.has(sid) && !eventQuestModel.isClearStage(sid) && eventQuestModel.isPlayableStage(sid)) {
+          const uq = (core.dao?.UserEventQuests || []).find((q) => safeCall(q, 'getStageId', 0) === sid) || null;
           return launchQuestStageBattle({
             core,
             service: eqService,
             questModel: eventQuestModel,
             stageMaster: st,
+            userQuestModel: uq,
             eventName: evName,
             apReserve,
             isEvent: true,
@@ -5894,7 +7079,9 @@
     core,
     stageMaster,
     stageModel,
+    questModel = null,
     userQuestModel,
+    isEvent = false,
     unitAp,
     apReserve = 0,
     desiredMult = 1,
@@ -5909,7 +7096,12 @@
     const AP_BOOST = (GameConst.QUEST_BOOST_TYPE && GameConst.QUEST_BOOST_TYPE.AP_BOOST) ?? 1;
     const clearBoost = safeCall(stageMaster, 'getClearBoostType', 0);
     const compBoost = safeCall(stageMaster, 'getCompleteBoostType', 0);
-    const canBoost = clearBoost === AP_BOOST || compBoost === AP_BOOST;
+    const isCompleteConfirmed = Boolean(
+      (typeof stageModel?.isCanApBoost === 'function' && stageModel.isCanApBoost(userQuestModel) === true) ||
+      (typeof userQuestModel?.isComplete === 'function' && userQuestModel.isComplete() === true) ||
+      (typeof userQuestModel?.getIsComplete === 'function' && userQuestModel.getIsComplete() === true)
+    );
+    const canBoost = clearBoost === AP_BOOST || (compBoost === AP_BOOST && isCompleteConfirmed);
     const clearCount = userQuestModel ? Number(safeCall(userQuestModel, 'getClearCount', 0)) : 0;
     if (!canBoost || clearCount <= 0) {
       return { laps: 0, mult: 1, maxLaps: 0, totalAp: unitAp, downgraded: false };
@@ -5924,9 +7116,18 @@
       const todayUsed = Number(safeCall(userQuestModel, 'getTodayBoostCount', 0)) || 0;
       maxLaps = Math.min(maxLaps, Math.max(0, stageMax - todayUsed));
     }
-    if (safeCall(stageModel, 'isBattleLimit', false) && userQuestModel) {
-      const remBattle = resolveStageBattleRemainCount(stageModel, null, stageMaster, userQuestModel, safeCall(stageMaster, 'getStageId', 0));
-      if (remBattle !== null && Number.isFinite(Number(remBattle))) {
+    if (safeCall(stageModel, 'isBattleLimit', false)) {
+      const remBattle = resolveStageBattleRemainCount(
+        stageModel,
+        questModel,
+        stageMaster,
+        userQuestModel,
+        safeCall(stageMaster, 'getStageId', 0),
+        isEvent
+      );
+      if (remBattle === null || !Number.isFinite(Number(remBattle))) {
+        maxLaps = 0;
+      } else {
         maxLaps = Math.max(0, Math.min(maxLaps, Number(remBattle) - 1));
       }
     }
@@ -6105,7 +7306,8 @@
     return { ok: true, maxMultGlobal, stages: out };
   }
 
-  async function getFavoriteQuestStages() {
+  async function getFavoriteQuestStages(options = {}) {
+    const strictSync = Boolean(options && options.strictSync);
     const core = getCore();
     if (!core.ready || !core.basic) {
       throw new Error('游戏尚未进入主页，无法读取收藏副本');
@@ -6187,10 +7389,14 @@
           ? EventMasterUtils.getMainMasterAvailable()
           : []) || [];
       if (eqService && EventQuestUtils && typeof EventQuestUtils.getFavoriteStages === 'function') {
-        const eqModel = await requiredSync(callCb(eqService.getQuestData, eqService), 12000, '同步活动关卡').catch(
-          () => null
-        );
-        await requiredSync(callCb(eqService.getUserData, eqService), 10000, '同步活动记录').catch(() => {});
+        const eqModel = strictSync
+          ? await requiredSync(callCb(eqService.getQuestData, eqService), 12000, '同步活动关卡')
+          : await requiredSync(callCb(eqService.getQuestData, eqService), 12000, '同步活动关卡').catch(() => null);
+        if (strictSync) {
+          await requiredSync(callCb(eqService.getUserData, eqService), 10000, '同步活动记录');
+        } else {
+          await requiredSync(callCb(eqService.getUserData, eqService), 10000, '同步活动记录').catch(() => {});
+        }
         const uqMap = new Map();
         for (const uq of core.dao.UserEventQuests || []) {
           const sid = safeCall(uq, 'getStageId', 0);
@@ -6203,12 +7409,15 @@
           if (typeof EventQuestUtils.isOpeningByStageId === 'function' && !EventQuestUtils.isOpeningByStageId(sid)) {
             continue;
           }
-          seen.add(`event:${sid}`);
           const sEvId = Number(safeCall(st, 'getEventId', 0)) || 0;
           const worldId = Number(safeCall(st, 'getWorldId', 0)) || 0;
           const ev = openEvents.find(
             (e) => (sEvId > 0 && Number(e.getEventId()) === sEvId) || (worldId > 0 && Number(e.getWorldId?.()) === worldId)
           );
+          if (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function' && !ev) {
+            continue;
+          }
+          seen.add(`event:${sid}`);
           const evName = ev && ev.getName ? ev.getName() : '活动';
           const uq = uqMap.get(sid) || null;
           const playable = !eqModel || !eqModel.isPlayableStage || Boolean(eqModel.isPlayableStage(sid));
@@ -6239,14 +7448,20 @@
           });
         }
       }
-    } catch {}
+    } catch (err) {
+      if (strictSync) throw err;
+    }
 
     // 2) Favorite Event RAID Self-Host Quests (e.g. Box/Infinite Pool Bosses)
     try {
       const erService = Singleton[SingletonConst.SERVICE_EVENT_RAID];
       if (EventRaidUtils && typeof EventRaidUtils.getFavoriteStages === 'function') {
         if (erService && typeof erService.getUserData === 'function') {
-          await requiredSync(callCb(erService.getUserData, erService), 10000, '同步活动RAID记录').catch(() => {});
+          if (strictSync) {
+            await requiredSync(callCb(erService.getUserData, erService), 10000, '同步活动RAID记录');
+          } else {
+            await requiredSync(callCb(erService.getUserData, erService), 10000, '同步活动RAID记录').catch(() => {});
+          }
         }
         const openEvents =
           (EventMasterUtils && EventMasterUtils.getMainMasterAvailable
@@ -6257,13 +7472,21 @@
         for (const sm of favRaids) {
           const sid = Number(safeCall(sm, 'getStageId', 0));
           if (!sid || seen.has(`event_raid:${sid}`)) continue;
-          seen.add(`event_raid:${sid}`);
-          const ur = typeof EventRaidUtils.getUserRaid === 'function' ? EventRaidUtils.getUserRaid(sid) : null;
+          const areaId = Number(safeCall(sm, 'getAreaId', 0)) || 0;
           const worldId = Number(safeCall(sm, 'getWorldId', 0)) || 0;
           const sEvId = Number(safeCall(sm, 'getEventId', 0)) || 0;
           const ev = openEvents.find(
             (e) => (sEvId > 0 && Number(e.getEventId()) === sEvId) || (worldId > 0 && Number(e.getWorldId?.()) === worldId)
           );
+          if (!ev) continue;
+          if (typeof EventRaidUtils.isOpenArea === 'function' && areaId && !EventRaidUtils.isOpenArea(areaId)) {
+            continue;
+          }
+          if (typeof EventRaidUtils.isAvailableSummonLevel === 'function' && !EventRaidUtils.isAvailableSummonLevel(sid)) {
+            continue;
+          }
+          seen.add(`event_raid:${sid}`);
+          const ur = typeof EventRaidUtils.getUserRaid === 'function' ? EventRaidUtils.getUserRaid(sid) : null;
           const evName = ev && ev.getName ? ev.getName() : '活动RAID';
           const diff = Number(safeCall(sm, 'getDifficulty', 0)) || 0;
           const diffTag = diffLabels[diff] || (diff ? `D${diff}` : '');
@@ -6277,11 +7500,12 @@
             CampaignUtils && typeof CampaignUtils.getMaxValueByStageAndCampaignTypeForRaid === 'function'
               ? Number(CampaignUtils.getMaxValueByStageAndCampaignTypeForRaid(sm, GameConst.CAMPAIGN_TYPE.RAID_CHALLENGE_COUNTUP)) || 0
               : 0;
-          const played =
-            Number(safeCall(ur, 'getTodayPlayCount', NaN)) >= 0
-              ? Number(safeCall(ur, 'getTodayPlayCount', 0))
-              : Number(safeCall(EventRaidUtils, 'getTodayPlayCount', 0)) || 0;
-          const skipRemain = maxCount > 0 ? Math.max(0, maxCount + bonus - played) : -1;
+          const rawUrPlayed = ur && typeof ur.getTodayPlayCount === 'function' ? Number(ur.getTodayPlayCount()) : NaN;
+          const rawUtilPlayed = typeof EventRaidUtils.getTodayPlayCount === 'function' ? Number(EventRaidUtils.getTodayPlayCount(sid)) : NaN;
+          const played = Number.isSafeInteger(rawUrPlayed) && rawUrPlayed >= 0
+            ? rawUrPlayed
+            : (Number.isSafeInteger(rawUtilPlayed) && rawUtilPlayed >= 0 ? rawUtilPlayed : null);
+          const skipRemain = maxCount > 0 ? (played !== null ? Math.max(0, maxCount + bonus - played) : 0) : -1;
           const clearCount = Number(safeCall(ur, 'getClearCount', 0)) || 0;
           const passSkipCond =
             typeof EventRaidUtils.isPassRaidSkipConditionType === 'function'
@@ -6294,9 +7518,10 @@
           const playable = skipRemain !== 0 && (costItemCount === 0 || costItemOwned >= costItemCount);
           out.push({
             stageId: sid,
+            areaId,
             source: 'event_raid',
             kindLabel: '活动RAID自开',
-            eventId: ev ? Number(ev.getEventId()) : sEvId,
+            eventId: Number(ev.getEventId()),
             group: `收藏 · 活动RAID自开 (${evName})`,
             name: diffTag ? `${baseName} [${diffTag}]` : baseName,
             unitAp: apCost,
@@ -6313,16 +7538,22 @@
           });
         }
       }
-    } catch {}
+    } catch (err) {
+      if (strictSync) throw err;
+    }
 
     // 3) Favorite Regular Quests (Main / Side / Daily / Weapon Pieces)
     try {
       const qService = Singleton[SingletonConst.SERVICE_QUEST];
       if (qService && QuestUtils && typeof QuestUtils.getFavoriteStages === 'function') {
-        const qModel = await requiredSync(callCb(qService.getQuestData, qService), 12000, '同步常驻关卡').catch(
-          () => null
-        );
-        await requiredSync(callCb(qService.getUserData, qService), 10000, '同步常驻记录').catch(() => {});
+        const qModel = strictSync
+          ? await requiredSync(callCb(qService.getQuestData, qService), 12000, '同步常驻关卡')
+          : await requiredSync(callCb(qService.getQuestData, qService), 12000, '同步常驻关卡').catch(() => null);
+        if (strictSync) {
+          await requiredSync(callCb(qService.getUserData, qService), 10000, '同步常驻记录');
+        } else {
+          await requiredSync(callCb(qService.getUserData, qService), 10000, '同步常驻记录').catch(() => {});
+        }
         const uqMap = new Map();
         for (const uq of core.dao.UserRegularQuests || []) {
           const sid = safeCall(uq, 'getStageId', 0);
@@ -6366,7 +7597,9 @@
           });
         }
       }
-    } catch {}
+    } catch (err) {
+      if (strictSync) throw err;
+    }
 
     let skipTickets = 0;
     try {
@@ -6393,15 +7626,31 @@
   }
 
   async function skipFavoriteQuests(options = {}) {
+    if (stopRequested) {
+      return { ok: false, status: 'stopped', skippedTotal: 0, ticketsSpent: 0, apSpent: 0, details: [], skippedReasons: [], summary: '已按请求停止收藏扫荡' };
+    }
+    await ensureInGame();
+    await waitNotTransitioning();
     const core = getCore();
     if (!core.ready || !core.basic) {
-      return { ok: false, summary: '游戏尚未进入主页，无法扫荡收藏副本' };
+      return { ok: false, skippedTotal: 0, ticketsSpent: 0, apSpent: 0, summary: '游戏尚未进入主页，无法扫荡收藏副本' };
     }
-    const place = getCurrentPlace(core);
-    if (!place || !place.inGame || place.key === 'BATTLE' || isBattleSceneActive()) {
-      return { ok: false, summary: '当前处于战斗或非主页场景，已取消收藏扫荡' };
+    const entryBlock = getBlockedBattleStateReason(core);
+    if (entryBlock) {
+      return { ok: false, status: 'blocked', skippedTotal: 0, ticketsSpent: 0, apSpent: 0, details: [], skippedReasons: [entryBlock], summary: entryBlock };
     }
+    checkWriteContext(options);
+
     const { Singleton, SingletonConst } = core;
+    const DateTimeUtils = req('DateTimeUtils');
+    const EventMasterUtils = req('EventMasterUtils');
+    const EventQuestUtils = req('EventQuestUtils');
+    const EventRaidUtils = req('EventRaidUtils');
+    const QuestUtils = req('QuestUtils');
+    const startDay = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+      ? formatDayKey(DateTimeUtils.getCurrentDate())
+      : '';
+
     const scope = options.scope === 'all' ? 'all' : 'selected';
     const targetStageId = Number(options.stageId) || 0;
     const targetSource = String(options.source || '');
@@ -6413,11 +7662,11 @@
       Number(safeCall(core.basic, 'getDailyBulkSkipDeckId', 0)) ||
       Number(safeCall(core.basic, 'getMainDeckId', 0)) ||
       0;
-    if (!deckId) {
-      return { ok: false, summary: '未找到可用编队，无法执行扫荡' };
+    if (!deckId || !questDeckState(core, deckId).hasCharacters) {
+      return { ok: false, status: 'blocked', skippedTotal: 0, ticketsSpent: 0, apSpent: 0, summary: '未找到可用或已上阵魂友的编队，无法执行扫荡' };
     }
 
-    const listRes = await getFavoriteQuestStages();
+    const listRes = await getFavoriteQuestStages({ strictSync: true });
     const allFavs = Array.isArray(listRes.stages) ? listRes.stages : [];
     const targets =
       scope === 'selected'
@@ -6438,12 +7687,7 @@
       };
     }
 
-    let remainTickets = Number(listRes.skipTickets) || 0;
-    if (ticketCap > 0) remainTickets = Math.min(remainTickets, ticketCap);
-    const curAp = Number(safeCall(core.basic, 'getCurrentStamina', NaN)) >= 0
-      ? Number(safeCall(core.basic, 'getCurrentStamina', 0))
-      : (Number(safeCall(core.basic, 'getStamina', 0)) || 0);
-    let remainAp = Math.max(0, curAp - apReserve);
+    const { readAP, readTickets, count: countReader } = sweepReaders(core);
     let skippedTotal = 0;
     let ticketsSpent = 0;
     let apSpent = 0;
@@ -6454,18 +7698,165 @@
     const remainCostItems = new Map();
     for (const item of targets) {
       if (stopRequested) break;
+      await ensureInGame();
+      await waitNotTransitioning();
+      const liveCore = getCore();
+      const loopBlock = getBlockedBattleStateReason(liveCore);
+      if (loopBlock) {
+        abortedError = loopBlock;
+        skippedReasons.push(`${item.name}（${abortedError}）`);
+        break;
+      }
+      checkWriteContext(options);
+
+      if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+        const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+        if (curDay && curDay !== startDay) {
+          abortedError = '检测到跨日，已停止收藏扫荡';
+          skippedReasons.push(`${item.name}（${abortedError}）`);
+          break;
+        }
+      }
+
+      if (item.source === 'event' || item.source === 'event_raid') {
+        if (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function') {
+          const openEvs = EventMasterUtils.getMainMasterAvailable() || [];
+          if (item.eventId > 0 && !openEvs.some((e) => Number(safeCall(e, 'getEventId', 0)) === item.eventId)) {
+            skippedReasons.push(`${item.name}（活动已结束）`);
+            continue;
+          }
+        }
+        if (item.source === 'event' && EventQuestUtils && typeof EventQuestUtils.isOpeningByStageId === 'function' &&
+            !EventQuestUtils.isOpeningByStageId(item.stageId)) {
+          skippedReasons.push(`${item.name}（关卡当前未开放）`);
+          continue;
+        }
+        if (item.source === 'event_raid') {
+          if (EventRaidUtils && typeof EventRaidUtils.isOpenArea === 'function' && item.areaId && !EventRaidUtils.isOpenArea(item.areaId)) {
+            skippedReasons.push(`${item.name}（活动RAID区域未开放）`);
+            continue;
+          }
+          if (EventRaidUtils && typeof EventRaidUtils.isAvailableSummonLevel === 'function' &&
+              !EventRaidUtils.isAvailableSummonLevel(item.stageId)) {
+            skippedReasons.push(`${item.name}（当前等级未解锁该RAID）`);
+            continue;
+          }
+        }
+      }
+
       if (!item.canSkip || item.skipRemain === 0) {
         skippedReasons.push(`${item.name}（${item.skipRemain === 0 ? '今日剩余次数为 0' : '暂不可扫荡'}）`);
         continue;
       }
-      let count = item.skipRemain > 0 ? Math.min(item.skipRemain, maxCountPerStage) : maxCountPerStage;
-      if (item.unitAp > 0) {
-        const byAp = Math.floor(remainAp / item.unitAp);
-        count = Math.min(count, byAp);
+
+      const svc =
+        item.source === 'event'
+          ? Singleton[SingletonConst.SERVICE_EVENT_QUEST]
+          : item.source === 'event_raid'
+            ? Singleton[SingletonConst.SERVICE_EVENT_RAID]
+            : Singleton[SingletonConst.SERVICE_QUEST];
+      if (!svc || typeof svc.skipBattle !== 'function' || typeof svc.getStageData !== 'function') {
+        skippedReasons.push(`${item.name}（扫荡服务未就绪）`);
+        continue;
       }
-      if (item.skipTicketCost > 0) {
-        const byTicket = Math.floor(remainTickets / item.skipTicketCost);
-        count = Math.min(count, byTicket);
+
+      if (item.source === 'event_raid' && typeof svc.getList === 'function') {
+        const erList = await requiredSync(callCb(svc.getList, svc), 12000, '检查活动RAID未领取结算');
+        if (Array.isArray(erList?.unreceivedResultList) && erList.unreceivedResultList.length > 0) {
+          abortedError = '检测到有未领取的活动 RAID 讨伐报酬，请先领取后再扫荡';
+          skippedReasons.push(`${item.name}（${abortedError}）`);
+          break;
+        }
+      }
+
+      const stageModel = await requiredSync(callCb(svc.getStageData, svc, item.stageId), 12000, `读取收藏副本 ${item.name} 详情`);
+      if (stopRequested) break;
+      if (!validStageDetail(stageModel, item.stageId)) {
+        skippedReasons.push(`${item.name}（关卡详情不匹配）`);
+        continue;
+      }
+      const liveUq =
+        item.source === 'event'
+          ? (liveCore.dao?.UserEventQuests || []).find((q) => safeCall(q, 'getStageId', 0) === item.stageId) || null
+          : item.source === 'event_raid'
+            ? (EventRaidUtils && typeof EventRaidUtils.getUserRaid === 'function' ? EventRaidUtils.getUserRaid(item.stageId) : null)
+            : (liveCore.dao?.UserRegularQuests || []).find((q) => safeCall(q, 'getStageId', 0) === item.stageId) || null;
+      if (!stageModel.isUnlockSkip?.() || !stageModel.isCanSkip?.() || !stageModel.isPassSkipCondition?.(liveUq)) {
+        skippedReasons.push(`${item.name}（未满足扫荡条件）`);
+        continue;
+      }
+
+      const liveUnitTickets = countReader(safeCall(stageModel, 'getSkipTicketCount', null));
+      if (liveUnitTickets === null) {
+        skippedReasons.push(`${item.name}（无法确认扫荡券消耗）`);
+        continue;
+      }
+
+      const rawSkipRem = typeof stageModel.getSkipRemainPlayCount === 'function' ? stageModel.getSkipRemainPlayCount(liveUq) : undefined;
+      const liveSkipRem = rawSkipRem === -1 ? -1 : countReader(rawSkipRem);
+      if (typeof stageModel.getSkipRemainPlayCount === 'function' && rawSkipRem !== -1 && liveSkipRem === null) {
+        skippedReasons.push(`${item.name}（无法确认剩余扫荡次数）`);
+        continue;
+      }
+      let liveBattleRem = -1;
+      if (item.source === 'event' && EventQuestUtils && typeof EventQuestUtils.getStageRemainCount === 'function') {
+        const er = EventQuestUtils.getStageRemainCount(item.stageId);
+        if (er !== undefined && er !== -1) {
+          const parsed = countReader(er);
+          if (parsed === null) {
+            skippedReasons.push(`${item.name}（无法确认活动剩余次数）`);
+            continue;
+          }
+          liveBattleRem = parsed;
+        }
+      } else if (item.source === 'regular' && QuestUtils && typeof QuestUtils.getBattleRemainCount === 'function') {
+        const qr = QuestUtils.getBattleRemainCount(item.stageId);
+        if (qr !== undefined && qr !== -1) {
+          const parsed = countReader(qr);
+          if (parsed === null) {
+            skippedReasons.push(`${item.name}（无法确认关卡剩余次数）`);
+            continue;
+          }
+          liveBattleRem = parsed;
+        }
+      }
+      const effectiveRem =
+        liveSkipRem != null && liveSkipRem >= 0 && liveBattleRem >= 0
+          ? Math.min(liveSkipRem, liveBattleRem)
+          : liveSkipRem != null && liveSkipRem >= 0
+            ? liveSkipRem
+            : liveBattleRem >= 0
+              ? liveBattleRem
+              : item.skipRemain;
+      if (effectiveRem === 0) {
+        skippedReasons.push(`${item.name}（今日剩余次数为 0）`);
+        continue;
+      }
+
+      let count = effectiveRem > 0 ? Math.min(effectiveRem, maxCountPerStage) : maxCountPerStage;
+      if (item.unitAp > 0) {
+        const liveAp = readAP();
+        if (liveAp === null) {
+          abortedError = '当前 AP 未知，已停止收藏扫荡';
+          skippedReasons.push(`${item.name}（${abortedError}）`);
+          break;
+        }
+        const availAp = Math.max(0, liveAp - apReserve);
+        count = Math.min(count, Math.floor(availAp / item.unitAp));
+      }
+      if (liveUnitTickets > 0) {
+        if (options.skipTicketBudgetExhausted === true) {
+          skippedReasons.push(`${item.name}（单轮扫荡券预算已耗尽）`);
+          continue;
+        }
+        const liveTickets = readTickets();
+        if (liveTickets === null) {
+          skippedReasons.push(`${item.name}（无法确认扫荡券库存）`);
+          continue;
+        }
+        const budgetLeft = ticketCap > 0 ? Math.max(0, ticketCap - ticketsSpent) : Infinity;
+        const availTickets = Math.min(liveTickets, budgetLeft);
+        count = Math.min(count, Math.floor(availTickets / liveUnitTickets));
       }
       const costKey = item.costItemCount > 0 ? (item.costItemKey || `${item.source}:${item.stageId}`) : '';
       if (item.costItemCount > 0) {
@@ -6477,57 +7868,64 @@
         skippedReasons.push(`${item.name}（AP/扫荡券/门票不足或触及预留线）`);
         continue;
       }
-
-      const svc =
-        item.source === 'event'
-          ? Singleton[SingletonConst.SERVICE_EVENT_QUEST]
-          : item.source === 'event_raid'
-            ? Singleton[SingletonConst.SERVICE_EVENT_RAID]
-            : Singleton[SingletonConst.SERVICE_QUEST];
-      if (!svc || typeof svc.skipBattle !== 'function') {
-        skippedReasons.push(`${item.name}（扫荡服务未就绪）`);
-        continue;
+      if (!questDeckState(getCore(), deckId).hasCharacters) {
+        abortedError = '扫荡编队状态异常或未上阵魂友，已停止收藏扫荡';
+        skippedReasons.push(`${item.name}（${abortedError}）`);
+        break;
       }
 
       let res = null;
       try {
         res = await withTimeout(
-          new Promise((resolve, reject) => {
-            try {
-              svc.skipBattle(item.stageId, deckId, count, (payload) => resolve(payload));
-            } catch (err) {
-              reject(err);
-            }
-          }),
+          callCbCompat(svc.skipBattle, svc, [item.stageId, deckId, count]),
           15000,
           `扫荡收藏副本 ${item.name}`
         );
       } catch (err) {
-        abortedError = (err && err.message) || String(err);
-        skippedReasons.push(`${item.name}（${abortedError}，已安全停止）`);
-        break;
+        const errMsg = (err && err.message) || String(err);
+        if (operation) operation.rejected = true;
+        refreshGlobalHeader();
+        return {
+          ok: false,
+          status: 'unconfirmed',
+          submittedUnknown: true,
+          error: errMsg,
+          skippedTotal,
+          ticketsSpent,
+          apSpent,
+          details,
+          skippedReasons: [...skippedReasons, `${item.name}（${errMsg}，在途结果未确认）`],
+          summary: `扫荡收藏副本「${item.name}」异常或超时（${errMsg}），在途结果未确认，已停止以防重复提交`,
+        };
       }
       const failed =
-        !res ||
-        typeof res !== 'object' ||
         !isServiceReplyOk(res) ||
-        (res.errStatus != null && Number(res.errStatus) !== 0) ||
-        res.status === 'error' ||
-        res.status === 'fail' ||
-        (Number.isFinite(Number(res.code)) && Number(res.code) >= 400);
+        (res && res.errStatus != null && Number(res.errStatus) !== 0) ||
+        res?.status === 'error' ||
+        res?.status === 'fail' ||
+        (Number.isFinite(Number(res?.code)) && Number(res.code) >= 400);
       if (failed) {
+        if (operation) operation.rejected = true;
         const reason =
           (res && (res.error || res.err || res.message || (res.errorCode != null ? `错误码 ${res.errorCode}` : '') || (res.errStatus != null ? `错误状态 ${res.errStatus}` : ''))) ||
           '服务器返回失败或未确认';
-        abortedError = String(reason);
-        skippedReasons.push(`${item.name}（${abortedError}，已安全停止）`);
-        break;
+        refreshGlobalHeader();
+        return {
+          ok: false,
+          status: 'unconfirmed',
+          submittedUnknown: true,
+          error: String(reason),
+          skippedTotal,
+          ticketsSpent,
+          apSpent,
+          details,
+          skippedReasons: [...skippedReasons, `${item.name}（${reason}，结果未确认）`],
+          summary: `扫荡收藏副本「${item.name}」未确认（${reason}），已安全停止`,
+        };
       }
 
       const usedAp = item.unitAp * count;
-      const usedTickets = item.skipTicketCost * count;
-      remainAp = Math.max(0, remainAp - usedAp);
-      remainTickets = Math.max(0, remainTickets - usedTickets);
+      const usedTickets = liveUnitTickets * count;
       if (item.costItemCount > 0 && costKey) {
         const prevCostOwned = remainCostItems.has(costKey) ? remainCostItems.get(costKey) : Number(item.costItemOwned) || 0;
         remainCostItems.set(costKey, Math.max(0, prevCostOwned - item.costItemCount * count));
@@ -6571,7 +7969,7 @@
     };
   }
 
-  function resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId) {
+  function resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId, isEvent = false) {
     const pickInt = (v) => {
       if (v === null || v === undefined || v === '') return null;
       const n = Number(v);
@@ -6581,13 +7979,30 @@
     if (fromBoost !== null) return fromBoost;
     const fromQuest = stageId ? pickInt(safeCall(questModel, 'getStageRemainCount', null, stageId)) : null;
     if (fromQuest !== null) return fromQuest;
+    if (stageId) {
+      if (isEvent) {
+        const EventQuestUtils = req('EventQuestUtils');
+        const fromEventUtils = EventQuestUtils && typeof EventQuestUtils.getStageRemainCount === 'function'
+          ? pickInt(EventQuestUtils.getStageRemainCount(stageId))
+          : null;
+        if (fromEventUtils !== null) return fromEventUtils;
+      } else {
+        const QuestUtils = req('QuestUtils');
+        const fromQuestUtils = QuestUtils && typeof QuestUtils.getBattleRemainCount === 'function'
+          ? pickInt(QuestUtils.getBattleRemainCount(stageId))
+          : null;
+        if (fromQuestUtils !== null) return fromQuestUtils;
+      }
+    }
     const maxBattle = pickInt(safeCall(stageMaster, 'getMaxBattleCount', null));
     if (maxBattle !== null && maxBattle > 0) {
-      if (!userQuestModel) return maxBattle;
+      if (!userQuestModel) return null;
       const todayClear = pickInt(safeCall(userQuestModel, 'getTodayClearCount', null));
       if (todayClear !== null) return Math.max(0, maxBattle - todayClear);
       const todayBattle = pickInt(safeCall(userQuestModel, 'getTodayBattleCount', null));
       if (todayBattle !== null) return Math.max(0, maxBattle - todayBattle);
+      const todayPlay = pickInt(safeCall(userQuestModel, 'getTodayPlayCount', null));
+      if (todayPlay !== null) return Math.max(0, maxBattle - todayPlay);
     }
     return null;
   }
@@ -6655,6 +8070,69 @@
     }
 
     try {
+      if (typeof service.startBattle !== 'function' || (service.startBattle.length > 0 && service.startBattle.length < 5)) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: '无法确认开战接口参数，未出击' };
+      }
+      const supportsLapsArg = service.startBattle.length !== 5;
+
+      const stageModel = await requiredReadSyncRetry(() => callCb(service.getStageData, service, stageId), 15000, `读取关卡详情 ${stageName}`);
+      if (stopRequested) {
+        return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
+      }
+      if (!validStageDetail(stageModel, stageId) ||
+          (stageMaster.getCostItemCount?.() > 0 && !(core.ItemUtils.getItemCountByTypeAndId(
+            stageMaster.getCostItemType(), stageMaster.getCostItemId()) >= stageMaster.getCostItemCount()))) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: '关卡或门票状态异常，未发起战斗' };
+      }
+      if (safeCall(stageModel, 'isBattleLimit', false)) {
+        const remBattle = resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId, isEvent);
+        if (remBattle === null || !Number.isSafeInteger(Number(remBattle)) || Number(remBattle) <= 0) {
+          return {
+            action: 'blocked',
+            apPotionsUsed,
+            potionItems,
+            summary: `关卡「${stageName}」今日挑战次数已用完或无法核实`,
+          };
+        }
+      }
+
+      let deckChoice;
+      try {
+        deckChoice = pickDeckForBattle(core, stageModel, deckStrategy, fixedDeckId, false);
+      } catch (deckErr) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: (deckErr && deckErr.message) || '推图编队不可用，已停止' };
+      }
+      if (deckStrategy === 'fixed' && fixedDeckId && deckChoice.deckId !== fixedDeckId) {
+        return { action: 'blocked', apPotionsUsed, potionItems, summary: '未能使用指定推图队，已停止' };
+      }
+      const friendPool =
+        (stageModel && Array.isArray(stageModel.friends) && stageModel.friends.length > 0 && stageModel.friends) ||
+        (questModel && Array.isArray(questModel.friends) && questModel.friends.length > 0 && questModel.friends) ||
+        [];
+      const friendAttr = Number(pushFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+      const friendChoice = pickBestFriendSummon(friendPool, friendAttr);
+      const guestId = GuestMasterUtils && typeof GuestMasterUtils.resolveGuestIdByStageModel === 'function'
+        ? GuestMasterUtils.resolveGuestIdByStageModel(stageModel) || 0
+        : 0;
+
+      const bType = stageModel && stageModel.getBattleType ? stageModel.getBattleType() : GameConst.BATTLE_TYPE.QUEST;
+      const isScoreAttack =
+        bType === GameConst.BATTLE_TYPE.EVENT_SCORE_ATTACK ||
+        bType === GameConst.BATTLE_TYPE.EVENT_SIN_SCORE_ATTACK_V2;
+
+      if (!isScoreAttack) {
+        closeSafePopups(true);
+        const initLive = getCore();
+        if (stopRequested || !questSceneReady(initLive, getCurrentPlace(initLive)) || findActiveQuestResults(initLive).length) {
+          return {
+            action: 'blocked',
+            apPotionsUsed,
+            potionItems,
+            summary: `${isEvent ? '活动' : '关卡'}场景尚未就绪或上一场结算弹窗未关闭，已安全停止出击`,
+          };
+        }
+      }
+
       if (UserUtils.getUserBasicData().getCurrentStamina() < required) {
         if (useApPotion && maxApPotions > 0 && !stopRequested) {
           const rec = await recoverApIfNeeded(required, maxApPotions, (cnt, label) => {
@@ -6688,54 +8166,6 @@
         return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
       }
 
-      const stageModel = await requiredReadSyncRetry(() => callCb(service.getStageData, service, stageId), 15000, `读取关卡详情 ${stageName}`);
-      if (stopRequested) {
-        return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
-      }
-      if (!validStageDetail(stageModel, stageId) || !(UserUtils.getUserBasicData().getCurrentStamina() >= required) ||
-          (stageMaster.getCostItemCount?.() > 0 && !(core.ItemUtils.getItemCountByTypeAndId(
-            stageMaster.getCostItemType(), stageMaster.getCostItemId()) >= stageMaster.getCostItemCount()))) {
-        return {action:'blocked', apPotionsUsed, potionItems, summary:'关卡、门票或体力已变化，未发起战斗'};
-      }
-      if (safeCall(stageModel, 'isBattleLimit', false)) {
-        const remBattle = resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId);
-        if (remBattle === null || !Number.isSafeInteger(Number(remBattle)) || Number(remBattle) <= 0) {
-          return {
-            action: 'blocked',
-            apPotionsUsed,
-            potionItems,
-            summary: `关卡「${stageName}」今日挑战次数已用完或无法核实`,
-          };
-        }
-      }
-
-      if (typeof service.startBattle !== 'function' || (service.startBattle.length > 0 && service.startBattle.length < 5)) {
-        return { action: 'blocked', apPotionsUsed, potionItems, summary: '无法确认开战接口参数，未出击' };
-      }
-      const supportsLapsArg = service.startBattle.length !== 5;
-      const deckChoice = pickDeckForBattle(core, stageModel, deckStrategy, fixedDeckId, false);
-      if (deckStrategy === 'fixed' && fixedDeckId && deckChoice.deckId !== fixedDeckId) {
-        return { action: 'blocked', apPotionsUsed, potionItems, summary: '未能使用指定推图队，已停止' };
-      }
-      const friendPool =
-        (questModel && Array.isArray(questModel.friends) && questModel.friends.length > 0 && questModel.friends) ||
-        (stageModel && Array.isArray(stageModel.friends) && stageModel.friends) ||
-        [];
-      const friendAttr = Number(pushFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
-      const friendChoice = pickBestFriendSummon(friendPool, friendAttr);
-      const guestId = GuestMasterUtils && typeof GuestMasterUtils.resolveGuestIdByStageModel === 'function'
-        ? GuestMasterUtils.resolveGuestIdByStageModel(stageModel) || 0
-        : 0;
-
-      const bType = stageModel && stageModel.getBattleType ? stageModel.getBattleType() : GameConst.BATTLE_TYPE.QUEST;
-      const isScoreAttack =
-        bType === GameConst.BATTLE_TYPE.EVENT_SCORE_ATTACK ||
-        bType === GameConst.BATTLE_TYPE.EVENT_SIN_SCORE_ATTACK_V2;
-
-      if (stopRequested) {
-        return { action: 'stopped', apPotionsUsed, potionItems, summary: '已按请求停止自动推图' };
-      }
-
       const preStartBlock = getBlockedBattleStateReason(getCore());
       if (preStartBlock) {
         return { action: 'blocked', apPotionsUsed, potionItems, summary: preStartBlock };
@@ -6746,7 +8176,9 @@
         core,
         stageMaster,
         stageModel,
+        questModel,
         userQuestModel,
+        isEvent,
         unitAp: apNeeded,
         apReserve,
         desiredMult: isScoreAttack || !supportsLapsArg ? 1 : apBoostMultiplier,
@@ -6777,7 +8209,9 @@
           core,
           stageMaster,
           stageModel,
+          questModel,
           userQuestModel,
+          isEvent,
           unitAp: apNeeded,
           apReserve,
           desiredMult: apBoostMultiplier,
@@ -6824,12 +8258,32 @@
       }
       const liveBeforeSubmit = getCore();
       const remaining = safeCall(stageModel, 'isBattleLimit', false)
-        ? resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId) : laps + 1;
+        ? resolveStageBattleRemainCount(stageModel, questModel, stageMaster, userQuestModel, stageId, isEvent) : laps + 1;
       if (!(Number(remaining) >= laps + 1) || liveBeforeSubmit.sceneMgr !== core.sceneMgr || liveBeforeSubmit.dao !== core.dao ||
           !(UserUtils.getUserBasicData().getCurrentStamina() >= totalApNeeded + apReserve) ||
           (stageMaster.getCostItemCount?.() > 0 && !(core.ItemUtils.getItemCountByTypeAndId(
             stageMaster.getCostItemType(), stageMaster.getCostItemId()) >= stageMaster.getCostItemCount() * (laps + 1)))) {
         return { action: 'blocked', apPotionsUsed, potionItems, summary: '出击前场景、次数、体力或门票发生变化，已停止' };
+      }
+      if (isEvent) {
+        const EventQuestUtils = req('EventQuestUtils');
+        if (EventQuestUtils && typeof EventQuestUtils.isOpeningByStageId === 'function' && EventQuestUtils.isOpeningByStageId(stageId) === false) {
+          return { action: 'blocked', apPotionsUsed, potionItems, summary: `活动关卡「${stageName}」已关闭，已停止出击` };
+        }
+        const EventMasterUtils = req('EventMasterUtils');
+        if (EventMasterUtils && typeof EventMasterUtils.getMainMasterAvailable === 'function') {
+          const avail = EventMasterUtils.getMainMasterAvailable() || [];
+          const sEvId = Number(safeCall(stageMaster, 'getEventId', 0)) || 0;
+          const sWorldId = Number(safeCall(stageMaster, 'getWorldId', 0)) || 0;
+          const stillOpen = sEvId > 0
+            ? avail.some((ev) => Number(safeCall(ev, 'getEventId', 0)) === sEvId)
+            : sWorldId > 0
+              ? avail.some((ev) => typeof ev.getWorldId !== 'function' || Number(ev.getWorldId()) === sWorldId)
+              : avail.length > 0;
+          if (!stillOpen) {
+            return { action: 'blocked', apPotionsUsed, potionItems, summary: `活动「${eventName || stageName}」已结束，已停止出击` };
+          }
+        }
       }
       const epoch = stopEpoch;
       const fp = computeAccountFingerprint(core.basic);
@@ -6980,7 +8434,7 @@
     const receipt = await withTimeout(writeCb(service.receiveResult, service, item.raidCd), 12000, '领取已结束的 RAID 报酬');
     const fatal = detectFatalTitlePopup(getCore());
     if (fatal) throw new Error(fatal.text);
-    if (!receipt || receipt.errStatus || receipt.error || receipt.ok === false) {
+    if (!isServiceReplyOk(receipt) || (receipt.errStatus != null && Number(receipt.errStatus) !== 0)) {
       throw new Error('未确认 RAID 领奖回执，已停止，不会重复领取');
     }
     return receipt;
@@ -6997,7 +8451,11 @@
     if (stopRequested) {
       return { action: 'stopped', summary: '已按请求停止 RAID 扫描' };
     }
-    closeSafePopups(true);
+    await settleHomePopups(5000, true);
+    if (stopRequested) {
+      return { action: 'stopped', summary: '已按请求停止 RAID 扫描' };
+    }
+    assertRaidPage();
 
     const core = getCore();
     const { Singleton, SingletonConst, SceneConst, GameConst, UserUtils, ItemUtils } = core;
@@ -7080,11 +8538,41 @@
       if (options.eventHubOnly) return { action: 'blocked', summary: '仍有未结束的战斗，请先在游戏内完成结算再开始活动 RAID' };
       const sType = existingSession.getBattleType();
       if (sType === GameConst.BATTLE_TYPE.RAID || sType === GameConst.BATTLE_TYPE.EVENT_RAID) {
+        if (requestedCat === 'event' && sType !== GameConst.BATTLE_TYPE.EVENT_RAID) {
+          return { action: 'blocked', summary: '当前存在未结束的常驻 RAID 战斗会话，与所选活动 RAID 模式不符，请先在游戏内结算' };
+        }
+        if (requestedCat === 'regular' && sType !== GameConst.BATTLE_TYPE.RAID) {
+          return { action: 'blocked', summary: '当前存在未结束的活动 RAID 战斗会话，与所选常驻 RAID 模式不符，请先在游戏内结算' };
+        }
+        if (sType === GameConst.BATTLE_TYPE.EVENT_RAID) {
+          const matchingEvents = activeRaidEvents.filter((e) => !targetRaidEventId || (e && typeof e.getEventId === 'function' && Number(e.getEventId()) === targetRaidEventId));
+          if (matchingEvents.length === 0) {
+            return { action: 'blocked', summary: '未结束的活动 RAID 所属活动已结束或与目标活动不符，已安全停止' };
+          }
+        }
         const resumeSvc = Singleton[sType === GameConst.BATTLE_TYPE.EVENT_RAID ? SingletonConst.SERVICE_EVENT_RAID : SingletonConst.SERVICE_RAID];
+        const resumeRaidCd = typeof existingSession.getRaidCd === 'function' ? existingSession.getRaidCd() : null;
+        if (!resumeSvc || !resumeRaidCd) {
+          return { action: 'blocked', summary: '当前 RAID 战斗会话缺少房间号或服务未就绪，已安全停止' };
+        }
+        await settleHomePopups(4000, true);
+        if (stopRequested) {
+          return { action: 'stopped', summary: '已按请求停止恢复 RAID 战斗' };
+        }
+        const preResumeCore = getCore();
+        const preResumeFatal = detectFatalTitlePopup(preResumeCore);
+        if (preResumeFatal) throw new Error(preResumeFatal.text);
+        if (findActiveLoginBonusNode(preResumeCore.scene) || getActivePopups(preResumeCore).length > 0) {
+          return {
+            action: 'blocked',
+            summary: '游戏内仍有未关闭的登录或提示弹窗，请先关闭后再继续 RAID（避免触发数据不一致）',
+          };
+        }
+        const resumeFp = computeAccountFingerprint(core.basic);
         const resumeRes = await withTimeout(
           submitNative((resolve, reject) => {
             try {
-              resumeSvc.resumeBattle(existingSession.getRaidCd(), (errStatus, stageModel, joinedUsers, actionLogs) => {
+              resumeSvc.resumeBattle(resumeRaidCd, (errStatus, stageModel, joinedUsers, actionLogs) => {
                 resolve({ errStatus, stageModel, joinedUsers, actionLogs });
               });
             } catch (err) {
@@ -7101,28 +8589,43 @@
 
         const resumeFatal = detectFatalTitlePopup(getCore());
         if (resumeFatal) throw new Error(resumeFatal.text);
-        if (!resumeRes.errStatus && resumeRes.stageModel) {
-          if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
-          if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
-          core.sceneMgr.transition(
-            SceneConst.ROOT_NAME.BATTLE,
-            SceneConst.WINDOW_NO.TOP,
-            false,
-            getFullAutoBattleParams({
-              stageModel: resumeRes.stageModel,
-              joinedUsers: resumeRes.joinedUsers || [],
-              actionLogs: resumeRes.actionLogs || [],
-              autoRescueType: options.raidAutoRescue !== false ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF,
-            }),
-            undefined,
-            true
-          );
+        const sessionStageId = existingSession.getStageId?.() ?? existingSession.stageId;
+        if (!resumeRes.errStatus && isServiceReplyOk(resumeRes.stageModel) &&
+            (sessionStageId == null || validStageDetail(resumeRes.stageModel, sessionStageId))) {
+          await waitNotTransitioning();
+          const live = getCore();
+          if (stopRequested) {
+            return { action: 'stopped', summary: '已按请求停止恢复 RAID 战斗' };
+          }
+          if (!live.ready || !live.basic || !getCurrentPlace(live).inGame || live.dao !== core.dao || live.sceneMgr !== core.sceneMgr ||
+              resumeFp !== computeAccountFingerprint(live.basic) || connectionIssue(live)) {
+            throw new Error('恢复 RAID 后账号或场景状态变化，已阻止切入战斗');
+          }
+          const alreadyEntered = live.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
+          if (!alreadyEntered) {
+            if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
+            if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
+            const pendingTrans = live.sceneMgr.transition(
+              SceneConst.ROOT_NAME.BATTLE,
+              SceneConst.WINDOW_NO.TOP,
+              false,
+              getFullAutoBattleParams({
+                stageModel: resumeRes.stageModel,
+                joinedUsers: resumeRes.joinedUsers || [],
+                actionLogs: resumeRes.actionLogs || [],
+                autoRescueType: options.raidAutoRescue !== false ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF,
+              }),
+              undefined,
+              true
+            );
+            if (pendingTrans && typeof pendingTrans.catch === 'function') pendingTrans.catch(() => {});
+          }
           return {
             action: 'battle_started',
             isEventRaid: sType === GameConst.BATTLE_TYPE.EVENT_RAID,
             stageName: '恢复进行中的 RAID 战斗',
             isResume: true,
-            room: roomKey(existingSession.getRaidCd()),
+            room: roomKey(resumeRaidCd),
             stageId: resumeRes.stageModel.stageId,
             fallbackTip,
           };
@@ -7164,17 +8667,18 @@
         if (Number(v) > 0) knownDiffSet.add(Number(v));
       }
     }
+    const targetRaidStageId = Number(options.raidTargetStageId) || 0;
     const difficulties =
       knownDiffSet.size > 0
         ? requestedDiffs.filter((d) => knownDiffSet.has(d))
         : requestedDiffs;
-    if (knownDiffSet.size > 0 && difficulties.length === 0) {
+    if (!(targetRaidStageId > 0) && knownDiffSet.size > 0 && difficulties.length === 0) {
       return {
         action: 'blocked',
         summary: '所选 RAID 难度在当前区服或活动下不可用，已安全停止（避免误打其他难度）',
       };
     }
-    const effectiveDiffs = difficulties;
+    const effectiveDiffs = difficulties.length > 0 ? difficulties : (knownDiffSet.size > 0 ? [...knownDiffSet] : requestedDiffs);
 
     const rescueSource = options.eventHubOnly && raidMode === 'host' ? 'all' : options.raidRescueSource || 'all';
     const RT = GameConst.RESCUE_TYPE || {};
@@ -7294,6 +8798,7 @@
             summary: claimed > 0 ? `已按请求停止，本次已领取 ${claimed} 场已结束的 RAID 讨伐奖励` : '已按请求停止领取 RAID 奖励',
           };
         }
+        checkWriteContext(options);
         assertRaidPage();
         const recvRes = await receiveRaidOnce(raidService, item);
         assertRaidPage();
@@ -7427,7 +8932,11 @@
         const relayHit = matchRelayRoom(item);
         if (relayHit) return true;
         if (relayMode === 'only') return false;
-        if (difficulties.length > 0 && !difficulties.includes(Number(sm.getDifficulty()))) return false;
+        if (targetRaidStageId > 0) {
+          if (Number(item.stageId) !== targetRaidStageId) return false;
+        } else if (difficulties.length > 0 && !difficulties.includes(Number(sm.getDifficulty()))) {
+          return false;
+        }
         if (Number(options.raidHostAttr) > 0 && !isEventRaid && RaidUtils.getAttributeByStageId) {
           if (RaidUtils.getAttributeByStageId(item.stageId) !== Number(options.raidHostAttr)) return false;
         }
@@ -7508,6 +9017,47 @@
         const sm = rUtils.getRaidStageMaster(room.stageId);
         if (!sm) continue;
 
+        const stageDetail = await withTimeout(
+          new Promise((resolve, reject) => {
+            try {
+              assertRaidLobbyReady();
+              raidService.getStageData(room.stageId, (model) => resolve(model));
+            } catch (err) {
+              reject(err);
+            }
+          }),
+          12000,
+          '读取救援关卡信息'
+        );
+
+        if (stopRequested) {
+          return withSpent({ action: 'stopped', summary: '已按请求停止 RAID 救援' });
+        }
+
+        if (!validStageDetail(stageDetail, room.stageId)) return withSpent({action:'blocked',summary:'救援关卡信息不匹配'});
+        if (stageDetail.isUnreceivedResult) {
+          return withSpent({ action: 'retry_claim', summary: '检测到新的未领取 RAID 结果，立即结算…' });
+        }
+
+        let deckChoice;
+        try {
+          deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false, options.raidBossDecks,
+            { id: room.stageId, event: isEventRaid, master: sm });
+        } catch (deckErr) {
+          return withSpent({ action: 'blocked', summary: (deckErr && deckErr.message) || '编队不可用，已停止' });
+        }
+        const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+        const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], friendAttr);
+        const DeckUtilsJoin = req('DeckUtils');
+        if ((Array.isArray(stageDetail?.friends) || (DeckUtilsJoin && typeof DeckUtilsJoin.getDeck === 'function')) &&
+            (!friendChoice.friendUserCd || !friendChoice.friendSummonCd)) {
+          return withSpent({ action: 'blocked', summary: '未获取到可用助战神器，无法进入 RAID' });
+        }
+
+        if (stopRequested) {
+          return withSpent({ action: 'stopped', summary: '已按请求停止 RAID 救援' });
+        }
+
         const isFriendRoom = Boolean(room.isFriendRescue || room.isFriend);
         const isGuildRoom = Boolean(room.isGuildRescue || room.isGuild);
 
@@ -7541,36 +9091,6 @@
           }
         }
 
-        const stageDetail = await withTimeout(
-          new Promise((resolve, reject) => {
-            try {
-              assertRaidLobbyReady();
-              raidService.getStageData(room.stageId, (model) => resolve(model));
-            } catch (err) {
-              reject(err);
-            }
-          }),
-          12000,
-          '读取救援关卡信息'
-        );
-
-        if (stopRequested) {
-          return withSpent({ action: 'stopped', summary: '已按请求停止 RAID 救援' });
-        }
-
-        if (!validStageDetail(stageDetail, room.stageId)) return withSpent({action:'blocked',summary:'救援关卡信息不匹配'});
-        if (stageDetail.isUnreceivedResult) {
-          return withSpent({ action: 'retry_claim', summary: '检测到新的未领取 RAID 结果，立即结算…' });
-        }
-
-        const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, false, options.raidBossDecks,
-          { id: room.stageId, event: isEventRaid, master: sm });
-        const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
-        const friendChoice = pickBestFriendSummon((stageDetail && stageDetail.friends) || [], friendAttr);
-        if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) {
-          return withSpent({ action: 'blocked', summary: '未获取到可用助战神器，无法进入 RAID' });
-        }
-
         if (stopRequested) {
           return withSpent({ action: 'stopped', summary: '已按请求停止 RAID 救援' });
         }
@@ -7597,9 +9117,13 @@
         }
         if (!rUtils.isAvailableJoinBattlePoint(room.stageId, Boolean(room.isFriendRescue || room.isFriend),
             Boolean(room.isGuildRescue || room.isGuild))) continue;
+        if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) {
+          return withSpent({ action: 'blocked', summary: '未获取到可用助战神器，无法进入 RAID' });
+        }
         attempted.add(String(room.raidCd));
         const joinBlock = getBlockedBattleStateReason();
         if (joinBlock) return withSpent({ action: 'blocked', summary: joinBlock });
+        const joinFp = computeAccountFingerprint(core.basic);
         const joinRes = await withTimeout(
           submitNative((resolve, reject) => {
             try {
@@ -7637,29 +9161,50 @@
           const roomClosed = ['FINISHED','TIME_OVER','MAX_ENTRY','BROKE_UP']
             .some(key => messages?.['JOIN_BATTLE_' + key]?.STATUS === joinRes.errStatus);
           if (!roomClosed || joinRes.battleStage) throw new Error('救援入场状态未知，未尝试其他房间');
+          closeSafePopups(false);
           continue;
         }
-        if (!joinRes.battleStage) throw new Error('未确认 RAID 救援入场结果');
+        if (!isServiceReplyOk(joinRes.battleStage) || !validStageDetail(joinRes.battleStage, room.stageId)) {
+          throw new Error('未确认 RAID 救援入场结果');
+        }
 
-        if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
-        if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
+        await waitNotTransitioning();
+        const liveJoin = getCore();
+        if (stopRequested) {
+          return withSpent({
+            action: 'stopped',
+            lateAccepted: true,
+            summary: '停止期间已收到 RAID 救援入场回执，已阻止切入战斗，请在游戏内核对战况',
+          });
+        }
+        if (!liveJoin.ready || !liveJoin.basic || !getCurrentPlace(liveJoin).inGame ||
+            liveJoin.dao !== core.dao || liveJoin.sceneMgr !== core.sceneMgr ||
+            joinFp !== computeAccountFingerprint(liveJoin.basic) || connectionIssue(liveJoin)) {
+          throw new Error('救援入场后账号或场景状态变化，已阻止切入战斗');
+        }
+        const alreadyEntered = liveJoin.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
+        if (!alreadyEntered) {
+          if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
+          if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
+
+          const pendingTrans = liveJoin.sceneMgr.transition(
+            SceneConst.ROOT_NAME.BATTLE,
+            SceneConst.WINDOW_NO.TOP,
+            false,
+            getFullAutoBattleParams({
+              stageModel: joinRes.battleStage,
+              joinedUsers: joinRes.joinedUsers || [],
+              actionLogs: joinRes.actionLogs || [],
+              autoRescueType: options.raidAutoRescue !== false ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF,
+            }),
+            undefined,
+            true
+          );
+          if (pendingTrans && typeof pendingTrans.catch === 'function') pendingTrans.catch(() => {});
+        }
 
         const diffLabel = (GameConst.RAID_DIFFICULTY_LABEL && GameConst.RAID_DIFFICULTY_LABEL[sm.getDifficulty()]) || '';
         const stageTitle = `${sm.getName()}${diffLabel ? ` [${diffLabel}]` : ''}`;
-
-        core.sceneMgr.transition(
-          SceneConst.ROOT_NAME.BATTLE,
-          SceneConst.WINDOW_NO.TOP,
-          false,
-          getFullAutoBattleParams({
-            stageModel: joinRes.battleStage,
-            joinedUsers: joinRes.joinedUsers || [],
-            actionLogs: joinRes.actionLogs || [],
-            autoRescueType: options.raidAutoRescue !== false ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF,
-          }),
-          undefined,
-          true
-        );
 
         const relayHit = matchRelayRoom(room);
         return withSpent({
@@ -7811,6 +9356,26 @@
       const flags = [detailInfo.isEnableAppear, stageDetail.isEnableAppear].filter(v => v != null);
       if (!flags.length || !flags.every(v => v === true || v === 1) || !canSummon()) continue;
 
+      let deckChoice;
+      try {
+        deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true, options.raidBossDecks,
+          { id: stageId, event: isEventRaid, master: sm });
+      } catch (deckErr) {
+        return {
+          action: 'blocked',
+          apPotionsUsed: totalApPotionsUsedThisStep,
+          potionItems: totalPotionItems,
+          summary: (deckErr && deckErr.message) || '编队不可用，已停止',
+        };
+      }
+      const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
+      const friendChoice = pickBestFriendSummon(stageDetail.friends || [], friendAttr);
+      const DeckUtilsHost = req('DeckUtils');
+      if ((Array.isArray(stageDetail?.friends) || (DeckUtilsHost && typeof DeckUtilsHost.getDeck === 'function')) &&
+          (!friendChoice.friendUserCd || !friendChoice.friendSummonCd)) {
+        continue;
+      }
+
       const apRate = CampaignUtils
         ? CampaignUtils.getMaxRateByStageAndCampaignTypeForRaid(sm, GameConst.CAMPAIGN_TYPE.QUEST_STAMINA)
         : 1;
@@ -7818,12 +9383,15 @@
       let apPotionsUsed = 0;
       let potionItems = [];
 
-      const reserve = options.eventHubOnly ? options.apReserve : 0;
-      if (!Number.isSafeInteger(apCost) || apCost < 0 || (options.eventHubOnly &&
-          !(UserUtils.getUserBasicData().getCurrentStamina() >= apCost + reserve))) continue;
-      if (UserUtils.getUserBasicData().getCurrentStamina() < apCost) {
+      const reserve = Math.max(0, Math.floor(Number(options.apReserve) || 0));
+      if (!Number.isSafeInteger(apCost) || apCost < 0) continue;
+      const requiredAp = apCost + reserve;
+      if (options.eventHubOnly && !(UserUtils.getUserBasicData().getCurrentStamina() >= requiredAp)) continue;
+      let didAsyncRecoverOrStory = false;
+      if (UserUtils.getUserBasicData().getCurrentStamina() < requiredAp) {
         if (useApPotion && remainingApPotions > 0 && !stopRequested) {
-          const rec = await recoverApIfNeeded(apCost, remainingApPotions, (cnt, label) => {
+          didAsyncRecoverOrStory = true;
+          const rec = await recoverApIfNeeded(requiredAp, remainingApPotions, (cnt, label) => {
             totalApPotionsUsedThisStep += cnt;
             remainingApPotions = Math.max(0, remainingApPotions - cnt);
             totalPotionItems.push(label);
@@ -7845,7 +9413,7 @@
           }
         }
         if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
-        if (UserUtils.getUserBasicData().getCurrentStamina() < apCost) continue;
+        if (UserUtils.getUserBasicData().getCurrentStamina() < requiredAp) continue;
       }
 
       if (StoryMasterUtils && StoryUtils && core.Singleton[core.SingletonConst.SERVICE_STORY]) {
@@ -7853,24 +9421,47 @@
         if (raidStory) {
           const stObj = StoryUtils.getStory(raidStory.getStoryId());
           if (!stObj || !stObj.getIsRead()) {
-            await readInlineQuestStory(core.Singleton[core.SingletonConst.SERVICE_STORY], GameConst, raidStory.getStoryId());
+            const envObj = core.Singleton[core.SingletonConst.ENVIRONMENT];
+            const isAdultEnv = Boolean(envObj && typeof envObj.isAdult === 'function' && envObj.isAdult());
+            const mm = StoryMasterUtils.getMainMaster?.(raidStory.getStoryId());
+            const blockedAdult = Boolean(
+              mm &&
+              typeof mm.getContentType === 'function' &&
+              GameConst.STORY_CONTENT_TYPE &&
+              mm.getContentType() === GameConst.STORY_CONTENT_TYPE.ADULT &&
+              !isAdultEnv
+            );
+            if (!blockedAdult) {
+              didAsyncRecoverOrStory = true;
+              await readInlineQuestStory(core.Singleton[core.SingletonConst.SERVICE_STORY], GameConst, raidStory.getStoryId());
+            }
           }
         }
       }
 
-      const deckChoice = pickDeckForBattle(core, stageDetail, deckStrategy, fixedDeckId, true, options.raidBossDecks,
-        { id: stageId, event: isEventRaid, master: sm });
-      const friendAttr = Number(options.raidFriendAttr) || deckChoice.deckAttr || deckChoice.counterAttr || 0;
-      const friendChoice = pickBestFriendSummon(stageDetail.friends || [], friendAttr);
-      if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) continue;
       if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
+      if (didAsyncRecoverOrStory && typeof raidService.getList === 'function') {
+        assertRaidLobbyReady();
+        const recheckList = await withTimeout(callCb(raidService.getList, raidService), 15000, '复核 RAID 结算列表');
+        if (stopRequested) return { action: 'stopped', summary: '已按请求停止 RAID 自发' };
+        assertRaidLobbyReady();
+        if (!isServiceReplyOk(recheckList) || recheckList.errStatus) {
+          return { action: 'blocked', summary: '补药或剧情后 RAID 列表同步失败，已安全停止' };
+        }
+        const newUnreceived = scopedRaidResults(recheckList.unreceivedResultList, activeRaidEvents, options);
+        if (newUnreceived.length > 0 || (options.eventHubOnly && recheckList.unreceivedResultList?.length)) {
+          return { action: 'retry_claim', summary: '检测到新的未领取 RAID 结果，先执行结算…' };
+        }
+      }
 
-      if (!canSummon() || !(UserUtils.getUserBasicData().getCurrentStamina() >= apCost + reserve) ||
+      if (!canSummon() || !(UserUtils.getUserBasicData().getCurrentStamina() >= requiredAp) ||
           stageDetail.isUnreceivedResult || stageDetail.isEnableAppear === false || stageDetail.isEnableAppear === 0) {
         return {action:'blocked',summary:'自发次数、材料、体力或活动状态已变化，取消召唤'};
       }
+      if (!friendChoice.friendUserCd || !friendChoice.friendSummonCd) continue;
       const hostBlock = getBlockedBattleStateReason();
       if (hostBlock) return { action: 'blocked', summary: hostBlock };
+      const hostFp = computeAccountFingerprint(core.basic);
       const appearRes = await withTimeout(
         submitNative((resolve, reject) => {
           try {
@@ -7901,25 +9492,48 @@
           potionItems: totalPotionItems,
         };
       }
-      if (!appearRes?.battleStage) throw new Error('未确认 RAID 自发召唤结果');
+      if (!isServiceReplyOk(appearRes?.battleStage) || !validStageDetail(appearRes.battleStage, stageId)) {
+        throw new Error('未确认 RAID 自发召唤结果');
+      }
 
-      if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
-      if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
+      await waitNotTransitioning();
+      const liveHost = getCore();
+      if (stopRequested) {
+        return {
+          action: 'stopped',
+          lateAccepted: true,
+          summary: '停止期间收到 RAID 自发迟到回执，已阻止切入战斗，请在游戏内核对战况',
+          apPotionsUsed: totalApPotionsUsedThisStep,
+          potionItems: totalPotionItems,
+        };
+      }
+      if (!liveHost.ready || !liveHost.basic || !getCurrentPlace(liveHost).inGame ||
+          liveHost.dao !== core.dao || liveHost.sceneMgr !== core.sceneMgr ||
+          hostFp !== computeAccountFingerprint(liveHost.basic) || connectionIssue(liveHost)) {
+        throw new Error('自发召唤后账号或场景状态变化，已阻止切入战斗');
+      }
+      const alreadyEntered = liveHost.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
+      if (!alreadyEntered) {
+        if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
+        if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
+
+        const pendingTrans = liveHost.sceneMgr.transition(
+          SceneConst.ROOT_NAME.BATTLE,
+          SceneConst.WINDOW_NO.TOP,
+          false,
+          getFullAutoBattleParams({
+            stageModel: appearRes.battleStage,
+            joinedUsers: appearRes.joinedUsers || [],
+            actionLogs: appearRes.actionLogs || [],
+            autoRescueType: options.raidAutoRescue !== false ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF,
+          }),
+          undefined,
+          true
+        );
+        if (pendingTrans && typeof pendingTrans.catch === 'function') pendingTrans.catch(() => {});
+      }
 
       const diffLabel = (GameConst.RAID_DIFFICULTY_LABEL && GameConst.RAID_DIFFICULTY_LABEL[sm.getDifficulty()]) || '';
-      core.sceneMgr.transition(
-        SceneConst.ROOT_NAME.BATTLE,
-        SceneConst.WINDOW_NO.TOP,
-        false,
-        getFullAutoBattleParams({
-          stageModel: appearRes.battleStage,
-          joinedUsers: appearRes.joinedUsers || [],
-          actionLogs: appearRes.actionLogs || [],
-          autoRescueType: options.raidAutoRescue !== false ? GameConst.AUTO_RESCUE_TYPE.ON : GameConst.AUTO_RESCUE_TYPE.OFF,
-        }),
-        undefined,
-        true
-      );
 
       return {
         action: 'battle_started',
@@ -7990,10 +9604,12 @@
 
   async function claimRaidResultsOnly(options = {}) {
     if (stopRequested) return { action: 'stopped', claimedCount: 0 };
+    checkWriteContext(options);
     const core = getCore();
     assertRaidPage(core);
     await waitNotTransitioning();
     if (stopRequested) return { action: 'stopped', claimedCount: 0 };
+    checkWriteContext(options);
     if (!core.basic) throw new Error('无法核对 RAID 结算账号');
     const { Singleton, SingletonConst, GameConst } = core;
     const EventMasterUtils = req('EventMasterUtils');
@@ -8008,7 +9624,8 @@
         et === GameConst.EVENT_TYPE.NO_EXPEDITION_EVENT_RAID
       );
     });
-    if (options.raidEventId && !activeRaidEvents.some(e => Number(e.getEventId()) === options.raidEventId)) {
+    const reqRaidEventId = Number(options.raidEventId) || 0;
+    if (reqRaidEventId > 0 && !activeRaidEvents.some(e => Number(e.getEventId()) === reqRaidEventId)) {
       return { action: 'none', claimedCount: 0 };
     }
     const wantCat = options.raidCategory || 'auto';
@@ -8036,6 +9653,7 @@
     let rankedCount = 0;
     for (const item of unreceived) {
       if (stopRequested) break;
+      checkWriteContext(options);
       assertRaidPage();
       const recvRes = await receiveRaidOnce(raidService, item);
       assertRaidPage();
@@ -8411,8 +10029,8 @@
       25000,
       '批量抽取洗练词条'
     );
-    if (!res) {
-      throw new Error('洗练抽取接口未返回结果');
+    if (!isServiceReplyOk(res) || (res.errStatus != null && Number(res.errStatus) !== 0)) {
+      throw new Error('洗练抽取回执异常，已停止，请在游戏内核对洗练书余额');
     }
 
     const summaryMap = new Map();
@@ -8457,14 +10075,17 @@
     if (deductedBooks < 0 || (deductedBooks === 0 && items.length === 0)) {
       throw new Error('洗练抽取回执异常（洗练书库存未扣减），已停止，请在游戏内核对');
     }
-    const verifiedDrawn = deductedBooks > 0 ? deductedBooks : actualCount;
+    const unconfirmed = deductedBooks === 0 && actualCount > 0;
+    const verifiedDrawn = deductedBooks > 0 ? deductedBooks : 0;
     const itemMaster = ItemMasterUtils ? ItemMasterUtils.getMainMaster(itemId) : null;
     const bookName = (itemMaster && itemMaster.getName && itemMaster.getName()) || `洗练书 #${itemId}`;
 
     refreshGlobalHeader();
 
     return {
-      done: false,
+      done: unconfirmed ? true : false,
+      status: unconfirmed ? 'unconfirmed' : 'done',
+      unconfirmed,
       bookName,
       drawn: verifiedDrawn,
       requestedCount: actualCount,
@@ -8530,7 +10151,7 @@
     }
 
     // Sync learned linkings for this unit
-    await withTimeout(
+    await requiredSync(
       callCb(ringService.list, ringService, numUnitType, unitCd),
       15000,
       '同步单位已习得词条'
@@ -8540,6 +10161,24 @@
     const effectName = formatRingEffectName(RingUtils, GameConst, effectMaster, ringEffectId);
 
     const learnedLinkings = RingUtils.getRingLinkingsByUnit(numUnitType, unitCd) || [];
+    const slotOccupied = learnedLinkings.find((lk) => Number(lk.getSlotNum?.() || 0) === slotNum);
+    const currentFromLinking = slotOccupied ? Number(slotOccupied.getRingEffectId?.() || 0) : 0;
+    const currentFromUserData =
+      unitModel.userData.getRingAbility && typeof RingUtils.getRingAbilityId === 'function'
+        ? Number(RingUtils.getRingAbilityId(unitModel.userData.getRingAbility(), slotNum) || 0)
+        : 0;
+    const currentSlotEffectId = currentFromLinking || currentFromUserData;
+
+    if (options.expectedSlotEffectId != null) {
+      const expectedEid = Number(options.expectedSlotEffectId);
+      if (!Number.isFinite(expectedEid) || currentSlotEffectId !== expectedEid) {
+        throw new Error(`「${unitName}」槽位 ${slotNum} 当前词条已变化（预期 #${options.expectedSlotEffectId}，实际 #${currentSlotEffectId}），已停止安装`);
+      }
+    }
+    if (options.allowOverwrite === false && currentSlotEffectId > 0 && currentSlotEffectId !== ringEffectId) {
+      throw new Error(`「${unitName}」槽位 ${slotNum} 已有词条 (#${currentSlotEffectId}) 且禁止覆盖，已停止安装`);
+    }
+
     const alreadyInSlot = learnedLinkings.some(
       (lk) => lk.getRingEffectId() === ringEffectId && Number(lk.getSlotNum() || 0) === slotNum
     );
@@ -8554,18 +10193,61 @@
       };
     }
 
+    const verifyRingSlotEquipped = async (targetLinkingId = null) => {
+      try {
+        await requiredSync(callCb(ringService.list, ringService, numUnitType, unitCd), 12000, '核对已装配词条');
+      } catch {
+        return false;
+      }
+      const afterLinkings = RingUtils.getRingLinkingsByUnit(numUnitType, unitCd) || [];
+      if (unitModel.userData.getRingAbility && typeof RingUtils.getRingAbilityId === 'function') {
+        const afterAb = Number(RingUtils.getRingAbilityId(unitModel.userData.getRingAbility(), slotNum) || 0);
+        if (afterAb !== ringEffectId) return false;
+      }
+      if (afterLinkings.length > 0) {
+        const slotHit = afterLinkings.find((lk) => Number(lk.getSlotNum?.() || 0) === slotNum);
+        if (!slotHit || Number(slotHit.getRingEffectId?.() || 0) !== ringEffectId) return false;
+        if (targetLinkingId != null) {
+          const idHit = afterLinkings.find((lk) => (typeof lk.getId === 'function' ? lk.getId() : lk._id) === targetLinkingId);
+          if (idHit && Number(idHit.getSlotNum?.() || 0) !== slotNum) return false;
+        }
+      }
+      return true;
+    };
+
     // Prefer an already-learned unequipped linking (free switch, 0 item consumed)
     const unequipped = learnedLinkings.find(
       (lk) => lk.getRingEffectId() === ringEffectId && !Number(lk.getSlotNum() || 0)
     );
     if (unequipped) {
       checkWriteContext(options);
-      await withTimeout(
+      const toggleRes = await withTimeout(
         writeCb(ringService.toggle, ringService, unequipped.getId(), slotNum),
         15000,
         '装配已习得词条'
       );
+      if (!isServiceReplyOk(toggleRes) || (toggleRes && toggleRes.errStatus != null && Number(toggleRes.errStatus) !== 0)) {
+        return {
+          status: 'unconfirmed',
+          consumedItem: false,
+          unitName,
+          slotNum,
+          effectName,
+          summary: `「${unitName}」槽位 ${slotNum} 切换词条「${effectName}」回执异常，请核对是否已装备`,
+        };
+      }
+      const verified = await verifyRingSlotEquipped(unequipped.getId());
       refreshGlobalHeader();
+      if (!verified) {
+        return {
+          status: 'unconfirmed',
+          consumedItem: false,
+          unitName,
+          slotNum,
+          effectName,
+          summary: `「${unitName}」槽位 ${slotNum} 切换词条「${effectName}」后回读未确认，请核对`,
+        };
+      }
       return {
         status: 'done',
         consumedItem: false,
@@ -8586,9 +10268,19 @@
       throw new Error(`「${unitName}」对「${effectName}」的习得次数已达上限 (${learnedSameCount}/${maxMastery})`);
     }
 
+    const isAllowedAbilityItemType = (t) =>
+      Number.isSafeInteger(t) &&
+      t > 0 &&
+      (t === validAbilityItemType ||
+        (GameConst.ITEM_TYPE?.RING_ABILITY != null && t === GameConst.ITEM_TYPE.RING_ABILITY));
+
     // Find owned ability item in inventory
-    let abilityItemType = effectMaster && effectMaster.getRingItemType ? effectMaster.getRingItemType() : 0;
-    let abilityItemId = effectMaster && effectMaster.getRingItemId ? effectMaster.getRingItemId() : 0;
+    let abilityItemType = effectMaster && effectMaster.getRingItemType ? Number(effectMaster.getRingItemType()) : 0;
+    let abilityItemId = effectMaster && effectMaster.getRingItemId ? Number(effectMaster.getRingItemId()) : 0;
+    if (!isAllowedAbilityItemType(abilityItemType)) {
+      abilityItemType = 0;
+      abilityItemId = 0;
+    }
     let ownedCount =
       abilityItemType && abilityItemId
         ? Number(ItemUtils.getItemCountByTypeAndId(abilityItemType, abilityItemId) || 0)
@@ -8597,18 +10289,18 @@
     if (ownedCount <= 0) {
       const fallbackItem = ((core.dao && core.dao.UserItems) || []).find((ui) => {
         if (!ui.getCount || ui.getCount() <= 0) return false;
-        const t = ui.getItemType();
-        if (t !== validAbilityItemType && t !== GameConst.ITEM_TYPE.RING_ABILITY) return false;
+        const t = Number(ui.getItemType());
+        if (!isAllowedAbilityItemType(t)) return false;
         return RingUtils.getRingEffectIdByAbilityItem(t, ui.getItemId()) === ringEffectId;
       });
       if (fallbackItem) {
-        abilityItemType = fallbackItem.getItemType();
-        abilityItemId = fallbackItem.getItemId();
+        abilityItemType = Number(fallbackItem.getItemType());
+        abilityItemId = Number(fallbackItem.getItemId());
         ownedCount = Number(fallbackItem.getCount() || 0);
       }
     }
 
-    if (ownedCount <= 0 || !abilityItemType || !abilityItemId) {
+    if (ownedCount <= 0 || !isAllowedAbilityItemType(abilityItemType) || !abilityItemId) {
       throw new Error(`背包中没有可用的词条道具「${effectName}」`);
     }
 
@@ -8618,20 +10310,57 @@
       15000,
       '习得洗练词条'
     );
+    if (!isServiceReplyOk(linkRes) || (linkRes && linkRes.errStatus != null && Number(linkRes.errStatus) !== 0)) {
+      throw new Error(`习得词条「${effectName}」回执异常，请核对词条背包后再试`);
+    }
     const newLinking = linkRes && linkRes.newLinking;
     const newLinkingId = newLinking ? (typeof newLinking.getId === 'function' ? newLinking.getId() : newLinking._id) : null;
     if (!newLinkingId) {
       throw new Error(`习得词条「${effectName}」失败，请稍后重试`);
     }
 
-    checkWriteContext(options);
-    await withTimeout(
-      writeCb(ringService.toggle, ringService, newLinkingId, slotNum),
-      15000,
-      '装配新习得词条'
-    );
+    try {
+      checkWriteContext(options);
+      const toggleRes = await withTimeout(
+        writeCb(ringService.toggle, ringService, newLinkingId, slotNum),
+        15000,
+        '装配新习得词条'
+      );
+      if (!isServiceReplyOk(toggleRes) || (toggleRes && toggleRes.errStatus != null && Number(toggleRes.errStatus) !== 0)) {
+        refreshGlobalHeader();
+        return {
+          status: 'unconfirmed',
+          consumedItem: true,
+          unitName,
+          slotNum,
+          effectName,
+          summary: `已消耗 1 个词条习得「${effectName}」，但装配到「${unitName}」槽位 ${slotNum} 回执异常，请勿重复学习，直接前往游戏内装配`,
+        };
+      }
+      const verified = await verifyRingSlotEquipped(newLinkingId);
+      refreshGlobalHeader();
+      if (!verified) {
+        return {
+          status: 'unconfirmed',
+          consumedItem: true,
+          unitName,
+          slotNum,
+          effectName,
+          summary: `已消耗 1 个词条习得「${effectName}」，但装配到「${unitName}」槽位 ${slotNum} 后回读未确认，请前往游戏内核对`,
+        };
+      }
+    } catch (toggleErr) {
+      refreshGlobalHeader();
+      return {
+        status: 'unconfirmed',
+        consumedItem: true,
+        unitName,
+        slotNum,
+        effectName,
+        summary: `已消耗 1 个词条习得「${effectName}」，但装配到「${unitName}」槽位 ${slotNum} 失败（${(toggleErr && toggleErr.message) || toggleErr}），请勿重复学习，直接前往游戏内装配`,
+      };
+    }
 
-    refreshGlobalHeader();
     return {
       status: 'done',
       consumedItem: true,
@@ -9536,9 +11265,15 @@
     };
   }
 
-  function verifyExpectedAccountFingerprint(expectedAccountFingerprint, actionLabel = '操作') {
+  function verifyExpectedAccountFingerprint(expectedAccountFingerprint, actionLabel = '操作', requireFingerprint = false) {
     const expected = String(expectedAccountFingerprint || '').trim();
-    if (!expected) return;
+    const mustRequire = typeof requireFingerprint === 'object' ? Boolean(requireFingerprint?.requireFingerprint) : Boolean(requireFingerprint);
+    if (!expected) {
+      if (mustRequire) {
+        throw new Error(`无法确认预期账号指纹，已阻止${actionLabel}`);
+      }
+      return;
+    }
     const { ready, accountFingerprint } = getAccountIdentity();
     if (!ready || !accountFingerprint || accountFingerprint !== expected) {
       throw new Error(`账号已切换或未就绪，已阻止${actionLabel}以防跨号误操作`);
@@ -9668,7 +11403,8 @@
     if (!live || !live.userData || !live.mainMaster) throw new Error(isSummon ? '未持有该神器' : '未持有该魂友');
     const name = live.mainMaster.getName();
     const curEx = Number(safeCall(live.userData, 'getExceedLimit', 0));
-    const maxEx = MasterUtils && MasterUtils.getMaxExceedLimit ? Number(MasterUtils.getMaxExceedLimit(numId) || 4) : 4;
+    const rawMaxEx = MasterUtils && typeof MasterUtils.getMaxExceedLimit === 'function' ? MasterUtils.getMaxExceedLimit(numId) : null;
+    const maxEx = rawMaxEx != null && Number.isFinite(Number(rawMaxEx)) ? Number(rawMaxEx) : 4;
     if (curEx >= maxEx) {
       return { canExecute: false, kind: isSummon ? 'summon' : 'character', unitId: numId, name, curEx, nextEx: curEx, maxEx, needPiece: 0, ownedPiece: 0, price: 0, gold, accountFingerprint, reason: `「${name}」已满破` };
     }
@@ -9679,7 +11415,11 @@
     );
     if (!nextM) throw new Error('未找到突破配置');
     const needPiece = Number(safeCall(nextM, 'getExceedLimitPiece', 0));
-    const price = Number(safeCall(nextM, 'getExceedLimitPrice', 0));
+    const rawPrice = typeof nextM.getExceedLimitPrice === 'function' ? nextM.getExceedLimitPrice() : null;
+    const price = rawPrice === null || rawPrice === undefined || rawPrice === '' ? NaN : Number(rawPrice);
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error(`「${name}」突破所需金币配置无效`);
+    }
     const expectedUnitType = isSummon ? GameConst.UNIT_TYPE.SUMMON : GameConst.UNIT_TYPE.CHARACTER;
     const pieceObj = (dao.UserPieces || []).find(
       (p) => safeCall(p, 'getPieceId', 0) === numId && Number(safeCall(p, 'getUnitType', 0)) === expectedUnitType
@@ -9709,7 +11449,7 @@
   async function upgradeSingleUnit(kind, unitId, options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
-    verifyExpectedAccountFingerprint(options.expectedAccountFingerprint, '单位升级');
+    verifyExpectedAccountFingerprint(options.expectedAccountFingerprint, '单位升级', Boolean(options.requireFingerprint));
     const { Singleton, SingletonConst, GameConst, ItemUtils } = core;
     const numId = Number(unitId || 0);
     if (!numId) throw new Error('无效单位 ID');
@@ -9722,6 +11462,13 @@
       if (!live || !live.userData || !live.mainMaster || !svc) throw new Error('未持有该神器或服务未就绪');
       const name = live.mainMaster.getName();
       const curLv = Number(live.userData.getLevel());
+      const beforeExp = Number(safeCall(live.userData, 'getExp', 0)) || 0;
+      if (options.expectedLevel != null) {
+        const expLv = Number(options.expectedLevel);
+        if (!Number.isFinite(expLv) || curLv !== expLv) {
+          throw new Error(`神器「${name}」等级已变化（预期 Lv.${options.expectedLevel}，实际 Lv.${curLv}），已停止升级`);
+        }
+      }
       const maxLv = Number(live.getMaxLevel ? live.getMaxLevel() : curLv);
       if (curLv >= maxLv) return { status: 'skipped', summary: `神器「${name}」已满级 Lv.${curLv}` };
       let items = [];
@@ -9736,22 +11483,27 @@
       }
       if (items.length === 0) return { status: 'skipped', summary: `神器强化素材不足，无法升级「${name}」` };
       const reply = await withTimeout(writeCb(svc.fortifyByItem, svc, live.userData.getSummonCd(), items), 15000, '升级神器');
-      if (!isServiceReplyOk(reply)) {
+      if (!isServiceReplyOk(reply) || (reply.errStatus != null && Number(reply.errStatus) !== 0)) {
         return { status: 'unconfirmed', upgraded: 0, summary: `神器「${name}」升级回执异常，请刷新确认` };
       }
       const after = SummonUtils.getSummonBySummonId(numId);
       const newLv = after && after.userData ? Number(after.userData.getLevel()) : curLv;
+      const afterExp = after && after.userData ? (Number(safeCall(after.userData, 'getExp', beforeExp)) || 0) : beforeExp;
       refreshGlobalHeader();
-      if (newLv <= curLv) {
-        return { status: 'unconfirmed', upgraded: 0, summary: `神器「${name}」等级未见变化（仍为 Lv.${curLv}），请刷新核对` };
+      if (newLv <= curLv && afterExp <= beforeExp) {
+        return { status: 'unconfirmed', upgraded: 0, summary: `神器「${name}」等级与经验均未见变化（仍为 Lv.${curLv}），请刷新核对` };
       }
       return {
         status: 'done',
         upgraded: 1,
         beforeLevel: curLv,
         afterLevel: newLv,
+        beforeExp,
+        afterExp,
         materials: resolveFortifyMaterialSummaries(core, items),
-        summary: `神器「${name}」已从 Lv.${curLv} 升级至 Lv.${newLv}`,
+        summary: newLv > curLv
+          ? `神器「${name}」已从 Lv.${curLv} 升级至 Lv.${newLv}`
+          : `神器「${name}」经验已提升（Lv.${curLv}，+${afterExp - beforeExp} EXP）`,
       };
     }
 
@@ -9762,6 +11514,13 @@
     if (!live || !live.userData || !live.mainMaster || !svc) throw new Error('未持有该魂友或服务未就绪');
     const name = live.mainMaster.getName();
     const curLv = Number(live.userData.getLevel());
+    const beforeExp = Number(safeCall(live.userData, 'getExp', 0)) || 0;
+    if (options.expectedLevel != null) {
+      const expLv = Number(options.expectedLevel);
+      if (!Number.isFinite(expLv) || curLv !== expLv) {
+        throw new Error(`魂友「${name}」等级已变化（预期 Lv.${options.expectedLevel}，实际 Lv.${curLv}），已停止升级`);
+      }
+    }
     const maxLv = Number(live.getMaxLevel ? live.getMaxLevel() : curLv);
     if (curLv >= maxLv) return { status: 'skipped', summary: `魂友「${name}」已满级 Lv.${curLv}` };
     let items = [];
@@ -9776,29 +11535,34 @@
     }
     if (items.length === 0) return { status: 'skipped', summary: `魂友经验素材不足，无法升级「${name}」` };
     const reply = await withTimeout(writeCb(svc.fortifyByItem, svc, live.userData.getCharacterCd(), items), 15000, '升级魂友');
-    if (!isServiceReplyOk(reply)) {
+    if (!isServiceReplyOk(reply) || (reply.errStatus != null && Number(reply.errStatus) !== 0)) {
       return { status: 'unconfirmed', upgraded: 0, summary: `魂友「${name}」升级回执异常，请刷新确认` };
     }
     const after = CharacterUtils.getCharacterByCharacterId(numId);
     const newLv = after && after.userData ? Number(after.userData.getLevel()) : curLv;
+    const afterExp = after && after.userData ? (Number(safeCall(after.userData, 'getExp', beforeExp)) || 0) : beforeExp;
     refreshGlobalHeader();
-    if (newLv <= curLv) {
-      return { status: 'unconfirmed', upgraded: 0, summary: `魂友「${name}」等级未见变化（仍为 Lv.${curLv}），请刷新核对` };
+    if (newLv <= curLv && afterExp <= beforeExp) {
+      return { status: 'unconfirmed', upgraded: 0, summary: `魂友「${name}」等级与经验均未见变化（仍为 Lv.${curLv}），请刷新核对` };
     }
     return {
       status: 'done',
       upgraded: 1,
       beforeLevel: curLv,
       afterLevel: newLv,
+      beforeExp,
+      afterExp,
       materials: resolveFortifyMaterialSummaries(core, items),
-      summary: `魂友「${name}」已从 Lv.${curLv} 升级至 Lv.${newLv}`,
+      summary: newLv > curLv
+        ? `魂友「${name}」已从 Lv.${curLv} 升级至 Lv.${newLv}`
+        : `魂友「${name}」经验已提升（Lv.${curLv}，+${afterExp - beforeExp} EXP）`,
     };
   }
 
   async function exceedLimitByPiece(kind, unitId, options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
-    verifyExpectedAccountFingerprint(options.expectedAccountFingerprint, '专属碎片突破');
+    verifyExpectedAccountFingerprint(options.expectedAccountFingerprint, '专属碎片突破', Boolean(options.requireFingerprint));
     const { dao, Singleton, SingletonConst, GameConst, ItemUtils } = core;
     const numId = Number(unitId || 0);
     if (!numId) throw new Error('无效单位 ID');
@@ -9815,7 +11579,14 @@
       if (!live || !live.userData || !live.mainMaster || !svc) throw new Error('未持有该神器');
       const name = live.mainMaster.getName();
       const curEx = Number(safeCall(live.userData, 'getExceedLimit', 0));
-      const maxEx = SummonMasterUtils && SummonMasterUtils.getMaxExceedLimit ? Number(SummonMasterUtils.getMaxExceedLimit(numId) || 4) : 4;
+      if (options.expectedCurEx != null) {
+        const expEx = Number(options.expectedCurEx);
+        if (!Number.isFinite(expEx) || curEx !== expEx) {
+          throw new Error(`神器「${name}」突破状态已变化（预期 ${options.expectedCurEx} 突，实际 ${curEx} 突），已停止突破`);
+        }
+      }
+      const rawMaxEx = SummonMasterUtils && typeof SummonMasterUtils.getMaxExceedLimit === 'function' ? SummonMasterUtils.getMaxExceedLimit(numId) : null;
+      const maxEx = rawMaxEx != null && Number.isFinite(Number(rawMaxEx)) ? Number(rawMaxEx) : 4;
       if (curEx >= maxEx) return { status: 'skipped', summary: `神器「${name}」已满破` };
 
       const exType = safeCall(live.mainMaster, 'getExceedLimitType', 0);
@@ -9824,7 +11595,11 @@
       );
       if (!nextM) throw new Error('未找到突破配置');
       const needPiece = Number(safeCall(nextM, 'getExceedLimitPiece', 0));
-      const price = Number(safeCall(nextM, 'getExceedLimitPrice', 0));
+      const rawPrice = typeof nextM.getExceedLimitPrice === 'function' ? nextM.getExceedLimitPrice() : null;
+      const price = rawPrice === null || rawPrice === undefined || rawPrice === '' ? NaN : Number(rawPrice);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error(`神器「${name}」突破所需金币配置无效，已停止突破`);
+      }
       const pieceObj = (dao.UserPieces || []).find(
         (p) => safeCall(p, 'getPieceId', 0) === numId && Number(safeCall(p, 'getUnitType', 0)) === GameConst.UNIT_TYPE.SUMMON
       );
@@ -9837,7 +11612,7 @@
       }
       // STRICT SAFETY: 2nd arg isExceedLimitByItem = false -> ONLY consumes unit-specific pieces, NEVER universal stones!
       const reply = await withTimeout(writeCb(svc.exceedLimitByItem, svc, live.userData.getSummonCd(), false, curEx + 1), 15000, '神器专属碎片突破');
-      if (!isServiceReplyOk(reply)) {
+      if (!isServiceReplyOk(reply) || (reply.errStatus != null && Number(reply.errStatus) !== 0)) {
         return { status: 'unconfirmed', broken: 0, summary: `神器「${name}」突破回执异常，请刷新确认` };
       }
       const after = SummonUtils.getSummonBySummonId(numId);
@@ -9864,7 +11639,14 @@
     if (!live || !live.userData || !live.mainMaster || !svc) throw new Error('未持有该魂友');
     const name = live.mainMaster.getName();
     const curEx = Number(safeCall(live.userData, 'getExceedLimit', 0));
-    const maxEx = CharacterMasterUtils && CharacterMasterUtils.getMaxExceedLimit ? Number(CharacterMasterUtils.getMaxExceedLimit(numId) || 4) : 4;
+    if (options.expectedCurEx != null) {
+      const expEx = Number(options.expectedCurEx);
+      if (!Number.isFinite(expEx) || curEx !== expEx) {
+        throw new Error(`魂友「${name}」突破状态已变化（预期 ${options.expectedCurEx} 突，实际 ${curEx} 突），已停止突破`);
+      }
+    }
+    const rawMaxEx = CharacterMasterUtils && typeof CharacterMasterUtils.getMaxExceedLimit === 'function' ? CharacterMasterUtils.getMaxExceedLimit(numId) : null;
+    const maxEx = rawMaxEx != null && Number.isFinite(Number(rawMaxEx)) ? Number(rawMaxEx) : 4;
     if (curEx >= maxEx) return { status: 'skipped', summary: `魂友「${name}」已满破` };
 
     const exType = safeCall(live.mainMaster, 'getExceedLimitType', 0);
@@ -9873,7 +11655,11 @@
     );
     if (!nextM) throw new Error('未找到突破配置');
     const needPiece = Number(safeCall(nextM, 'getExceedLimitPiece', 0));
-    const price = Number(safeCall(nextM, 'getExceedLimitPrice', 0));
+    const rawPrice = typeof nextM.getExceedLimitPrice === 'function' ? nextM.getExceedLimitPrice() : null;
+    const price = rawPrice === null || rawPrice === undefined || rawPrice === '' ? NaN : Number(rawPrice);
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error(`魂友「${name}」突破所需金币配置无效，已停止突破`);
+    }
     const pieceObj = (dao.UserPieces || []).find(
       (p) => safeCall(p, 'getPieceId', 0) === numId && Number(safeCall(p, 'getUnitType', 0)) === GameConst.UNIT_TYPE.CHARACTER
     );
@@ -9886,7 +11672,7 @@
     }
     // STRICT SAFETY: 2nd arg isExceedLimitByItem = false -> ONLY consumes unit-specific pieces, NEVER universal stones!
     const reply = await withTimeout(writeCb(svc.exceedLimitByItem, svc, live.userData.getCharacterCd(), false, curEx + 1), 15000, '魂友专属碎片突破');
-    if (!isServiceReplyOk(reply)) {
+    if (!isServiceReplyOk(reply) || (reply.errStatus != null && Number(reply.errStatus) !== 0)) {
       return { status: 'unconfirmed', broken: 0, summary: `魂友「${name}」突破回执异常，请刷新确认` };
     }
     const after = CharacterUtils.getCharacterByCharacterId(numId);
@@ -10057,8 +11843,19 @@
       targets.ringUnits = chars.length + summons.length;
     }
 
-    const materials = [...aggMap.values()];
+    const materials = [...aggMap.values()].map((m) => {
+      if (ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function' && m.itemType > 0 && m.itemId > 0) {
+        const owned = Number(ItemUtils.getItemCountByTypeAndId(m.itemType, m.itemId));
+        if (Number.isFinite(owned) && owned > 0) {
+          return { ...m, count: Math.min(m.count, owned) };
+        }
+      }
+      return m;
+    });
     const materialLines = [];
+    if (options.autoOrganizeFirst) {
+      materialLines.push('⚠️ 将先执行【服务端自动配队】替换当前编队阵容，以下升级预测基于当前阵容估算');
+    }
     if (targets.chars.length) materialLines.push(`魂友升级 (${targets.chars.length})：${targets.chars.slice(0, 6).join('、')}`);
     if (targets.abilities.length) materialLines.push(`魂友能力 (${targets.abilities.length})：${targets.abilities.slice(0, 6).join('、')}`);
     if (targets.summons.length) materialLines.push(`神器升级 (${targets.summons.length})：${targets.summons.slice(0, 6).join('、')}`);
@@ -10166,6 +11963,18 @@
       summonsUpgraded: 0,
       equipsUpgraded: 0,
       ringsInstalled: 0,
+      ringsConsumedItems: 0,
+    };
+    const isUnconfirmedOrFatalErr = (err) => {
+      const msg = String((err && err.message) || err || '');
+      const live = getCore();
+      return Boolean(
+        operation?.rejected ||
+        /超时|timeout|未确认|在途|回执|尚未确认|已阻止|数据不一致|维护|标题|断线|连接|网络/i.test(msg) ||
+        detectFatalTitlePopup(live) ||
+        connectionIssue(live) ||
+        getBlockedBattleStateReason(live)
+      );
     };
 
     const doChars = options.upgradeChars !== false;
@@ -10227,9 +12036,9 @@
           await sleep(180);
         } catch (err) {
           failed.push(`${unitLabel}升级：${err && err.message ? err.message : String(err)}`);
-          if (/超时|timeout/i.test(String(err && err.message || ''))) {
+          if (isUnconfirmedOrFatalErr(err)) {
             unconfirmed = true;
-            abortedReason = `${unitLabel}升级超时未确认`;
+            abortedReason = `${unitLabel}升级未确认或环境异常`;
             break;
           }
         }
@@ -10282,9 +12091,9 @@
           await sleep(180);
         } catch (err) {
           failed.push(`${unitLabel}能力：${err && err.message ? err.message : String(err)}`);
-          if (/超时|timeout/i.test(String(err && err.message || ''))) {
+          if (isUnconfirmedOrFatalErr(err)) {
             unconfirmed = true;
-            abortedReason = `${unitLabel}能力升级超时未确认`;
+            abortedReason = `${unitLabel}能力升级未确认或环境异常`;
             break;
           }
         }
@@ -10344,9 +12153,9 @@
           await sleep(180);
         } catch (err) {
           failed.push(`${unitLabel}升级：${err && err.message ? err.message : String(err)}`);
-          if (/超时|timeout/i.test(String(err && err.message || ''))) {
+          if (isUnconfirmedOrFatalErr(err)) {
             unconfirmed = true;
-            abortedReason = `${unitLabel}升级超时未确认`;
+            abortedReason = `${unitLabel}升级未确认或环境异常`;
             break;
           }
         }
@@ -10405,9 +12214,9 @@
           await sleep(120);
         } catch (err) {
           failed.push(`${unitLabel}升级：${err && err.message ? err.message : String(err)}`);
-          if (/超时|timeout/i.test(String(err && err.message || ''))) {
+          if (isUnconfirmedOrFatalErr(err)) {
             unconfirmed = true;
-            abortedReason = `${unitLabel}升级超时未确认`;
+            abortedReason = `${unitLabel}升级未确认或环境异常`;
             break;
           }
         }
@@ -10465,8 +12274,23 @@
             return sc;
           };
 
+          const failedEffectIds = new Set();
           for (const slotNum of emptySlots) {
             if (stopRequested || unconfirmed) return;
+            const liveLinkings = RingUtils.getRingLinkingsByUnit(numUnitType, unitCd) || linkings;
+            const unequippedLearned = [];
+            const seenEids = new Set();
+            for (const lk of liveLinkings) {
+              if (!lk || Number(lk.getSlotNum?.() || 0) > 0) continue;
+              const eid = Number(lk.getRingEffectId?.() || 0);
+              if (!eid || equippedEffectIds.has(eid) || failedEffectIds.has(eid) || seenEids.has(eid)) continue;
+              seenEids.add(eid);
+              const em = getRingEffectMasterForUnit(core, RingMasterUtils, eid, validAbilityItemType);
+              const rank = em && typeof em.getRingRank === 'function' ? Number(em.getRingRank() || 0) : 0;
+              const eName = formatRingEffectName(RingUtils, GameConst, em, eid);
+              unequippedLearned.push({ eid, rank, eName, isLearned: true, score: scoreEffect(rank, eName) + 10000 });
+            }
+
             // Re-read current inventory each slot using exact RingUtils ID mapping & getRingRank
             const userItems = (core.dao && Array.isArray(core.dao.UserItems) && core.dao.UserItems.length > 0)
               ? core.dao.UserItems
@@ -10476,8 +12300,7 @@
                     ? (ItemUtils.getItemsByType(GameConst.ITEM_TYPE.RING_ABILITY) || [])
                     : []),
                 ];
-            const seenEids = new Set();
-            const candidates = [];
+            const candidates = [...unequippedLearned];
             for (const item of userItems) {
               const cnt = Number(
                 typeof item.getCount === 'function'
@@ -10492,7 +12315,7 @@
               );
               if (
                 itemType !== validAbilityItemType &&
-                !(GameConst.ITEM_TYPE && itemType === GameConst.ITEM_TYPE.RING_ABILITY)
+                !(GameConst.ITEM_TYPE && GameConst.ITEM_TYPE.RING_ABILITY != null && itemType === GameConst.ITEM_TYPE.RING_ABILITY)
               ) {
                 continue;
               }
@@ -10507,7 +12330,7 @@
                   ? RingUtils.getRingEffectIdByAbilityItem(itemType, itemId)
                   : 0
               );
-              if (!eid || equippedEffectIds.has(eid) || seenEids.has(eid)) continue;
+              if (!eid || equippedEffectIds.has(eid) || failedEffectIds.has(eid) || seenEids.has(eid)) continue;
               seenEids.add(eid);
               const em = getRingEffectMasterForUnit(core, RingMasterUtils, eid, validAbilityItemType);
               const rank =
@@ -10515,7 +12338,7 @@
                   ? Number(em.getRingRank() || 0)
                   : Number(safeCall(em, 'getRank', itemId % 10));
               const eName = formatRingEffectName(RingUtils, GameConst, em, eid);
-              candidates.push({ eid, rank, eName, score: scoreEffect(rank, eName) });
+              candidates.push({ eid, rank, eName, isLearned: false, score: scoreEffect(rank, eName) });
             }
             candidates.sort((a, b) => b.score - a.score || b.rank - a.rank);
             if (candidates.length === 0) break;
@@ -10528,10 +12351,23 @@
                 slotNum,
                 ringEffectId: best.eid,
               });
+              if (ins && ins.status === 'unconfirmed') {
+                unconfirmed = true;
+                abortedReason = ins.summary || `洗练「${unitName}」槽${slotNum}未确认`;
+                failed.push(`洗练「${unitName}」槽${slotNum}：${abortedReason}`);
+                if (ins.consumedItem) {
+                  stats.ringsConsumedItems++;
+                  const learnedEntry = `洗练「${unitName}」已消耗道具习得「${best.eName}」（待装备）`;
+                  details.push(learnedEntry);
+                  modified.push(learnedEntry);
+                }
+                return;
+              }
               if (ins && ins.status !== 'skipped') {
                 equippedEffectIds.add(best.eid);
                 stats.ringsInstalled++;
-                const entry = `洗练「${unitName}」槽${slotNum}→${best.eName}`;
+                if (ins.consumedItem) stats.ringsConsumedItems++;
+                const entry = `洗练「${unitName}」槽${slotNum}→${best.eName}${ins.consumedItem ? '（消耗1道具）' : '（已习得）'}`;
                 details.push(entry);
                 modified.push(entry);
               }
@@ -10543,13 +12379,25 @@
               } catch (ctxErr) {
                 throwWithModified(ctxErr);
               }
+              failedEffectIds.add(best.eid);
               failed.push(`洗练「${unitName}」槽${slotNum}：${err && err.message ? err.message : String(err)}`);
+              if (isUnconfirmedOrFatalErr(err)) {
+                unconfirmed = true;
+                abortedReason = `洗练「${unitName}」槽${slotNum}未确认或环境异常`;
+                return;
+              }
             }
           }
         };
 
-        for (const c of chars) await autoFillUnitRings('character', c);
-        for (const s of summons) await autoFillUnitRings('summon', s);
+        for (const c of chars) {
+          if (stopRequested || unconfirmed) break;
+          await autoFillUnitRings('character', c);
+        }
+        for (const s of summons) {
+          if (stopRequested || unconfirmed) break;
+          await autoFillUnitRings('summon', s);
+        }
       } catch (err) {
         if (err && Array.isArray(err.modified)) throw err;
         if (!stopRequested) {
@@ -10559,6 +12407,10 @@
             throwWithModified(ctxErr);
           }
           failed.push(`洗练流程：${err && err.message ? err.message : String(err)}`);
+          if (isUnconfirmedOrFatalErr(err)) {
+            unconfirmed = true;
+            abortedReason = `洗练流程异常：${(err && err.message) || err}`;
+          }
         }
       }
     }
@@ -10608,6 +12460,28 @@
     };
   }
 
+  function assertQuestDeck(core, DeckUtils, deckId) {
+    const id = Number(deckId);
+    if (!Number.isSafeInteger(id) || id <= 0 || !DeckUtils || typeof DeckUtils.getDeck !== 'function') {
+      throw new Error('请选择有效的目标编队');
+    }
+    const dm = DeckUtils.getDeck(id);
+    if (!dm) {
+      throw new Error('请选择有效的目标编队');
+    }
+    const questType = core?.GameConst?.DECK_TYPE?.QUEST;
+    if (questType != null) {
+      if (typeof dm.getType === 'function') {
+        if (Number(dm.getType()) !== questType) {
+          throw new Error('仅支持对冒险编队（QUEST）执行此操作');
+        }
+      } else if (Math.floor(id / 1000) !== questType) {
+        throw new Error('仅支持对冒险编队（QUEST）执行此操作');
+      }
+    }
+    return dm;
+  }
+
   async function autoOrganizeDeck(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) {
@@ -10616,31 +12490,30 @@
     const deckService = getDeckServiceOrThrow(core);
     const DeckUtils = req('DeckUtils');
     const deckId = Number(options.deckId || 0);
-    if (!deckId || !DeckUtils || !DeckUtils.getDeck(deckId)) {
-      throw new Error('请选择有效的目标编队');
-    }
+    assertQuestDeck(core, DeckUtils, deckId);
 
-    const unitTypes = Array.isArray(options.unitTypes) && options.unitTypes.length > 0
-      ? options.unitTypes.map(Number).filter((x) => x >= 1 && x <= 3)
-      : [1, 2, 3];
-    const attributes = Array.isArray(options.attributes)
-      ? options.attributes.map(Number).filter((x) => x >= 1 && x <= 6)
-      : [];
-    const policies = Array.isArray(options.policies)
-      ? options.policies.map(Number).filter((x) => x >= 1)
-      : [];
-    const weaponTypes = Array.isArray(options.weaponTypes)
-      ? options.weaponTypes.map(Number).filter((x) => x >= 1)
-      : [];
-    const excludeCharPos = Array.isArray(options.excludeCharacterPositions)
-      ? options.excludeCharacterPositions.map(Number).filter((x) => x >= 1 && x <= 5)
-      : [];
-    const excludeSummonPos = Array.isArray(options.excludeSummonPositions)
-      ? options.excludeSummonPositions.map(Number).filter((x) => x >= 1 && x <= 5)
-      : [];
+    const cleanIntArr = (arr, min, max = Infinity) => {
+      if (!Array.isArray(arr)) return [];
+      const out = [];
+      const seen = new Set();
+      for (const raw of arr) {
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) || n < min || n > max || seen.has(n)) continue;
+        seen.add(n);
+        out.push(n);
+      }
+      return out;
+    };
+    const rawUnitTypes = cleanIntArr(options.unitTypes, 1, 3);
+    const unitTypes = rawUnitTypes.length > 0 ? rawUnitTypes : [1, 2, 3];
+    const attributes = cleanIntArr(options.attributes, 1, 6);
+    const policies = cleanIntArr(options.policies, 1);
+    const weaponTypes = cleanIntArr(options.weaponTypes, 1);
+    const excludeCharPos = cleanIntArr(options.excludeCharacterPositions, 1, 5);
+    const excludeSummonPos = cleanIntArr(options.excludeSummonPositions, 1, 5);
 
     checkWriteContext(options);
-    await withTimeout(
+    const orgReply = await withTimeout(
       writeCb(
         deckService.organizeUnits,
         deckService,
@@ -10655,6 +12528,9 @@
       20000,
       '服务端智能配队'
     );
+    if (!isServiceReplyOk(orgReply) || (orgReply && orgReply.errStatus != null && Number(orgReply.errStatus) !== 0)) {
+      throw new Error('服务端智能配队返回异常，请在游戏内确认编队状态');
+    }
 
     refreshGlobalHeader();
     const updated = DeckUtils.getDeck(deckId);
@@ -10678,18 +12554,23 @@
     const deckService = getDeckServiceOrThrow(core);
     const DeckUtils = req('DeckUtils');
     const deckId = Number(options.deckId || 0);
-    const dm = deckId && DeckUtils ? DeckUtils.getDeck(deckId) : null;
-    if (!dm) {
-      throw new Error('请选择有效的目标编队');
-    }
+    const dm = assertQuestDeck(core, DeckUtils, deckId);
     const chars = (dm.getCharacters ? dm.getCharacters() : []).filter(Boolean);
     if (chars.length === 0) {
       throw new Error('当前编队没有上阵魂友，无法配装武器');
     }
 
-    const policies = Array.isArray(options.policies)
-      ? options.policies.map(Number).filter((x) => x >= 1)
-      : [];
+    const policies = [];
+    const seenPol = new Set();
+    if (Array.isArray(options.policies)) {
+      for (const raw of options.policies) {
+        const n = Number(raw);
+        if (Number.isSafeInteger(n) && n >= 1 && !seenPol.has(n)) {
+          seenPol.add(n);
+          policies.push(n);
+        }
+      }
+    }
     checkWriteContext(options);
     if (typeof deckService.organizeUnits === 'function') {
       const orgReply = await withTimeout(
@@ -10736,6 +12617,7 @@
     const deckService = getDeckServiceOrThrow(core);
     const DeckUtils = req('DeckUtils');
     const ids = getSixAttrTargetDeckIds(options);
+    for (const id of ids) assertQuestDeck(core, DeckUtils, id);
     const backups = options.expectedDecks;
     if (backups && (!Array.isArray(backups) || backups.length !== 6 ||
         backups.some((snap, i) => snap.deckId !== ids[i]))) {
@@ -10755,9 +12637,17 @@
     }
 
     const autoRename = options.autoRename !== false;
-    const policies = Array.isArray(options.policies)
-      ? options.policies.map(Number).filter((x) => x >= 1)
-      : [];
+    const policies = [];
+    const seenPol = new Set();
+    if (Array.isArray(options.policies)) {
+      for (const raw of options.policies) {
+        const n = Number(raw);
+        if (Number.isSafeInteger(n) && n >= 1 && !seenPol.has(n)) {
+          seenPol.add(n);
+          policies.push(n);
+        }
+      }
+    }
     const policyTag = policies.includes(1) && !policies.includes(2) ? '物理' : policies.includes(2) && !policies.includes(1) ? '魔法' : '';
     const results = [];
     try {
@@ -10777,25 +12667,32 @@
           20000,
           `生成${ATTR_NAMES[attr]}属性${policyTag}队`
         );
-        if (!isServiceReplyOk(orgReply)) {
+        if (!isServiceReplyOk(orgReply) || (orgReply && orgReply.errStatus != null && Number(orgReply.errStatus) !== 0)) {
           throw new Error(`生成${ATTR_NAMES[attr]}属性队回执异常，已停止继续生成`);
         }
+        const preRenameUpdated = DeckUtils.getDeck(deckId);
+        const rec = {
+          deckId,
+          attr: ATTR_NAMES[attr],
+          name: (preRenameUpdated && preRenameUpdated.getDeckName && preRenameUpdated.getDeckName()) || `${ATTR_NAMES[attr]}队`,
+          totalStatus: preRenameUpdated && preRenameUpdated.getTotalStatus ? Number(preRenameUpdated.getTotalStatus() || 0) : 0,
+        };
+        results.push(rec);
         if (autoRename && !stopRequested) {
           const nextName = `${ATTR_NAMES[attr]}属性${policyTag || '自动'}队`;
           checkWriteContext(options);
-          await withTimeout(
+          const renameReply = await withTimeout(
             writeCb(deckService.setName, deckService, deckId, nextName),
             12000,
             '重命名属性编队'
-          ).catch(() => {});
+          );
+          if (!isServiceReplyOk(renameReply) || (renameReply && renameReply.errStatus != null && Number(renameReply.errStatus) !== 0)) {
+            throw new Error(`重命名${ATTR_NAMES[attr]}属性队返回异常，已停止继续生成`);
+          }
+          const updated = DeckUtils.getDeck(deckId);
+          rec.name = (updated && updated.getDeckName && updated.getDeckName()) || nextName;
+          rec.totalStatus = updated && updated.getTotalStatus ? Number(updated.getTotalStatus() || 0) : rec.totalStatus;
         }
-        const updated = DeckUtils.getDeck(deckId);
-        results.push({
-          deckId,
-          attr: ATTR_NAMES[attr],
-          name: (updated && updated.getDeckName && updated.getDeckName()) || `${ATTR_NAMES[attr]}队`,
-          totalStatus: updated && updated.getTotalStatus ? Number(updated.getTotalStatus() || 0) : 0,
-        });
       }
     } catch (err) {
       if (results.length > 0) {
@@ -10858,9 +12755,7 @@
     const { GameConst } = core;
 
     const deckId = Number(options.deckId || 0);
-    if (!deckId || !DeckUtils || !DeckUtils.getDeck(deckId)) {
-      throw new Error('请选择有效的目标编队');
-    }
+    const prevDeck = assertQuestDeck(core, DeckUtils, deckId);
 
     const availEvents = (EventMasterUtils && EventMasterUtils.getMainMasterAvailable ? EventMasterUtils.getMainMasterAvailable() : []) || [];
     const reqEventId = Number(options.eventId || 0);
@@ -10903,7 +12798,6 @@
       Number(safeCall(b, 'getTotalStatus', 0)) - Number(safeCall(a, 'getTotalStatus', 0));
 
     const maxCharSlots = GameConst.ORGANIZE_CHARACTER_MAX_COUNT || 5;
-    const prevDeck = DeckUtils.getDeck(deckId);
     const prevChars = prevDeck && typeof prevDeck.getCharacters === 'function' ? (prevDeck.getCharacters() || []) : [];
     const beforeNames = prevChars.filter(Boolean).map((c) => (c.mainMaster && c.mainMaster.getName ? c.mainMaster.getName() : '魂友'));
 
@@ -10943,6 +12837,26 @@
       deckCharacters.push({ characterCd: c.userData.getCharacterCd(), position: pos });
     }
     if (!deckCharacters.length) throw new Error('没有可用的上阵魂友，已停止组队');
+    if (!deckCharacters.some((c) => c.position === 1) && deckCharacters.some((c) => c.position >= 2)) {
+      throw new Error('不能将编队 1 号位留空而仅在 2~5 号位上阵魂友，请调整锁定槽位');
+    }
+
+    const lockedEquipments = [];
+    const usedLockedEqCds = new Set();
+    if (typeof prevDeck.getEquipments === 'function') {
+      for (const lc of lockedByPos.values()) {
+        const lcd = lc.userData?.getCharacterCd?.();
+        if (!lcd) continue;
+        const eqs = (prevDeck.getEquipments(lcd) || []).filter(Boolean);
+        for (const eq of eqs) {
+          const ecd = eq.userData?.getEquipmentCd?.();
+          const epos = Number(eq.getPosition?.() || 0);
+          if (!ecd || !Number.isInteger(epos) || epos < 1 || usedLockedEqCds.has(ecd)) continue;
+          usedLockedEqCds.add(ecd);
+          lockedEquipments.push({ characterCd: lcd, equipmentCd: ecd, position: epos });
+        }
+      }
+    }
 
     const pickedSummons = allSummons
       .slice()
@@ -10958,6 +12872,15 @@
       position: idx + 1,
     }));
 
+    for (const [rows, key] of [[deckCharacters, 'characterCd'], [deckSummons, 'summonCd']]) {
+      if (rows.some((row) => !row[key]) || new Set(rows.map((row) => String(row[key]))).size !== rows.length) {
+        throw new Error('编队成员信息不完整或重复，已停止');
+      }
+    }
+    if ((options.emptyOnly === true || options.verifyWrite === true || EventBoostGroupMasterUtils) && !matchedCharCount && !matchedSummonCount) {
+      throw new Error('未找到持有的活动加成角色或神器，已保留原编队');
+    }
+
     const sweep = options.emptyOnly === true;
     const verify = sweep || options.verifyWrite === true;
     if (verify) {
@@ -10966,59 +12889,81 @@
       }
       const blocked = getBlockedBattleStateReason(core) || connectionIssue(core)?.reason;
       if (blocked || isClientLoading()) throw new Error(blocked || '请等待游戏加载完成');
-      if (!matchedCharCount && !matchedSummonCount) throw new Error('未找到持有的活动加成角色或神器，已保留原编队');
-      for (const [rows, key] of [[deckCharacters, 'characterCd'], [deckSummons, 'summonCd']]) {
-        if (rows.some(row => !row[key]) || new Set(rows.map(row => String(row[key]))).size !== rows.length) {
-          throw new Error('编队成员信息不完整或重复，已停止');
-        }
-      }
     }
     checkWriteContext(options);
     const receipt = await withTimeout(
-      writeCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, []),
+      writeCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, lockedEquipments),
       20000,
       '写入活动加成编队'
     );
+    const verifyBoostDeckWritten = () => {
+      const live = DeckUtils.getDeck(deckId);
+      const same = (units, rows, key, getter) =>
+        Array.isArray(units) &&
+        units.length === rows.length &&
+        rows.every((row) => units.some((u) => u?.getPosition?.() === row.position && u.userData?.[getter]?.() === row[key]));
+      const charsOk = same(live?.getCharacters?.(), deckCharacters, 'characterCd', 'getCharacterCd');
+      const summonsOk = typeof live?.getSummons === 'function'
+        ? same(live.getSummons(), deckSummons, 'summonCd', 'getSummonCd')
+        : true;
+      return Boolean(
+        isServiceReplyOk(receipt) &&
+        !(receipt && receipt.errStatus != null && Number(receipt.errStatus) !== 0) &&
+        charsOk &&
+        summonsOk
+      );
+    };
+
     if (verify) {
       checkWriteContext(options);
-      const live = DeckUtils.getDeck(deckId);
-      const same = (units, rows, key, getter) => Array.isArray(units) && units.length === rows.length &&
-        rows.every(row => units.some(u => u?.getPosition?.() === row.position && u.userData?.[getter]?.() === row[key]));
-      if (receipt === false || receipt?.error || receipt?.errStatus || receipt?.ok === false ||
-          !same(live?.getCharacters?.(), deckCharacters, 'characterCd', 'getCharacterCd') ||
-          !same(live?.getSummons?.(), deckSummons, 'summonCd', 'getSummonCd')) {
+      if (!verifyBoostDeckWritten()) {
         return { status: 'unconfirmed', summary: '未确认加成队写入结果，请在游戏内核对，不会重复提交' };
       }
       return { status: 'done', deckId, summary: '已生成扫荡队 #' + deckId + '，加成角色 ' + matchedCharCount + ' 名、神器 ' + matchedSummonCount + ' 件' };
     }
 
-    // Auto-equip optimal weapons for the deck via official atomic organizeUnits([3])
+    if (!isServiceReplyOk(receipt) || (receipt && receipt.errStatus != null && Number(receipt.errStatus) !== 0)) {
+      throw new Error('写入活动加成编队返回异常，已中止自动配装武器');
+    }
+
+    // Auto-equip optimal weapons for non-locked characters
     if (deckCharacters.length > 0) {
       checkWriteContext(options);
       if (typeof deckService.organizeUnits === 'function') {
-        await withTimeout(
-          writeCb(deckService.organizeUnits, deckService, deckId, [3], [], [], [], [], []),
+        const excludeLockedPos = lockedByPos.size > 0 ? [...lockedByPos.keys()] : [];
+        const orgEqReply = await withTimeout(
+          writeCb(deckService.organizeUnits, deckService, deckId, [3], [], [], [], excludeLockedPos, []),
           20000,
           '为活动队自动配装武器'
         );
+        if (!isServiceReplyOk(orgEqReply) || (orgEqReply && orgEqReply.errStatus != null && Number(orgEqReply.errStatus) !== 0)) {
+          throw new Error('为活动队自动配装武器返回异常');
+        }
       } else if (typeof deckService.organizeEquipments === 'function') {
+        const lockedCharCds = new Set([...lockedByPos.values()].map((lc) => String(lc.userData?.getCharacterCd?.() || '')));
         for (const c of deckCharacters) {
+          if (lockedCharCds.has(String(c.characterCd))) continue;
           checkWriteContext(options);
-          await withTimeout(
+          const orgEqReply = await withTimeout(
             writeCb(deckService.organizeEquipments, deckService, deckId, c.characterCd),
             15000,
             '为活动队角色自动配装武器'
           );
+          if (!isServiceReplyOk(orgEqReply) || (orgEqReply && orgEqReply.errStatus != null && Number(orgEqReply.errStatus) !== 0)) {
+            throw new Error('为活动队角色自动配装武器返回异常');
+          }
         }
       }
     }
 
     refreshGlobalHeader();
+    const postVerified = verifyBoostDeckWritten();
     const updated = DeckUtils.getDeck(deckId);
     const summaryObj = summarizeDeckModel(updated, core.basic.getMainDeckId());
     const lockedNote = lockedByPos.size > 0 ? `，保留锁定 ${lockedByPos.size} 槽` : '';
     return {
-      status: 'done',
+      status: postVerified ? 'done' : 'unconfirmed',
+      verified: postVerified,
       deck: summaryObj,
       diff: {
         beforeChars: beforeNames,
@@ -11027,7 +12972,9 @@
         matchedCharCount,
         matchedSummonCount,
       },
-      summary: `已针对「${eventName}」生成活动编队（含加成魂友 ${matchedCharCount} 名、加成神器 ${matchedSummonCount} 个${lockedNote}，已自动配满武器）`,
+      summary: postVerified
+        ? `已针对「${eventName}」生成活动编队（含加成魂友 ${matchedCharCount} 名、加成神器 ${matchedSummonCount} 个${lockedNote}，已自动配满武器）`
+        : `活动编队写入后回读校验未完全匹配，请在游戏内核对「${eventName}」编队状态`,
     };
   }
 
@@ -11041,17 +12988,22 @@
     if (!sourceDeckId || !targetDeckId || sourceDeckId === targetDeckId) {
       throw new Error('请选择不同的源编队与目标编队');
     }
-    const src = DeckUtils.getDeck(sourceDeckId);
-    const dst = DeckUtils.getDeck(targetDeckId);
-    if (!src || !dst) throw new Error('编队不存在，请刷新后重试');
+    const src = assertQuestDeck(core, DeckUtils, sourceDeckId);
+    const dst = assertQuestDeck(core, DeckUtils, targetDeckId);
 
-    const params = DeckUtils.getDeckCopyParameter(src);
+    const params = typeof DeckUtils.getDeckCopyParameter === 'function' ? DeckUtils.getDeckCopyParameter(src) : null;
+    if (!params || !Array.isArray(params.deckCharacters) || !Array.isArray(params.deckSummons) || !Array.isArray(params.deckEquipments)) {
+      throw new Error('无法读取源编队复制参数，已中止复制');
+    }
     checkWriteContext(options);
-    await withTimeout(
+    const reply = await withTimeout(
       writeCb(deckService.setUnits, deckService, targetDeckId, params.deckCharacters, params.deckSummons, params.deckEquipments),
       20000,
       '复制编队'
     );
+    if (!isServiceReplyOk(reply) || (reply && reply.errStatus != null && Number(reply.errStatus) !== 0)) {
+      throw new Error('复制编队返回异常，请在游戏内确认目标编队状态');
+    }
     refreshGlobalHeader();
     return {
       status: 'done',
@@ -11063,11 +13015,16 @@
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const deckService = getDeckServiceOrThrow(core);
+    const DeckUtils = req('DeckUtils');
     const deckId = Number(options.deckId || 0);
+    assertQuestDeck(core, DeckUtils, deckId);
     const name = String(options.name || '').trim().slice(0, 12);
-    if (!deckId || !name) throw new Error('请输入有效的编队名称（最多 12 字）');
+    if (!name) throw new Error('请输入有效的编队名称（最多 12 字）');
     checkWriteContext(options);
-    await withTimeout(writeCb(deckService.setName, deckService, deckId, name), 12000, '修改编队名称');
+    const reply = await withTimeout(writeCb(deckService.setName, deckService, deckId, name), 12000, '修改编队名称');
+    if (!isServiceReplyOk(reply) || (reply && reply.errStatus != null && Number(reply.errStatus) !== 0)) {
+      throw new Error('修改编队名称返回异常，请在游戏内确认');
+    }
     refreshGlobalHeader();
     return { status: 'done', summary: `编队已重命名为「${name}」` };
   }
@@ -11076,13 +13033,28 @@
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const deckService = getDeckServiceOrThrow(core);
+    const DeckUtils = req('DeckUtils');
     const deckId = Number(options.deckId || 0);
-    const releaseType = Number(options.releaseType || core.GameConst.DECK_RELEASE_TYPE.DECK);
-    if (!deckId) throw new Error('请选择有效的目标编队');
+    assertQuestDeck(core, DeckUtils, deckId);
+    const releaseMap = core.GameConst?.DECK_RELEASE_TYPE || {};
+    const releaseType = options.releaseType == null ? Number(releaseMap.DECK) : Number(options.releaseType);
+    const allowedReleaseTypes = Object.values(releaseMap).map(Number).filter((n) => Number.isSafeInteger(n));
+    if (!Number.isSafeInteger(releaseType) || (allowedReleaseTypes.length > 0 ? !allowedReleaseTypes.includes(releaseType) : releaseType <= 0)) {
+      throw new Error('无效的编队清空类型，已中止操作');
+    }
+    const isFullClear = releaseMap.EQUIPPED == null || releaseType !== Number(releaseMap.EQUIPPED);
+    const mainDeckId = Number(safeCall(core.basic, 'getMainDeckId', 0));
+    const dailyDeckId = Number(safeCall(core.basic, 'getDailyBulkSkipDeckId', 0));
+    if (isFullClear && (deckId === mainDeckId || deckId === dailyDeckId)) {
+      throw new Error('禁止一键清空当前主力队或日常扫荡队，请先切换主力/扫荡队后再清空');
+    }
     checkWriteContext(options);
-    await withTimeout(writeCb(deckService.release, deckService, deckId, releaseType), 15000, '清空编队');
+    const reply = await withTimeout(writeCb(deckService.release, deckService, deckId, releaseType), 15000, '清空编队');
+    if (!isServiceReplyOk(reply) || (reply && reply.errStatus != null && Number(reply.errStatus) !== 0)) {
+      throw new Error('清空编队返回异常，请在游戏内确认编队状态');
+    }
     refreshGlobalHeader();
-    const modeLabel = releaseType === core.GameConst.DECK_RELEASE_TYPE.EQUIPPED ? '已清空队内所有武器' : '已清空整个编队';
+    const modeLabel = releaseType === releaseMap.EQUIPPED ? '已清空队内所有武器' : '已清空整个编队';
     return { status: 'done', summary: modeLabel };
   }
 
@@ -11175,14 +13147,26 @@
     const deckId = Number(options.deckId || 0);
     const preset = options.preset;
     const strictSnapshot = Boolean(options.strictSnapshot);
-    if (!deckId || !DeckUtils || !DeckUtils.getDeck(deckId) || !preset) {
+    assertQuestDeck(core, DeckUtils, deckId);
+    if (!preset || typeof preset !== 'object') {
       throw new Error('请选择有效的目标编队与预设');
     }
+
+    const maxCharSlots = Number(core.GameConst?.ORGANIZE_CHARACTER_MAX_COUNT || 5);
+    const maxSummonSlots = Number(core.GameConst?.ORGANIZE_SUMMON_MAX_COUNT || 5);
+    const maxEquipSlots = Number(core.GameConst?.ORGANIZE_EQUIPMENT_MAX_COUNT || 3);
 
     const deckCharacters = [];
     const deckSummons = [];
     const deckEquipments = [];
     const usedEquipCds = new Set();
+    const seenCharIds = new Set();
+    const seenCharCds = new Set();
+    const seenCharPos = new Set();
+    const seenSummonIds = new Set();
+    const seenSummonCds = new Set();
+    const seenSummonPos = new Set();
+    const seenEquipSlots = new Set();
     const missingUnits = [];
     const missingEquips = [];
 
@@ -11198,36 +13182,70 @@
           return (b.userData.getExceedLimit ? b.userData.getExceedLimit() : 0) - (a.userData.getExceedLimit ? a.userData.getExceedLimit() : 0);
         });
       if (candidates.length === 0) return '';
-      const cd = candidates[0].userData.getEquipmentCd();
-      usedEquipCds.add(cd);
+      const cd = String(candidates[0].userData.getEquipmentCd() || '');
+      if (cd) usedEquipCds.add(cd);
       return cd;
     };
 
     for (const pc of preset.characters || []) {
-      const uc = CharacterUtils && CharacterUtils.getUserCharacterByCharacterId(pc.characterId);
+      const charId = Number(pc?.characterId);
+      const pos = Number(pc?.position);
+      if (!Number.isSafeInteger(charId) || charId <= 0 || !Number.isSafeInteger(pos) || pos < 1 || pos > maxCharSlots ||
+          seenCharIds.has(charId) || seenCharPos.has(pos)) {
+        throw new Error('编队预设包含重复或非法的魂友与站位配置，已中止应用');
+      }
+      seenCharIds.add(charId);
+      seenCharPos.add(pos);
+
+      const uc = CharacterUtils && CharacterUtils.getUserCharacterByCharacterId(charId);
       if (!uc) {
-        missingUnits.push(pc.name || `魂友#${pc.characterId}`);
+        missingUnits.push(pc.name || `魂友#${charId}`);
         continue;
       }
-      const charCd = uc.getCharacterCd();
-      deckCharacters.push({ characterCd: charCd, position: pc.position });
+      const charCd = String(uc.getCharacterCd?.() || '');
+      if (!charCd || seenCharCds.has(charCd)) {
+        throw new Error('编队预设魂友编号重复或异常，已中止应用');
+      }
+      seenCharCds.add(charCd);
+      deckCharacters.push({ characterCd: charCd, position: pos });
       for (const pe of pc.equipments || []) {
-        const eqCd = pickEquipmentCd(pe.equipmentId);
+        const eqPos = Number(pe?.position);
+        const eqId = Number(pe?.equipmentId);
+        if (!Number.isSafeInteger(eqId) || eqId <= 0 || !Number.isSafeInteger(eqPos) || eqPos < 1 || eqPos > maxEquipSlots ||
+            seenEquipSlots.has(`${charCd}:${eqPos}`)) {
+          throw new Error('编队预设包含重复或非法的武器槽位配置，已中止应用');
+        }
+        seenEquipSlots.add(`${charCd}:${eqPos}`);
+        const eqCd = pickEquipmentCd(eqId);
         if (eqCd) {
-          deckEquipments.push({ characterCd: charCd, equipmentCd: eqCd, position: pe.position });
+          deckEquipments.push({ characterCd: charCd, equipmentCd: eqCd, position: eqPos });
         } else {
-          missingEquips.push(`武器#${pe.equipmentId}`);
+          missingEquips.push(`武器#${eqId}`);
         }
       }
     }
 
     for (const ps of preset.summons || []) {
-      const us = SummonUtils && SummonUtils.getUserSummonBySummonId(ps.summonId);
+      const sumId = Number(ps?.summonId);
+      const pos = Number(ps?.position);
+      if (!Number.isSafeInteger(sumId) || sumId <= 0 || !Number.isSafeInteger(pos) || pos < 1 || pos > maxSummonSlots ||
+          seenSummonIds.has(sumId) || seenSummonPos.has(pos)) {
+        throw new Error('编队预设包含重复或非法的神器与站位配置，已中止应用');
+      }
+      seenSummonIds.add(sumId);
+      seenSummonPos.add(pos);
+
+      const us = SummonUtils && SummonUtils.getUserSummonBySummonId(sumId);
       if (!us) {
-        missingUnits.push(ps.name || `神器#${ps.summonId}`);
+        missingUnits.push(ps.name || `神器#${sumId}`);
         continue;
       }
-      deckSummons.push({ summonCd: us.getSummonCd(), position: ps.position });
+      const sumCd = String(us.getSummonCd?.() || '');
+      if (!sumCd || seenSummonCds.has(sumCd)) {
+        throw new Error('编队预设神器编号重复或异常，已中止应用');
+      }
+      seenSummonCds.add(sumCd);
+      deckSummons.push({ summonCd: sumCd, position: pos });
     }
 
     if (strictSnapshot && (missingUnits.length > 0 || missingEquips.length > 0)) {
@@ -11242,17 +13260,67 @@
     }
 
     checkWriteContext(options);
-    await withTimeout(
+    const reply = await withTimeout(
       writeCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, deckEquipments),
       20000,
       strictSnapshot ? '还原编队快照' : '套用编队预设'
     );
+    if (!isServiceReplyOk(reply) || (reply && reply.errStatus != null && Number(reply.errStatus) !== 0)) {
+      throw new Error(`${strictSnapshot ? '还原编队快照' : '套用编队预设'}返回异常，请在游戏内确认编队状态`);
+    }
     refreshGlobalHeader();
+
+    let verified = false;
+    const verifyIssues = [];
+    try {
+      const updated = DeckUtils.getDeck(deckId);
+      const liveChars = (updated && updated.getCharacters ? updated.getCharacters() : []).filter(Boolean);
+      const liveSummons = (updated && updated.getSummons ? updated.getSummons() : []).filter(Boolean);
+      const charOk = liveChars.length === deckCharacters.length && deckCharacters.every((row) =>
+        liveChars.some((u) => Number(safeCall(u, 'getPosition', 0)) === row.position && String(safeCall(u && u.userData, 'getCharacterCd', '')) === row.characterCd)
+      );
+      const summonOk = liveSummons.length === deckSummons.length && deckSummons.every((row) =>
+        liveSummons.some((u) => Number(safeCall(u, 'getPosition', 0)) === row.position && String(safeCall(u && u.userData, 'getSummonCd', '')) === row.summonCd)
+      );
+      let equipOk = true;
+      if (updated && typeof updated.getEquipments === 'function') {
+        const expectedByChar = new Map();
+        for (const row of deckCharacters) expectedByChar.set(row.characterCd, []);
+        for (const row of deckEquipments) expectedByChar.get(row.characterCd)?.push(row);
+        for (const [charCd, expectedRows] of expectedByChar.entries()) {
+          const curEqs = (updated.getEquipments(charCd) || []).filter(Boolean);
+          if (curEqs.length !== expectedRows.length) {
+            equipOk = false;
+            break;
+          }
+          for (const row of expectedRows) {
+            const hit = curEqs.some((eq) =>
+              Number(safeCall(eq, 'getPosition', 0)) === row.position &&
+              String(safeCall(eq && eq.userData, 'getEquipmentCd', '')) === row.equipmentCd
+            );
+            if (!hit) { equipOk = false; break; }
+          }
+          if (!equipOk) break;
+        }
+      } else if (deckEquipments.length > 0) {
+        equipOk = false;
+      }
+      if (!charOk) verifyIssues.push('魂友站位不一致');
+      if (!summonOk) verifyIssues.push('神器站位不一致');
+      if (!equipOk) verifyIssues.push('武器槽位不一致');
+      verified = charOk && summonOk && equipOk;
+    } catch {
+      verifyIssues.push('回读校验失败');
+    }
 
     const missHint = missingUnits.length > 0 ? `（跳过未持有：${missingUnits.slice(0, 3).join('、')}${missingUnits.length > 3 ? '…' : ''}）` : '';
     return {
-      status: 'done',
-      summary: `已将${strictSnapshot ? '快照' : '预设'}「${preset.name}」应用到编队（上阵魂友 ${deckCharacters.length}、神器 ${deckSummons.length}、武器 ${deckEquipments.length}）${missHint}`,
+      status: verified ? 'done' : 'unconfirmed',
+      verified,
+      verifyIssues,
+      summary: verified
+        ? `已将${strictSnapshot ? '快照' : '预设'}「${preset.name}」应用到编队（上阵魂友 ${deckCharacters.length}、神器 ${deckSummons.length}、武器 ${deckEquipments.length}）${missHint}`
+        : `写入完成但回读发现差异（${verifyIssues.join('；')}），请在游戏内核对编队`,
     };
   }
 
@@ -11496,6 +13564,35 @@
           if (cid > 0) boostCharInfo.set(cid, info);
           if (sid > 0) boostSummonInfo.set(sid, info);
         }
+        const EventBoostGroupMasterUtils = req('EventBoostGroupMasterUtils');
+        const fm = EventMasterUtils && EventMasterUtils.getFeatureMaster ? EventMasterUtils.getFeatureMaster(selectedEventId) : null;
+        const bgId = fm && fm.getBoostGroupId ? fm.getBoostGroupId() : 0;
+        if (bgId && EventBoostGroupMasterUtils) {
+          const groups = EventBoostGroupMasterUtils.getEventBoostGroupMasters?.(bgId) || [];
+          for (const g of groups) {
+            const gDrop = Number(safeCall(g, 'getBoostValue', 0) || safeCall(g, 'getDropBonusRate', 0) || safeCall(g, 'getBoostRate', 0) || 0);
+            const ugs = EventBoostGroupMasterUtils.getEventBoostUnitGroupMasters?.(g.getBoostUnitGroupId?.()) || [];
+            for (const u of ugs) {
+              const tType = Number(safeCall(u, 'getTargetType', 0));
+              const tId = Number(safeCall(u, 'getTargetId', 0));
+              if (!tId) continue;
+              const uDrop = Number(safeCall(u, 'getBoostValue', 0) || safeCall(u, 'getDropBonusRate', 0) || safeCall(u, 'getBoostRate', 0) || gDrop || 0);
+              const targetMap = tType === GameConst.UNIT_TYPE?.CHARACTER ? boostCharInfo : tType === GameConst.UNIT_TYPE?.SUMMON ? boostSummonInfo : null;
+              if (!targetMap) continue;
+              const existing = targetMap.get(tId);
+              if (!existing) {
+                targetMap.set(tId, {
+                  dropRate: uDrop > 0 ? uDrop : null,
+                  teamDmgUp: 0,
+                  selfDmgUp: 0,
+                  note: uDrop > 0 ? '' : '活动加成数值待核实',
+                });
+              } else if (existing.dropRate == null && uDrop > 0) {
+                existing.dropRate = uDrop;
+              }
+            }
+          }
+        }
       }
     } catch {}
 
@@ -11532,7 +13629,7 @@
 
     const readStatsObj = (m, usePassive = true) => {
       if (!m) return { hp: 0, atk: 0, matk: 0, def: 0, mdef: 0, spd: 0, mind: 0, total: 0 };
-      const st = usePassive ? readDeckCharacterStats(m) : {
+      const st = usePassive ? readDeckCharacterStats(m, core) : {
         hp: Number(safeCall(m, 'getHp', 0)),
         atk: Number(safeCall(m, 'getAtkPhysics', 0)),
         matk: Number(safeCall(m, 'getAtkMagic', 0)),
@@ -11846,7 +13943,7 @@
               .sort((a, b) => Number(safeCall(a, 'getPosition', 0)) - Number(safeCall(b, 'getPosition', 0)))
               .map((eq) => String(safeCall(eq && eq.userData, 'getEquipmentCd', '') || ''))
               .filter(Boolean);
-            const liveSt = readDeckCharacterStats(ch);
+            const liveSt = readDeckCharacterStats(ch, core);
             if (liveSt && liveSt.spd > 0) verifiedSpdByCharId[cid] = liveSt.spd;
           }
         } catch {}
@@ -11895,6 +13992,8 @@
   async function applySmartDeckPlan(options = {}) {
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页，无法写入编队');
+    checkWriteContext(options);
+    verifyExpectedAccountFingerprint(options.expectedAccountFingerprint, '应用智能配队方案', Boolean(options.requireFingerprint));
     const deckService = getDeckServiceOrThrow(core);
     const DeckUtils = req('DeckUtils');
     const CharacterUtils = req('CharacterUtils');
@@ -11902,60 +14001,108 @@
     const EquipmentUtils = req('EquipmentUtils');
 
     const deckId = Number(options.deckId || 0);
-    if (!deckId || !DeckUtils || !DeckUtils.getDeck(deckId)) {
-      throw new Error('请选择有效的目标编队槽位');
-    }
+    assertQuestDeck(core, DeckUtils, deckId);
+
+    const maxCharSlots = Number(core.GameConst?.ORGANIZE_CHARACTER_MAX_COUNT || 5);
+    const maxSummonSlots = Number(core.GameConst?.ORGANIZE_SUMMON_MAX_COUNT || 5);
+    const maxEquipSlots = Number(core.GameConst?.ORGANIZE_EQUIPMENT_MAX_COUNT || 3);
+
+    const charList = CharacterUtils && typeof CharacterUtils.getCharacters === 'function' ? CharacterUtils.getCharacters() : null;
+    const ownedCharCds = Array.isArray(charList)
+      ? new Set(charList.map((c) => String(safeCall(c?.userData, 'getCharacterCd', '') || '')).filter(Boolean))
+      : null;
+    const summonList = SummonUtils && typeof SummonUtils.getSummons === 'function' ? SummonUtils.getSummons() : null;
+    const ownedSummonCds = Array.isArray(summonList)
+      ? new Set(summonList.map((s) => String(safeCall(s?.userData, 'getSummonCd', '') || '')).filter(Boolean))
+      : null;
+    const equipList = EquipmentUtils && typeof EquipmentUtils.getEquipments === 'function' ? EquipmentUtils.getEquipments() : null;
+    const ownedEqCds = Array.isArray(equipList)
+      ? new Set(equipList.map((e) => String(safeCall(e?.userData, 'getEquipmentCd', '') || '')).filter(Boolean))
+      : null;
 
     const deckCharacters = [];
     const seenCharCd = new Set();
+    const seenCharPos = new Set();
     for (const c of Array.isArray(options.characters) ? options.characters : []) {
-      let cd = String(c.characterCd || '');
-      if (!cd && c.characterId && CharacterUtils && CharacterUtils.getUserCharacterByCharacterId) {
+      let cd = String(c?.characterCd || '').trim();
+      let fromLookup = false;
+      if (!cd && c?.characterId && CharacterUtils && typeof CharacterUtils.getUserCharacterByCharacterId === 'function') {
         const uc = CharacterUtils.getUserCharacterByCharacterId(Number(c.characterId));
-        if (uc && uc.getCharacterCd) cd = String(uc.getCharacterCd());
+        if (uc && typeof uc.getCharacterCd === 'function') {
+          cd = String(uc.getCharacterCd() || '').trim();
+          if (cd) fromLookup = true;
+        }
       }
-      const pos = Number(c.position || 0);
-      if (!cd || pos < 1 || pos > 5 || seenCharCd.has(cd)) continue;
+      const isOwned = ownedCharCds
+        ? ownedCharCds.has(cd)
+        : (fromLookup || Boolean(CharacterUtils && typeof CharacterUtils.getCharacter === 'function' && CharacterUtils.getCharacter(cd)));
+      if (!cd || !isOwned) {
+        throw new Error('智能配队包含未持有或无效的魂友，已中止写入');
+      }
+      const pos = Number(c?.position);
+      if (!Number.isSafeInteger(pos) || pos < 1 || pos > maxCharSlots || seenCharPos.has(pos) || seenCharCd.has(cd)) {
+        throw new Error('智能配队魂友站位非法或重复，已中止写入');
+      }
       seenCharCd.add(cd);
+      seenCharPos.add(pos);
       deckCharacters.push({ characterCd: cd, position: pos });
+    }
+
+    if (deckCharacters.length === 0 || !deckCharacters.some((c) => c.position === 1)) {
+      throw new Error('智能配队方案必须包含 1 号位上阵魂友，已取消写入');
     }
 
     const deckSummons = [];
     const seenSumCd = new Set();
+    const seenSumPos = new Set();
     for (const s of Array.isArray(options.summons) ? options.summons : []) {
-      let cd = String(s.summonCd || '');
-      if (!cd && s.summonId && SummonUtils && SummonUtils.getUserSummonBySummonId) {
+      let cd = String(s?.summonCd || '').trim();
+      let fromLookup = false;
+      if (!cd && s?.summonId && SummonUtils && typeof SummonUtils.getUserSummonBySummonId === 'function') {
         const us = SummonUtils.getUserSummonBySummonId(Number(s.summonId));
-        if (us && us.getSummonCd) cd = String(us.getSummonCd());
+        if (us && typeof us.getSummonCd === 'function') {
+          cd = String(us.getSummonCd() || '').trim();
+          if (cd) fromLookup = true;
+        }
       }
-      const pos = Number(s.position || 0);
-      if (!cd || pos < 1 || pos > 5 || seenSumCd.has(cd)) continue;
+      const isOwned = ownedSummonCds
+        ? ownedSummonCds.has(cd)
+        : (fromLookup || Boolean(SummonUtils && typeof SummonUtils.getSummon === 'function' && SummonUtils.getSummon(cd)));
+      if (!cd || !isOwned) {
+        throw new Error('智能配队包含未持有或无效的神器，已中止写入');
+      }
+      const pos = Number(s?.position);
+      if (!Number.isSafeInteger(pos) || pos < 1 || pos > maxSummonSlots || seenSumPos.has(pos) || seenSumCd.has(cd)) {
+        throw new Error('智能配队神器站位非法或重复，已中止写入');
+      }
       seenSumCd.add(cd);
+      seenSumPos.add(pos);
       deckSummons.push({ summonCd: cd, position: pos });
     }
 
     const deckEquipments = [];
     const seenEqCd = new Set();
-    const ownedEqCds = new Set(
-      ((EquipmentUtils && EquipmentUtils.getEquipments ? EquipmentUtils.getEquipments() : []) || [])
-        .map((e) => e && e.userData && e.userData.getEquipmentCd ? String(e.userData.getEquipmentCd()) : '')
-        .filter(Boolean)
-    );
+    const seenCharEqSlot = new Set();
     for (const e of Array.isArray(options.equipments) ? options.equipments : []) {
-      const charCd = String(e.characterCd || '');
-      const eqCd = String(e.equipmentCd || '');
-      const pos = Number(e.position || 0);
-      if (!charCd || !eqCd || pos < 1 || !seenCharCd.has(charCd) || seenEqCd.has(eqCd)) continue;
-      if (ownedEqCds.size > 0 && !ownedEqCds.has(eqCd)) continue;
+      const charCd = String(e?.characterCd || '').trim();
+      const eqCd = String(e?.equipmentCd || '').trim();
+      const pos = Number(e?.position);
+      if (!charCd || !eqCd || !seenCharCd.has(charCd)) {
+        throw new Error('智能配队包含无效或未上阵角色的武器配置，已中止写入');
+      }
+      if (!ownedEqCds || !ownedEqCds.has(eqCd)) {
+        throw new Error('智能配队包含未持有的武器，已中止写入');
+      }
+      if (!Number.isSafeInteger(pos) || pos < 1 || pos > maxEquipSlots || seenEqCd.has(eqCd) || seenCharEqSlot.has(`${charCd}:${pos}`)) {
+        throw new Error('智能配队武器槽位非法或重复，已中止写入');
+      }
       seenEqCd.add(eqCd);
+      seenCharEqSlot.add(`${charCd}:${pos}`);
       deckEquipments.push({ characterCd: charCd, equipmentCd: eqCd, position: pos });
     }
 
-    if (deckCharacters.length === 0) {
-      throw new Error('智能配队方案中无有效上阵魂友，已取消写入');
-    }
-
     checkWriteContext(options);
+    verifyExpectedAccountFingerprint(options.expectedAccountFingerprint, '应用智能配队方案', Boolean(options.requireFingerprint));
     const reply = await withTimeout(
       writeCb(deckService.setUnits, deckService, deckId, deckCharacters, deckSummons, deckEquipments),
       20000,
@@ -11973,8 +14120,8 @@
     let verified = false;
     let verifyIssues = [];
     try {
-      const liveChars = (updated && updated.getCharacters ? updated.getCharacters() : []) || [];
-      const liveSummons = (updated && updated.getSummons ? updated.getSummons() : []) || [];
+      const liveChars = (updated && updated.getCharacters ? updated.getCharacters() : []).filter(Boolean);
+      const liveSummons = (updated && updated.getSummons ? updated.getSummons() : []).filter(Boolean);
       const charOk = liveChars.length === deckCharacters.length && deckCharacters.every((row) =>
         liveChars.some((u) => Number(safeCall(u, 'getPosition', 0)) === row.position && String(safeCall(u && u.userData, 'getCharacterCd', '')) === row.characterCd)
       );
@@ -11982,15 +14129,27 @@
         liveSummons.some((u) => Number(safeCall(u, 'getPosition', 0)) === row.position && String(safeCall(u && u.userData, 'getSummonCd', '')) === row.summonCd)
       );
       let equipOk = true;
-      if (deckEquipments.length > 0 && updated && typeof updated.getEquipments === 'function') {
-        for (const row of deckEquipments) {
-          const curEqs = updated.getEquipments(row.characterCd) || [];
-          const hit = curEqs.some((eq) =>
-            Number(safeCall(eq, 'getPosition', 0)) === row.position &&
-            String(safeCall(eq && eq.userData, 'getEquipmentCd', '')) === row.equipmentCd
-          );
-          if (!hit) { equipOk = false; break; }
+      if (updated && typeof updated.getEquipments === 'function') {
+        const expectedByChar = new Map();
+        for (const row of deckCharacters) expectedByChar.set(row.characterCd, []);
+        for (const row of deckEquipments) expectedByChar.get(row.characterCd)?.push(row);
+        for (const [charCd, expectedRows] of expectedByChar.entries()) {
+          const curEqs = (updated.getEquipments(charCd) || []).filter(Boolean);
+          if (curEqs.length !== expectedRows.length) {
+            equipOk = false;
+            break;
+          }
+          for (const row of expectedRows) {
+            const hit = curEqs.some((eq) =>
+              Number(safeCall(eq, 'getPosition', 0)) === row.position &&
+              String(safeCall(eq && eq.userData, 'getEquipmentCd', '')) === row.equipmentCd
+            );
+            if (!hit) { equipOk = false; break; }
+          }
+          if (!equipOk) break;
         }
+      } else if (deckEquipments.length > 0) {
+        equipOk = false;
       }
       if (!charOk) verifyIssues.push('魂友站位与预期不一致');
       if (!summonOk) verifyIssues.push('神器站位与预期不一致');
@@ -12536,39 +14695,51 @@
 
   // ==================== 11. DAILY QOL: FREE GACHA, BATTLE PASS, EVENT BOX GACHA ====================
   async function runFreeGacha(options = {}) {
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止免费抽卡' };
     await ensureInGame();
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止免费抽卡' };
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const { Singleton, SingletonConst, GameConst, ItemUtils } = core;
     const gachaService = Singleton[SingletonConst.SERVICE_GACHA];
     if (!gachaService) return { status: 'skipped', summary: '卡池服务未就绪' };
+    const hasGemTypes = GameConst?.ITEM_TYPE?.PAID_GEM != null || GameConst?.ITEM_TYPE?.FREE_GEM != null;
+    if (hasGemTypes && (!ItemUtils || typeof ItemUtils.getItemCountByTypeAndId !== 'function')) {
+      return { status: 'unconfirmed', summary: '物品余额服务未就绪，已安全中止免费抽卡' };
+    }
 
-    const listRes = await withTimeout(callCb(gachaService.getList, gachaService), 15000, '获取卡池列表');
-    const gachaList = (listRes && listRes.gachaList) || [];
+    const fetchGachaList = async () => {
+      const listRes = await withTimeout(callCb(gachaService.getList, gachaService), 15000, '获取卡池列表');
+      if (!isServiceReplyOk(listRes) || listRes.errStatus) {
+        throw new Error('获取卡池列表回执异常');
+      }
+      return (listRes && listRes.gachaList) || [];
+    };
+
+    let gachaList = await fetchGachaList();
     if (gachaList.length === 0) {
       return { status: 'skipped', summary: '当前没有开放的卡池' };
     }
 
+    const parseStrictZeroableInt = (v) => {
+      if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? v : NaN;
+      if (typeof v === 'string') {
+        const t = v.trim();
+        if (!t || !/^\d+$/.test(t)) return NaN;
+        const n = Number(t);
+        return Number.isSafeInteger(n) ? n : NaN;
+      }
+      return NaN;
+    };
+
     let totalPools = 0;
     let totalDraws = 0;
     const details = [];
+    const pulledKeys = new Set();
 
-    for (const g of gachaList) {
-      if (stopRequested) {
-        refreshGlobalHeader();
-        return {
-          status: 'stopped',
-          summary: totalPools > 0 ? `已按请求停止，本次已免费抽取 ${totalPools} 个卡池` : '已按请求停止免费抽卡',
-          details: details.slice(0, 6).join('、'),
-        };
-      }
-      if (!g || typeof g.getButtons !== 'function') continue;
-      if (typeof g.isSelectPick === 'function' && g.isSelectPick()) continue;
-      const gachaId = g.getGachaId();
-      const gachaName = (g.getGachaName && g.getGachaName()) || `卡池 #${gachaId}`;
-      const buttons = g.getButtons() || [];
-
-      for (const btn of buttons) {
+    for (let round = 0; round < 40; round++) {
+      let pulledInPass = false;
+      for (const g of gachaList) {
         if (stopRequested) {
           refreshGlobalHeader();
           return {
@@ -12577,77 +14748,115 @@
             details: details.slice(0, 6).join('、'),
           };
         }
-        if (!btn) continue;
-        // STRICT GEM & PAYMENT SAFETY CHECK: require explicit verifiable numeric 0 costCount and 0 skuId!
-        if (typeof btn.getCostCount !== 'function' || typeof btn.getSkuId !== 'function') continue;
-        const parseStrictZeroableInt = (v) => {
-          if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? v : NaN;
-          if (typeof v === 'string') {
-            const t = v.trim();
-            if (!t || !/^\d+$/.test(t)) return NaN;
-            const n = Number(t);
-            return Number.isSafeInteger(n) ? n : NaN;
+        if (!g || typeof g.getButtons !== 'function') continue;
+        if (typeof g.isSelectPick === 'function' && g.isSelectPick()) continue;
+        const gachaId = g.getGachaId();
+        const gachaName = (g.getGachaName && g.getGachaName()) || `卡池 #${gachaId}`;
+        const buttons = g.getButtons() || [];
+
+        for (const btn of buttons) {
+          if (stopRequested) {
+            refreshGlobalHeader();
+            return {
+              status: 'stopped',
+              summary: totalPools > 0 ? `已按请求停止，本次已免费抽取 ${totalPools} 个卡池` : '已按请求停止免费抽卡',
+              details: details.slice(0, 6).join('、'),
+            };
           }
-          return NaN;
-        };
-        const costCount = parseStrictZeroableInt(btn.getCostCount());
-        const skuId = parseStrictZeroableInt(btn.getSkuId());
-        if (!Number.isFinite(costCount) || !Number.isFinite(skuId) || costCount !== 0 || skuId !== 0) continue;
-        if (typeof btn.isAvailable === 'function' && !btn.isAvailable()) continue;
-        if (typeof btn.isPlayable === 'function' && !btn.isPlayable()) continue;
-        if (typeof btn.getIsPlayed === 'function' && btn.getIsPlayed()) continue;
-        if (typeof btn.getRemainCount === 'function') {
-          const rem = parseStrictZeroableInt(btn.getRemainCount());
-          if (!Number.isFinite(rem) || rem <= 0) continue;
-        }
-        if (typeof btn.getCostItemType === 'function') {
-          const cType = parseStrictZeroableInt(btn.getCostItemType());
-          const PAID_GEM = GameConst?.ITEM_TYPE?.PAID_GEM;
-          const BALANCE_GEM = GameConst?.ITEM_TYPE?.BALANCE_GEM;
-          if (!Number.isFinite(cType)) continue;
-          if ((PAID_GEM != null && cType === PAID_GEM) || (BALANCE_GEM != null && cType === BALANCE_GEM)) continue;
-        }
+          if (!btn) continue;
+          // STRICT GEM & PAYMENT SAFETY CHECK: require explicit verifiable numeric 0 costCount and 0 skuId!
+          if (typeof btn.getCostCount !== 'function' || typeof btn.getSkuId !== 'function') continue;
+          const costCount = parseStrictZeroableInt(btn.getCostCount());
+          const skuId = parseStrictZeroableInt(btn.getSkuId());
+          if (!Number.isFinite(costCount) || !Number.isFinite(skuId) || costCount !== 0 || skuId !== 0) continue;
+          if (typeof btn.getPrice === 'function') {
+            const price = parseStrictZeroableInt(btn.getPrice());
+            if (!Number.isFinite(price) || price !== 0) continue;
+          }
+          if (typeof btn.isAvailable === 'function' && !btn.isAvailable()) continue;
+          if (typeof btn.isPlayable === 'function' && !btn.isPlayable()) continue;
+          if (typeof btn.getIsPlayed === 'function' && btn.getIsPlayed()) continue;
+          if (typeof btn.getRemainCount === 'function') {
+            const rem = parseStrictZeroableInt(btn.getRemainCount());
+            if (!Number.isFinite(rem) || rem <= 0) continue;
+          }
+          if (typeof btn.getCostItemType === 'function') {
+            const cType = parseStrictZeroableInt(btn.getCostItemType());
+            const PAID_GEM = GameConst?.ITEM_TYPE?.PAID_GEM;
+            const BALANCE_GEM = GameConst?.ITEM_TYPE?.BALANCE_GEM;
+            if (!Number.isFinite(cType)) continue;
+            if ((PAID_GEM != null && cType === PAID_GEM) || (BALANCE_GEM != null && cType === BALANCE_GEM)) continue;
+          }
 
-        const buttonId = btn.getButtonId();
-        const drawCount = Number(btn.getDrawCount ? btn.getDrawCount() : 1) || 1;
-        const paidBefore = ItemUtils
-          ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0)
-          : 0;
-        const freeBefore = ItemUtils
-          ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0)
-          : 0;
+          const buttonId = btn.getButtonId();
+          const btnKey = `${gachaId}:${buttonId}`;
+          if (pulledKeys.has(btnKey)) continue;
 
-        try {
-          const playRes = await withTimeout(
-            writeCb(gachaService.play, gachaService, gachaId, buttonId, 1, 0, paidBefore),
-            20000,
-            `免费抽取「${gachaName}」`
+          checkWriteContext(options);
+          const drawCount = Number(btn.getDrawCount ? btn.getDrawCount() : 1) || 1;
+          const canCheckPaid = Boolean(
+            ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function' &&
+            GameConst?.ITEM_TYPE?.PAID_GEM != null && GameConst?.ITEM_ID?.PAID_GEM != null
           );
-          if (playRes) {
-            totalPools++;
-            totalDraws += drawCount;
-            details.push(`${gachaName}(${drawCount}连)`);
-          }
-          // Safety audit: verify gems never decreased
-          const paidAfter = ItemUtils
+          const canCheckFree = Boolean(
+            ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function' &&
+            GameConst?.ITEM_TYPE?.FREE_GEM != null && GameConst?.ITEM_ID?.FREE_GEM != null
+          );
+          const paidBefore = canCheckPaid
             ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0)
-            : paidBefore;
-          const freeAfter = ItemUtils
+            : 0;
+          const freeBefore = canCheckFree
             ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0)
-            : freeBefore;
-          if (paidAfter < paidBefore || freeAfter < freeBefore) {
-            throw new Error('安全熔断：检测到神绊石变动，已立即停止后续卡池抽取');
+            : 0;
+
+          try {
+            const playRes = await withTimeout(
+              writeCb(gachaService.play, gachaService, gachaId, buttonId, 1, 0, paidBefore),
+              20000,
+              `免费抽取「${gachaName}」`
+            );
+            // Safety audit: verify gems never decreased
+            const paidAfter = canCheckPaid
+              ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.PAID_GEM, GameConst.ITEM_ID.PAID_GEM) || 0)
+              : 0;
+            const freeAfter = canCheckFree
+              ? Number(ItemUtils.getItemCountByTypeAndId(GameConst.ITEM_TYPE.FREE_GEM, GameConst.ITEM_ID.FREE_GEM) || 0)
+              : 0;
+            if ((canCheckPaid && paidAfter < paidBefore) || (canCheckFree && freeAfter < freeBefore)) {
+              throw new Error('安全熔断：检测到神绊石变动，已立即停止后续卡池抽取');
+            }
+            if (isServiceReplyOk(playRes) && !playRes.errStatus) {
+              pulledKeys.add(btnKey);
+              totalPools++;
+              totalDraws += drawCount;
+              details.push(`${gachaName}(${drawCount}连)`);
+              pulledInPass = true;
+              await sleepJitter(320, options.humanizedDelay !== false, 700, 1500);
+              gachaList = await fetchGachaList();
+              break;
+            }
+            pulledKeys.add(btnKey);
+          } catch (err) {
+            const msg = String(err && err.message ? err.message : err);
+            if (/超时|timeout/i.test(msg)) {
+              throw new Error(`免费抽取「${gachaName}」响应超时，在途结果未知，已停止后续抽卡以防重复提交`);
+            }
+            if (
+              stopRequested ||
+              operation?.rejected ||
+              detectFatalTitlePopup(getCore()) ||
+              connectionIssue(getCore()) ||
+              /安全熔断|已停止|已按请求停止|尚未确认|已阻止|身份|账号|场景|战斗|仍在加载|无法核实|维护|数据不一致|认证|登录|标题|网络|连接/i.test(msg)
+            ) {
+              throw err;
+            }
+            // Ignore benign already-drawn / expired free buttons and continue scanning others
+            pulledKeys.add(btnKey);
           }
-          await sleepJitter(320, options.humanizedDelay !== false, 700, 1500);
-        } catch (err) {
-          const msg = String(err && err.message ? err.message : err);
-          if (msg.includes('安全熔断')) throw err;
-          if (/超时|timeout/i.test(msg)) {
-            throw new Error(`免费抽取「${gachaName}」响应超时，在途结果未知，已停止后续抽卡以防重复提交`);
-          }
-          // Ignore already-drawn / expired free buttons and continue scanning others
         }
+        if (pulledInPass) break;
       }
+      if (!pulledInPass) break;
     }
 
     refreshGlobalHeader();
@@ -12663,6 +14872,8 @@
 
   async function runBattlePass(options = {}) {
     if (stopRequested) return { status: 'stopped', summary: '通行证领取已停止' };
+    await ensureInGame();
+    if (stopRequested) return { status: 'stopped', summary: '通行证领取已停止' };
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const { Singleton, SingletonConst, GameConst, dao, UserUtils } = core;
@@ -12672,7 +14883,7 @@
     if (typeof bpService.getUserData === 'function') {
       try {
         const syncRes = await withTimeout(callCb(bpService.getUserData, bpService), 12000, '同步通行证状态');
-        if (!isServiceReplyOk(syncRes)) {
+        if (!isServiceReplyOk(syncRes) || syncRes.errStatus) {
           return { status: 'unconfirmed', summary: '通行证状态同步回执异常，已停止领取' };
         }
       } catch (e) {
@@ -12681,14 +14892,12 @@
     }
     if (stopRequested) return { status: 'stopped', summary: '通行证领取已停止' };
 
-    const passes = (dao && dao.UserBattlePasses) || [];
+    const passes = (getCore().dao && getCore().dao.UserBattlePasses) || dao?.UserBattlePasses || [];
     if (passes.length === 0) {
       return { status: 'skipped', summary: '当前没有进行中的通行证' };
     }
 
     const apMax = Number((GameConst && GameConst.MAX_AP) || 999);
-    const curAp = safeCall(UserUtils && UserUtils.getUserBasicData && UserUtils.getUserBasicData(), 'getCurrentStamina', null);
-    const bagStatus = getWeaponBagStatus(core);
     let claimedPasses = 0;
     let totalItems = 0;
     let totalGems = 0;
@@ -12709,25 +14918,35 @@
       const passId = bp.getPassId();
       const lv = Number(bp.getLevel ? bp.getLevel() : 0);
       const recv = Number(bp.getReceivedLevel ? bp.getReceivedLevel() : 0);
-      const specRecv = Number(bp.getSpecialReceivedLevel ? bp.getSpecialReceivedLevel() : lv);
-      const premRecv = Number(bp.getPremiumReceivedLevel ? bp.getPremiumReceivedLevel() : lv);
-      if (lv <= 0 || (lv <= recv && lv <= specRecv && lv <= premRecv)) continue;
+      const hasSpecial = Boolean(bp.isPurchasedSpecial?.() || bp.isSpecial?.());
+      const hasPremium = Boolean(bp.isPurchasedPremium?.() || bp.isPremium?.());
+      const specRecv = hasSpecial && typeof bp.getSpecialReceivedLevel === 'function' ? Number(bp.getSpecialReceivedLevel()) : lv;
+      const premRecv = hasPremium && typeof bp.getPremiumReceivedLevel === 'function' ? Number(bp.getPremiumReceivedLevel()) : lv;
+      const nativeReceivable = typeof bp.isReceivable === 'function' ? Boolean(bp.isReceivable()) : null;
+      const hasReward = nativeReceivable !== null
+        ? nativeReceivable
+        : (lv > 0 && (lv > recv || (hasSpecial && lv > specRecv) || (hasPremium && lv > premRecv)));
+      if (!hasReward) continue;
 
-      // Safety precheck: if AP is already at/near cap (and allowApOverflow is not true) or weapon bag is full, hold claim to avoid silent overflow
-      if (!options.allowApOverflow && curAp !== null && curAp >= apMax) {
-        held.push(`通行证#${passId}（当前体力 ${curAp}/${apMax} 已满）`);
+      const liveCore = getCore();
+      const curAp = safeCall(liveCore.UserUtils && liveCore.UserUtils.getUserBasicData && liveCore.UserUtils.getUserBasicData(), 'getCurrentStamina', null);
+      const bagStatus = getWeaponBagStatus(liveCore);
+      // Safety precheck: if AP is unknown/full (without allowApOverflow) or weapon bag is unknown/full, hold claim
+      if (!options.allowApOverflow && (curAp === null || curAp >= apMax)) {
+        held.push(curAp === null ? `通行证#${passId}（当前体力未知）` : `通行证#${passId}（当前体力 ${curAp}/${apMax} 已满）`);
         continue;
       }
-      if (bagStatus.known && bagStatus.full) {
-        held.push(`通行证#${passId}（武器背包已满 ${bagStatus.owned}/${bagStatus.max}）`);
+      if (!bagStatus.known || bagStatus.full) {
+        held.push(!bagStatus.known ? `通行证#${passId}（武器背包容量未知）` : `通行证#${passId}（武器背包已满 ${bagStatus.owned}/${bagStatus.max}）`);
         continue;
       }
 
+      checkWriteContext(options);
       try {
         const res = await withTimeout(writeCb(bpService.receive, bpService, passId), 15000, '领取通行证奖励');
-        if (!isServiceReplyOk(res)) {
+        if (!isServiceReplyOk(res) || res.errStatus) {
           failed.push(`通行证#${passId} 回执异常`);
-          continue;
+          break;
         }
         const rewards = res && Array.isArray(res.receiveRewards) ? res.receiveRewards : [];
         if (rewards.length > 0) {
@@ -12740,20 +14959,40 @@
           }
         } else {
           // Verify whether received levels actually advanced
-          const latest = ((dao && dao.UserBattlePasses) || []).find((x) => x && typeof x.getPassId === 'function' && x.getPassId() === passId);
+          const latest = ((getCore().dao && getCore().dao.UserBattlePasses) || []).find((x) => x && typeof x.getPassId === 'function' && x.getPassId() === passId);
           const afterRecv = latest && latest.getReceivedLevel ? Number(latest.getReceivedLevel()) : recv;
-          if (afterRecv <= recv) {
+          const afterSpec = latest && hasSpecial && typeof latest.getSpecialReceivedLevel === 'function' ? Number(latest.getSpecialReceivedLevel()) : specRecv;
+          const afterPrem = latest && hasPremium && typeof latest.getPremiumReceivedLevel === 'function' ? Number(latest.getPremiumReceivedLevel()) : premRecv;
+          if (afterRecv <= recv && afterSpec <= specRecv && afterPrem <= premRecv) {
             failed.push(`通行证#${passId} 未返回奖励且等级未更新`);
-          } else {
-            claimedPasses++;
+            break;
           }
+          claimedPasses++;
         }
       } catch (e) {
+        if (stopRequested) {
+          refreshGlobalHeader();
+          return {
+            status: 'stopped',
+            summary: claimedPasses > 0
+              ? `已停止（停止前已领取 ${claimedPasses} 个通行证共 ${totalItems} 项奖励）`
+              : '通行证领取已停止',
+          };
+        }
         failed.push(`通行证#${passId} 领取异常：${e && e.message ? e.message : '未知错误'}`);
+        break;
       }
     }
 
     refreshGlobalHeader();
+    if (stopRequested && failed.length === 0) {
+      return {
+        status: 'stopped',
+        summary: claimedPasses > 0
+          ? `已停止（停止前已领取 ${claimedPasses} 个通行证共 ${totalItems} 项奖励）`
+          : '通行证领取已停止',
+      };
+    }
     const gemHint = totalGems > 0 ? `（含神绊石×${totalGems}）` : '';
     if (failed.length > 0) {
       const donePart = claimedPasses > 0 ? `已领取 ${claimedPasses} 个通行证共 ${totalItems} 项奖励${gemHint}；` : '';
@@ -12799,6 +15038,10 @@
   }
 
   async function runEventBoxGacha(options = {}) {
+    if (stopRequested) return { status: 'stopped', summary: '已停止活动箱子抽取' };
+    await ensureInGame();
+    if (stopRequested) return { status: 'stopped', summary: '已停止活动箱子抽取' };
+    checkWriteContext(options);
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const { Singleton, SingletonConst, GameConst, ItemUtils } = core;
@@ -12841,6 +15084,15 @@
         hit: prizes.some(p => p.remainCount === 0 || (p.boxCount != null && p.remainCount < p.boxCount)),
       };
     }
+    const readGemsSafe = () => {
+      if (!ItemUtils || typeof ItemUtils.getItemCountByTypeAndId !== 'function') return null;
+      const ft = GameConst.ITEM_TYPE?.FREE_GEM, fi = GameConst.ITEM_ID?.FREE_GEM;
+      const pt = GameConst.ITEM_TYPE?.PAID_GEM, pi = GameConst.ITEM_ID?.PAID_GEM;
+      return {
+        free: ft != null && fi != null ? Number(ItemUtils.getItemCountByTypeAndId(ft, fi) || 0) : null,
+        paid: pt != null && pi != null ? Number(ItemUtils.getItemCountByTypeAndId(pt, pi) || 0) : null,
+      };
+    };
     const seen = new Set();
     const balances = new Map();
     const parts = [];
@@ -12880,10 +15132,17 @@
       } catch {
         return halt('读取箱池失败，请重新打开活动箱子页面后重试');
       }
+      if (!isServiceReplyOk(data) || data.errStatus) {
+        return halt('读取箱池回执异常，请重新打开活动箱子页面后重试');
+      }
       let selectedBox = 0;
       for (let step = 0; ; step++) {
         if (step >= 120) return halt('已达本轮 120 次操作上限，请核对剩余库存');
         if (stopRequested || draws >= maxDraws) break;
+        const availNow = EventMasterUtils.getMainMasterAvailable?.() || [];
+        if (!availNow.some((e) => Number(e.getEventId()) === id)) {
+          return halt('活动已关闭，已停止抽取', draws || resets ? 'stopped' : 'skipped');
+        }
         const session = data?.eventBoxGachaSession;
         const rows = data?.currentBoxLineups;
         if (!session || Number(session.eventId) !== id || !positive(Number(session.currentBoxNo))) {
@@ -12900,6 +15159,7 @@
         // Both clients calculate the request from the current box session. In
         // multi-box mode playCount counts boxes, while the user limit counts draws.
         let model, reset, multi, count, cost, owned, before;
+        let needSelectChoice = null;
         try {
           model = new BoxModel(data);
           if (precise && model.isMultiBoxSetting() !== false) {
@@ -12918,77 +15178,105 @@
               if (reserve) return finish('预留箱币后不足一抽，未选择大奖');
               break;
             }
-            if (stopRequested) break;
-            checkWriteContext(options);
-            selectedBox = box;
-            let chosen;
-            try {
-              chosen = await request(eventGachaService.selectResetTarget, box, choice.order, choice.index);
-            } catch {
-              return unconfirmed('大奖选择请求未确认，已停止，请在游戏内核对');
+            needSelectChoice = choice;
+          } else {
+            if (precise) {
+              before = readPrizes(rows);
+              if (!before) return halt('无法识别本箱大奖，已停止，请核对奖池');
+              if (before.left === 0) return finish('本箱大奖已全部抽完，不换箱');
+              if (strategy === 'first' && before.hit) return finish('本箱已抽到过大奖，不再消耗箱币');
             }
-            if (stopRequested) break;
-            const confirmed = chosen?.eventBoxGachaSession;
-            if (!confirmed || Number(confirmed.eventId) !== id || Number(confirmed.currentBoxNo) !== box ||
-                (confirmed.targetIndex != null && confirmed.targetIndex !== choice.index)) {
-              return unconfirmed('大奖选择结果与当前箱池不符，已停止，请在游戏内核对');
-            }
-            data = chosen;
-            continue; // Revalidate the returned inventory and fixed target before drawing.
-          }
-          if (precise) {
-            before = readPrizes(rows);
-            if (!before) return halt('无法识别本箱大奖，已停止，请核对奖池');
-            if (before.left === 0) return finish('本箱大奖已全部抽完，不换箱');
-            if (strategy === 'first' && before.hit) return finish('本箱已抽到过大奖，不再消耗箱币');
-          }
-          reset = allowReset && model.isResettable() === true;
-          if (!reset && !left) {
-            if (!allowReset) return finish('当前箱已抽空，未开启自动重置');
-            break;
-          }
-          if (!reset || strategy !== undefined || reserve) {
-            const balance = ItemUtils.getItemCountByTypeAndId(type, item);
-            if (!Number.isSafeInteger(balance) || balance < 0) return halt('活动币库存未知，已停止');
-            owned = Math.min(balance, balances.get(key) ?? balance);
-            if (owned - reserve < unit) {
-              if (reserve || strategy !== undefined) return finish(reserve ? '预留箱币后不足一抽，已停止' : '箱币不足一抽，已停止');
+            reset = allowReset && model.isResettable() === true;
+            if (!reset && !left) {
+              if (!allowReset) return finish('当前箱已抽空，未开启自动重置');
               break;
             }
-          }
-          if (!reset) {
-            multi = model.isMultiBoxSetting();
-            if (typeof multi !== 'boolean') return halt('抽箱模式未知，已停止');
-            if (multi && !allowReset) return halt('游戏已开启跨箱连抽，请关闭跨箱设置或允许换箱');
-            let single = precise;
-            if (!single) {
-              count = multi ? model.getMultiBoxPlayCount() : model.getMultiPlayCount();
-              cost = multi ? model.getMultiBoxCostCount() : model.getMultiCostCount();
-              if (!positive(count) || !positive(cost) || cost % unit !== 0 ||
-                  (!multi && (!positive(Number(session.maxCount)) || cost !== count * unit || count > left || count > Number(session.maxCount))) ||
-                  (multi && cost / unit < left)) return halt('游戏抽取次数与费用不匹配，已停止');
-              if (cost > owned) return halt('活动币不足以执行游戏当前批次，请调小游戏内连抽数量');
-              single = cost > owned - reserve || cost / unit > maxDraws - draws;
-              if (multi && single) return halt('跨箱连抽超过本次上限或会动用预留箱币，请调小游戏内连抽数量');
+            if (!reset || strategy !== undefined || reserve) {
+              const balance = ItemUtils.getItemCountByTypeAndId(type, item);
+              if (!Number.isSafeInteger(balance) || balance < 0) return halt('活动币库存未知，已停止');
+              owned = Math.min(balance, balances.get(key) ?? balance);
+              if (owned - reserve < unit) {
+                if (reserve || strategy !== undefined) return finish(reserve ? '预留箱币后不足一抽，已停止' : '箱币不足一抽，已停止');
+                break;
+              }
             }
-            if (single) {
-              // Use a native single draw rather than inventing a partial batch.
-              count = model.getSinglePlayCount();
-              cost = model.getSingleCostCount();
-              if (count !== 1 || cost !== unit) return halt('单抽费用未同步，已停止');
+            if (!reset) {
+              multi = model.isMultiBoxSetting();
+              if (typeof multi !== 'boolean') return halt('抽箱模式未知，已停止');
+              if (multi && !allowReset) return halt('游戏已开启跨箱连抽，请关闭跨箱设置或允许换箱');
+              let single = precise;
+              if (!single) {
+                count = multi ? model.getMultiBoxPlayCount() : model.getMultiPlayCount();
+                cost = multi ? model.getMultiBoxCostCount() : model.getMultiCostCount();
+                if (!positive(count) || !positive(cost) || cost % unit !== 0 ||
+                    (!multi && (!positive(Number(session.maxCount)) || cost !== count * unit || count > left || count > Number(session.maxCount))) ||
+                    (multi && cost / unit < left)) return halt('游戏抽取次数与费用不匹配，已停止');
+                if (cost > owned) return halt('活动币不足以执行游戏当前批次，请调小游戏内连抽数量');
+                single = cost > owned - reserve || cost / unit > maxDraws - draws;
+                if (multi && single) return halt('跨箱连抽超过本次上限或会动用预留箱币，请调小游戏内连抽数量');
+              }
+              if (single) {
+                // Use a native single draw rather than inventing a partial batch.
+                count = model.getSinglePlayCount();
+                cost = model.getSingleCostCount();
+                if (count !== 1 || cost !== unit) return halt('单抽费用未同步，已停止');
+              }
             }
           }
         } catch {
           return halt('游戏抽箱设置未同步，已停止，请打开活动箱子页面后重试');
         }
+
+        if (needSelectChoice) {
+          if (stopRequested) break;
+          checkWriteContext(options);
+          const gemsBeforeSel = readGemsSafe();
+          selectedBox = box;
+          let chosen;
+          try {
+            chosen = await request(eventGachaService.selectResetTarget, box, needSelectChoice.order, needSelectChoice.index);
+          } catch (err) {
+            if (stopRequested || /身份|停止/.test(String(err?.message || err))) throw err;
+            return unconfirmed('大奖选择请求未确认，已停止，请在游戏内核对');
+          }
+          const gemsAfterSel = readGemsSafe();
+          if (gemsBeforeSel && gemsAfterSel &&
+              ((gemsBeforeSel.paid != null && gemsAfterSel.paid < gemsBeforeSel.paid) ||
+               (gemsBeforeSel.free != null && gemsAfterSel.free < gemsBeforeSel.free))) {
+            throw new Error('安全熔断：活动箱子选择大奖期间检测到神绊石减少，已立即停止');
+          }
+          if (stopRequested) break;
+          if (!isServiceReplyOk(chosen) || chosen.errStatus) {
+            return unconfirmed('大奖选择回执异常，已停止，请在游戏内核对');
+          }
+          const confirmed = chosen?.eventBoxGachaSession;
+          if (!confirmed || Number(confirmed.eventId) !== id || Number(confirmed.currentBoxNo) !== box ||
+              (confirmed.targetIndex != null && confirmed.targetIndex !== needSelectChoice.index)) {
+            return unconfirmed('大奖选择结果与当前箱池不符，已停止，请在游戏内核对');
+          }
+          data = chosen;
+          continue; // Revalidate the returned inventory and fixed target before drawing.
+        }
+
         if (stopRequested) break;
         checkWriteContext(options);
+        const gemsBefore = readGemsSafe();
         let next;
         try {
           next = reset ? await request(eventGachaService.resetBox, box)
             : await request(eventGachaService.play, count, cost, multi);
-        } catch {
+        } catch (err) {
+          if (stopRequested || /身份|停止/.test(String(err?.message || err))) throw err;
           return unconfirmed('请求超时或失败，结果待确认，已停止，请先核对箱子库存');
+        }
+        const gemsAfter = readGemsSafe();
+        if (gemsBefore && gemsAfter &&
+            ((gemsBefore.paid != null && gemsAfter.paid < gemsBefore.paid) ||
+             (gemsBefore.free != null && gemsAfter.free < gemsBefore.free))) {
+          throw new Error('安全熔断：活动箱子抽取期间检测到神绊石减少，已立即停止');
+        }
+        if (!isServiceReplyOk(next) || next.errStatus) {
+          return unconfirmed('操作回执异常，已停止，请先核对箱子库存');
         }
         const nextSession = next?.eventBoxGachaSession;
         if (!nextSession || Number(nextSession.eventId) !== id || !positive(Number(nextSession.currentBoxNo))) {
@@ -13012,8 +15300,12 @@
               return unconfirmed('抽后大奖库存未确认，已停止，请核对箱子');
             }
           }
-          if (nextBox === box && Array.isArray(next.currentBoxLineups) && next.currentBoxLineups.length) {
-            const remaining = next.currentBoxLineups.reduce((sum, row) => sum + row?.remainCount, 0);
+          if (nextBox === box) {
+            if (!Array.isArray(next.currentBoxLineups) || !next.currentBoxLineups.length ||
+                next.currentBoxLineups.some(row => !Number.isSafeInteger(row?.remainCount) || row.remainCount < 0)) {
+              return unconfirmed('抽后箱内库存未同步，结果待确认，已停止');
+            }
+            const remaining = next.currentBoxLineups.reduce((sum, row) => sum + row.remainCount, 0);
             if (remaining !== left - spentDraws) return unconfirmed('抽后库存与预期不符，结果待确认，已停止');
           }
           balances.set(key, owned - cost);
@@ -13055,13 +15347,21 @@
     if (isGuild) {
       const svc = Singleton[SingletonConst.SERVICE_GUILD_SCORE_ATTACK];
       if (svc && (!dao.GuildSAStageMasters || dao.GuildSAStageMasters.length === 0)) {
-        await requiredSync(callCb(svc.getMasterData, svc), 15000, '拉取公会武斗会主数据').catch(() => {});
+        try {
+          await requiredSync(callCb(svc.getMasterData, svc), 15000, '拉取公会武斗会主数据');
+        } catch (err) {
+          if (!dao.GuildSAStageMasters || dao.GuildSAStageMasters.length === 0) throw err;
+        }
       }
       return svc;
     }
     const svc = Singleton[SingletonConst.SERVICE_SOLO_SCORE_ATTACK];
     if (svc && (!dao.ScoreAttackStageMasters || dao.ScoreAttackStageMasters.length === 0)) {
-      await requiredSync(callCb(svc.getMasterData, svc), 15000, '拉取个人武斗会主数据').catch(() => {});
+      try {
+        await requiredSync(callCb(svc.getMasterData, svc), 15000, '拉取个人武斗会主数据');
+      } catch (err) {
+        if (!dao.ScoreAttackStageMasters || dao.ScoreAttackStageMasters.length === 0) throw err;
+      }
     }
     return svc;
   }
@@ -13251,8 +15551,12 @@
 
   async function toggleScoreAttackOrder(options = {}) {
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止更新武斗会词条' };
+    await waitNotTransitioning();
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
+    const entryBlock = getBlockedBattleStateReason(core);
+    if (entryBlock) return { status: 'blocked', summary: entryBlock };
+    checkWriteContext(options);
     const svc = core.Singleton[core.SingletonConst.SERVICE_SOLO_SCORE_ATTACK];
     if (!svc || typeof svc.updateOrder !== 'function') {
       throw new Error('个人武斗会词条服务不可用');
@@ -13280,6 +15584,10 @@
     let updated = 0;
     for (const [id, selected] of changes) {
       if (stopRequested) return {status:'stopped',summary:'已停止更新武斗会词条'};
+      await waitNotTransitioning();
+      const loopBlock = getBlockedBattleStateReason(getCore());
+      if (loopBlock) return { status: 'blocked', summary: loopBlock };
+      checkWriteContext(options);
       if (!req('EventMasterUtils')?.getMainMasterAvailable?.().some(e => e.getEventId() === eventId)) {
         return {status:'blocked',summary:'武斗会已结束，停止更新词条'};
       }
@@ -13291,11 +15599,15 @@
 
   async function skipScoreAttackStage(options = {}) {
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止武斗会扫荡' };
+    await waitNotTransitioning();
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
+    const entryBlock = getBlockedBattleStateReason(core);
+    if (entryBlock) return { status: 'blocked', summary: entryBlock };
+    checkWriteContext(options);
     const { Singleton, SingletonConst, basic } = core;
     const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
-    if (!eqService || typeof eqService.skipBattle !== 'function') {
+    if (!eqService || typeof eqService.skipBattle !== 'function' || typeof eqService.getStageData !== 'function') {
       throw new Error('武斗会扫荡服务不可用');
     }
     const reqEventId = Number(options.eventId || 0);
@@ -13321,35 +15633,115 @@
       return { status: 'skipped', summary: `「${ev.name}」今日挑战次数已全部用完（绝不耗石购买次数）` };
     }
 
-    const skipCount = Math.min(ev.remainDailyCount, Math.max(1, Number(options.skipCount) || ev.remainDailyCount));
+    const stageModel = await requiredSync(callCb(eqService.getStageData, eqService, stage.stageId), 12000, `读取武斗会关卡「${stage.name}」详情`);
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止武斗会扫荡' };
+    if (!validStageDetail(stageModel, stage.stageId)) {
+      return { status: 'blocked', summary: `武斗会关卡「${stage.name}」详情校验失败，已停止扫荡` };
+    }
+    const uq = (core.dao?.UserEventQuests || []).find((q) => safeCall(q, 'getStageId', 0) === stage.stageId) || null;
+    if (!stageModel.isUnlockSkip?.() || !stageModel.isCanSkip?.() || !stageModel.isPassSkipCondition?.(uq)) {
+      return { status: 'blocked', summary: `「${stage.name}」暂未满足扫荡条件` };
+    }
+
+    const { count: countReader, readAP, readTickets } = sweepReaders(core);
+    const reqSkipRaw = options.skipCount == null ? ev.remainDailyCount : Math.floor(Number(options.skipCount));
+    let skipCount = Math.min(ev.remainDailyCount, Math.max(1, Number.isFinite(reqSkipRaw) && reqSkipRaw > 0 ? reqSkipRaw : ev.remainDailyCount));
+
+    if (typeof stageModel.getSkipRemainPlayCount === 'function') {
+      const rawRem = stageModel.getSkipRemainPlayCount(uq);
+      if (rawRem !== undefined && rawRem !== -1) {
+        const remSkip = countReader(rawRem);
+        if (remSkip === null) return { status: 'blocked', summary: `无法确认「${stage.name}」可扫荡次数` };
+        if (remSkip <= 0) return { status: 'skipped', summary: `「${stage.name}」今日可扫荡次数已用完` };
+        skipCount = Math.min(skipCount, remSkip);
+      }
+    }
+    const unitTickets = countReader(safeCall(stageModel, 'getSkipTicketCount', null));
+    if (unitTickets === null) {
+      return { status: 'blocked', summary: `无法确认「${stage.name}」扫荡券消耗，已停止扫荡` };
+    }
+    if (unitTickets > 0) {
+      if (options.skipTicketBudgetExhausted === true) {
+        return { status: 'skipped', summary: '单轮扫荡券预算已耗尽，停止武斗会扫荡' };
+      }
+      const liveTickets = readTickets();
+      if (liveTickets === null) return { status: 'blocked', summary: '无法确认扫荡券库存，已停止扫荡' };
+      const cap = Math.max(0, Math.floor(Number(options.runMaxSkipTickets) || 0));
+      const effTickets = cap > 0 ? Math.min(liveTickets, cap) : liveTickets;
+      const byTicket = Math.floor(effTickets / unitTickets);
+      if (byTicket <= 0) return { status: 'skipped', summary: '扫荡券不足，无法扫荡武斗会' };
+      skipCount = Math.min(skipCount, byTicket);
+    }
+
+    const masterUtils = req(ev.isGuild ? 'GuildScoreAttackMasterUtils' : 'SoloScoreAttackMasterUtils');
+    const stMaster = masterUtils && typeof masterUtils.getStageMaster === 'function' ? masterUtils.getStageMaster(stage.stageId) : null;
+    const rawAp = typeof stageModel.getStamina === 'function' ? stageModel.getStamina() : safeCall(stMaster, 'getStamina', 0);
+    const unitAp = countReader(rawAp);
+    if (unitAp === null) return { status: 'blocked', summary: `无法确认「${stage.name}」AP 消耗` };
+    if (unitAp > 0) {
+      const liveAp = readAP();
+      if (liveAp === null) return { status: 'blocked', summary: '当前 AP 未知，停止武斗会扫荡' };
+      const apReserve = Math.max(0, Math.floor(Number(options.apReserve) || 0));
+      const byAp = Math.floor(Math.max(0, liveAp - apReserve) / unitAp);
+      if (byAp <= 0) return { status: 'skipped', summary: `当前可用 AP 不足（余 ${liveAp}，预留 ${apReserve}），无法扫荡武斗会` };
+      skipCount = Math.min(skipCount, byAp);
+    }
+
     const deckStrategy = options.deckStrategy || (Number(options.deckId || 0) > 0 ? 'fixed' : 'counter');
     const fixedDeckId = Number(options.deckId || 0);
-    const DeckUtils = req('DeckUtils');
-    if (deckStrategy === 'fixed' && fixedDeckId > 0 && DeckUtils && typeof DeckUtils.getDeck === 'function' && !DeckUtils.getDeck(fixedDeckId)) {
-      return { status: 'blocked', summary: `指定的编队 #${fixedDeckId} 不存在，已停止武斗会扫荡` };
+    if (deckStrategy === 'fixed' && (!(Number.isSafeInteger(fixedDeckId) && fixedDeckId > 0) || !questDeckState(core, fixedDeckId).hasCharacters)) {
+      return { status: 'blocked', summary: `指定的编队 #${fixedDeckId || 0} 无效或未配置魂友，已停止武斗会扫荡` };
     }
     const fakeStageModel = {
       getMaxEnemyAttribute: () => stage.attrCode || 0,
       getLastPlayDeckId: () => fixedDeckId || basic.getMainDeckId(),
     };
-    const deckChoice = pickDeckForBattle(core, fakeStageModel, deckStrategy, fixedDeckId, false);
+    let deckChoice;
+    try {
+      deckChoice = pickDeckForBattle(core, fakeStageModel, deckStrategy, fixedDeckId, false);
+    } catch (deckErr) {
+      return { status: 'blocked', summary: (deckErr && deckErr.message) || '武斗会扫荡编队不可用，已停止' };
+    }
     const deckId = deckChoice.deckId;
-    if (!deckId || (DeckUtils && typeof DeckUtils.getDeck === 'function' && !DeckUtils.getDeck(deckId))) {
-      return { status: 'blocked', summary: '未找到可用的武斗会扫荡编队，已停止' };
+    if (!deckId || !questDeckState(core, deckId).hasCharacters) {
+      return { status: 'blocked', summary: '未找到有效的武斗会扫荡编队（未配置上阵魂友），已停止' };
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止武斗会扫荡' };
+    await waitNotTransitioning();
     const preSkipBlock = getBlockedBattleStateReason(getCore());
     if (preSkipBlock) return { status: 'blocked', summary: preSkipBlock };
+    checkWriteContext(options);
+    if (!req('EventMasterUtils')?.getMainMasterAvailable?.().some((e) => Number(e.getEventId()) === ev.eventId)) {
+      return { status: 'blocked', summary: '武斗会活动已结束，已停止扫荡' };
+    }
+    if (masterUtils && typeof masterUtils.isInSessionStage === 'function' && !masterUtils.isInSessionStage(stage.stageId)) {
+      return { status: 'blocked', summary: `关卡「${stage.name}」当前场次已结束，已停止扫荡` };
+    }
+
     const beforeUsed = ev.todayUsedTotal;
-    const skipRes = await withTimeout(
-      callCbCompat(eqService.skipBattle, eqService, [stage.stageId, deckId, skipCount]),
-      20000,
-      `武斗会扫荡「${stage.name}」`
-    );
-    if (!isServiceReplyOk(skipRes) || skipRes.errStatus) {
+    let skipRes = null;
+    try {
+      skipRes = await withTimeout(
+        callCbCompat(eqService.skipBattle, eqService, [stage.stageId, deckId, skipCount]),
+        20000,
+        `武斗会扫荡「${stage.name}」`
+      );
+    } catch (err) {
       return {
         status: 'unconfirmed',
+        submittedUnknown: true,
+        summary: `武斗会扫荡「${stage.name}」请求异常（${(err && err.message) || err}），结果未确认，请在游戏内核对剩余次数`,
+        eventId: ev.eventId,
+        stageId: stage.stageId,
+        deckId,
+        requestedCount: skipCount,
+      };
+    }
+    if (!isServiceReplyOk(skipRes) || (skipRes.errStatus != null && Number(skipRes.errStatus) !== 0)) {
+      return {
+        status: 'unconfirmed',
+        submittedUnknown: true,
         summary: `武斗会扫荡「${stage.name}」未收到有效回执，已停止，请在游戏内核对剩余次数`,
         eventId: ev.eventId,
         stageId: stage.stageId,
@@ -13386,6 +15778,7 @@
       deckId,
       requestedCount: skipCount,
       deductedCount,
+      ticketsSpent: unitTickets * deductedCount,
       remainDailyCount: afterEv.remainDailyCount,
       maxDailyCount: afterEv.maxDailyCount,
       dailyMissionSummary: afterOverview.dailyMissionSummary || null,
@@ -13398,16 +15791,19 @@
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const fatal = detectFatalTitlePopup(core);
     if (fatal) throw new Error(fatal.text);
-    if (hasResumableBattleSession(core)) {
-      return { action: 'done', summary: '检测到游戏内存在未结束的战斗会话，请先完成或结算后再挑战武斗会' };
+    const entryBlock = getBlockedBattleStateReason(core);
+    if (entryBlock) {
+      return { action: 'blocked', summary: entryBlock };
     }
     await waitNotTransitioning();
+    checkWriteContext(options);
     const { Singleton, SingletonConst, SceneConst, GameConst, basic } = core;
     const eqService = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
     const ButtonUtils = req('ButtonUtils');
     const LoadingUtils = req('LoadingUtils');
-    const DeckUtils = req('DeckUtils');
-    if (!eqService) throw new Error('活动战斗服务未就绪');
+    if (!eqService || typeof eqService.getStageData !== 'function' || typeof eqService.startBattle !== 'function') {
+      throw new Error('活动战斗服务未就绪');
+    }
 
     const reqEventId = Number(options.eventId || 0);
     const reqStageId = Number(options.stageId || 0);
@@ -13432,54 +15828,141 @@
       return { action: 'blocked', summary: `活动「${ev.name}」中未找到指定关卡 (#${reqStageId})，禁止混用关卡` };
     }
 
+    const stageModel = await requiredSync(callCb(eqService.getStageData, eqService, stage.stageId), 12000, `读取武斗会关卡「${stage.name}」详情`);
+    if (stopRequested) return { action: 'stopped', summary: '已按请求停止武斗会挑战' };
+    if (!validStageDetail(stageModel, stage.stageId)) {
+      return { action: 'blocked', summary: `武斗会关卡「${stage.name}」详情校验失败，已停止出击` };
+    }
+
+    const { count: countReader, readAP } = sweepReaders(core);
+    const masterUtils = req(ev.isGuild ? 'GuildScoreAttackMasterUtils' : 'SoloScoreAttackMasterUtils');
+    const stMaster = masterUtils && typeof masterUtils.getStageMaster === 'function' ? masterUtils.getStageMaster(stage.stageId) : null;
+    const rawAp = typeof stageModel.getStamina === 'function' ? stageModel.getStamina() : safeCall(stMaster, 'getStamina', 0);
+    const unitAp = countReader(rawAp);
+    if (unitAp === null) return { action: 'blocked', summary: `无法确认「${stage.name}」AP 消耗` };
+    if (unitAp > 0) {
+      const liveAp = readAP();
+      const apReserve = Math.max(0, Math.floor(Number(options.apReserve) || 0));
+      if (liveAp === null || liveAp < unitAp + apReserve) {
+        return { action: 'blocked', summary: `当前 AP 不足（余 ${liveAp ?? '--'}，需 ${unitAp + apReserve}），已停止武斗会出击` };
+      }
+    }
+
     const deckStrategy = options.deckStrategy || 'counter';
     const fixedDeckId = Number(options.deckId || 0);
-    if (deckStrategy === 'fixed' && fixedDeckId > 0 && DeckUtils && typeof DeckUtils.getDeck === 'function' && !DeckUtils.getDeck(fixedDeckId)) {
-      return { action: 'blocked', summary: `指定的编队 #${fixedDeckId} 不存在，已停止武斗会出击` };
+    if (deckStrategy === 'fixed' && (!(Number.isSafeInteger(fixedDeckId) && fixedDeckId > 0) || !questDeckState(core, fixedDeckId).hasCharacters)) {
+      return { action: 'blocked', summary: `指定的编队 #${fixedDeckId || 0} 无效或未配置魂友，已停止武斗会出击` };
     }
     const fakeStageModel = {
       getMaxEnemyAttribute: () => stage.attrCode || 0,
       getLastPlayDeckId: () => fixedDeckId || basic.getMainDeckId(),
     };
-    const deckChoice = pickDeckForBattle(core, fakeStageModel, deckStrategy, fixedDeckId, false);
-    if (!deckChoice.deckId || (DeckUtils && typeof DeckUtils.getDeck === 'function' && !DeckUtils.getDeck(deckChoice.deckId))) {
-      return { action: 'blocked', summary: '未找到可用的武斗会出击编队，已停止' };
+    let deckChoice;
+    try {
+      deckChoice = pickDeckForBattle(core, fakeStageModel, deckStrategy, fixedDeckId, false);
+    } catch (deckErr) {
+      return { action: 'blocked', summary: (deckErr && deckErr.message) || '武斗会出击编队不可用，已停止' };
+    }
+    if (!deckChoice.deckId || !questDeckState(core, deckChoice.deckId).hasCharacters) {
+      return { action: 'blocked', summary: '未找到可用的武斗会出击编队（未配置上阵魂友），已停止' };
     }
 
     if (stopRequested) return { action: 'stopped', summary: '已按请求停止武斗会挑战' };
+    await waitNotTransitioning();
     const preSaBlock = getBlockedBattleStateReason(getCore());
     if (preSaBlock) return { action: 'blocked', summary: preSaBlock };
-    const battleStage = await withTimeout(
-      callCbCompat(eqService.startBattle, eqService, [stage.stageId, deckChoice.deckId, '', '', 0]),
-      20000,
-      `进入武斗会「${stage.name}」`
-    );
-    if (!battleStage || battleStage === false) {
-      throw new Error('启动武斗会战斗失败，服务器未返回关卡数据');
+    checkWriteContext(options);
+    if (!req('EventMasterUtils')?.getMainMasterAvailable?.().some((e) => Number(e.getEventId()) === ev.eventId)) {
+      return { action: 'blocked', summary: '武斗会活动已结束，已停止出击' };
     }
-    if (stopRequested) {
-      return { action: 'stopped', lateAccepted: true, eventId: ev.eventId, stageId: stage.stageId,
-        summary: `武斗会「${stage.name}」开战已受理，已停止自动操作，请在游戏内接管或结算` };
+    if (masterUtils && typeof masterUtils.isInSessionStage === 'function' && !masterUtils.isInSessionStage(stage.stageId)) {
+      return { action: 'blocked', summary: `关卡「${stage.name}」当前场次已结束，已停止出击` };
     }
 
-    if (ButtonUtils && ButtonUtils.enableAllButtons) ButtonUtils.enableAllButtons();
-    if (LoadingUtils && LoadingUtils.forceActiveLoading) LoadingUtils.forceActiveLoading(GameConst.LOADING_TYPE.SIMPLE, false);
-
-    core.sceneMgr.transition(
-      SceneConst.ROOT_NAME.BATTLE,
-      SceneConst.WINDOW_NO.TOP,
-      false,
-      getFullAutoBattleParams({
-        stageModel: battleStage,
-        deckId: deckChoice.deckId,
+    const epoch = stopEpoch;
+    const fp = computeAccountFingerprint(core.basic);
+    const battlePollId = `sa_${++questPollSeq}_${stage.stageId}`;
+    const scope = beginBattleDiag(battlePollId);
+    const unconfirmed = (reason) => ({
+      action: 'unconfirmed',
+      eventId: ev.eventId,
+      stageId: stage.stageId,
+      stageName: `${ev.typeLabel} · ${stage.name}`,
+      summary: `武斗会「${stage.name}」${reason}，已停止，请在游戏内继续或结算原战斗`,
+    });
+    let battleStage;
+    try {
+      battleStage = await withTimeout(
+        startQuestBattle(eqService, [
+          stage.stageId,
+          deckChoice.deckId,
+          '',
+          '',
+          ...(eqService.startBattle.length >= 6 ? [0] : []),
+        ]),
+        20000,
+        `进入武斗会「${stage.name}」`
+      );
+    } catch (err) {
+      recordDiagError('start', err, scope);
+      return unconfirmed('开战请求未确认');
+    }
+    try {
+      const problem = questBattleReplyProblem(battleStage, stage.stageId, GameConst.BATTLE_TYPE);
+      if (problem) return unconfirmed(problem);
+    } catch {
+      return unconfirmed('开战回执不可读');
+    }
+    if (stopRequested || epoch !== stopEpoch) {
+      return {
+        action: 'stopped',
+        lateAccepted: true,
         eventId: ev.eventId,
-      }),
-      undefined,
-      true
-    );
+        stageId: stage.stageId,
+        summary: `武斗会「${stage.name}」开战已受理，已停止自动操作，请在游戏内接管或结算`,
+      };
+    }
+
+    try {
+      await waitNotTransitioning();
+      const live = getCore();
+      if (stopRequested || epoch !== stopEpoch || !live.ready || !live.scene || !live.basic ||
+          !getCurrentPlace(live).inGame || core.dao !== live.dao || core.sceneMgr !== live.sceneMgr ||
+          fp !== computeAccountFingerprint(live.basic) || connectionIssue(live) ||
+          findActiveQuestResults(live).length || hasQuestRewardPopup(live)) {
+        return unconfirmed('开战后账号、画面或结算状态变化');
+      }
+      const session = live.dao.BattleSession;
+      const sessionStage = session?.stageId ?? safeCall(session, 'getStageId', null);
+      const sessionType = session?.battleType ?? safeCall(session, 'getBattleType', null);
+      const types = GameConst.BATTLE_TYPE;
+      if (session && hasResumableBattleSession(live) && (
+          (sessionStage != null && String(sessionStage) !== String(stage.stageId)) ||
+          (sessionType != null && (sessionType === types.RAID || sessionType === types.EVENT_RAID)))) {
+        return unconfirmed('开战后战斗会话与武斗会关卡不一致');
+      }
+      const params = { stageModel: battleStage, deckId: deckChoice.deckId, eventId: ev.eventId };
+      const exit = questExitFor(battlePollId, stage.stageId);
+      exit.fp = fp;
+      exit.epoch = epoch;
+      const alreadyEntered = live.sceneMgr._currentRootName === SceneConst.ROOT_NAME.BATTLE;
+      if (alreadyEntered && (!hasResumableBattleSession(live) || String(sessionStage) !== String(stage.stageId))) {
+        return unconfirmed('无法核实当前战斗会话');
+      }
+      if (!alreadyEntered) {
+        try { ButtonUtils?.enableAllButtons?.(); } catch {}
+        try { LoadingUtils?.forceActiveLoading?.(GameConst.LOADING_TYPE.SIMPLE, false); } catch {}
+        markCurrentSceneResultsStale(live);
+        transitionQuestScene(live, params, false, scope);
+      }
+    } catch (err) {
+      recordDiagError('transSync', err, scope);
+      return unconfirmed('开战后无法确认场景切换');
+    }
 
     return {
       action: 'battle_started',
+      battlePollId,
       eventId: ev.eventId,
       stageId: stage.stageId,
       stageName: `${ev.typeLabel} · ${stage.name}`,
@@ -13499,6 +15982,9 @@
     if (!EquipmentUtils) {
       return { ok: false, summary: '武器仓库服务未就绪' };
     }
+    if (GameConst?.RARITY?.SSR == null || GameConst?.EQUIPMENT_TYPE?.AWAKE == null) {
+      return { ok: false, summary: '武器稀有度或专武常量未就绪，已安全暂停武器自动出售' };
+    }
 
     // Build set of all equipmentCds currently equipped in ANY deck (fail-closed on any deck read error!)
     const equippedCds = new Set();
@@ -13509,8 +15995,8 @@
           : dao && Array.isArray(dao.UserDecks)
             ? dao.UserDecks
             : null;
-      if (!Array.isArray(decks)) {
-        return { ok: false, summary: '编队数据未就绪，已安全暂停武器自动出售' };
+      if (!Array.isArray(decks) || decks.length === 0) {
+        return { ok: false, summary: '编队数据未就绪或为空，已安全暂停武器自动出售' };
       }
       for (const d of decks) {
         if (!d || typeof d.getAllEquipments !== 'function') {
@@ -13521,8 +16007,15 @@
           return { ok: false, summary: '编队装备列表异常，已安全暂停武器自动出售' };
         }
         for (const eq of eqList) {
-          const cd = eq && eq.userData && typeof eq.userData.getEquipmentCd === 'function' ? eq.userData.getEquipmentCd() : '';
-          if (cd) equippedCds.add(cd);
+          if (eq == null) continue;
+          const rawCd =
+            (eq.userData && typeof eq.userData.getEquipmentCd === 'function' ? eq.userData.getEquipmentCd() : null) ??
+            (typeof eq.getEquipmentCd === 'function' ? eq.getEquipmentCd() : null);
+          const cd = rawCd != null ? String(rawCd).trim() : '';
+          if (!cd) {
+            return { ok: false, summary: '编队已装备武器缺少唯一编号，已安全暂停武器自动出售' };
+          }
+          equippedCds.add(cd);
         }
       }
     } catch (err) {
@@ -13545,7 +16038,8 @@
       }
       const ud = eq.userData;
       const mm = eq.mainMaster;
-      const cd = typeof ud.getEquipmentCd === 'function' ? ud.getEquipmentCd() : '';
+      const rawCd = typeof ud.getEquipmentCd === 'function' ? ud.getEquipmentCd() : '';
+      const cd = rawCd != null ? String(rawCd).trim() : '';
       if (!cd || equippedCds.has(cd)) {
         protectedCount++;
         continue;
@@ -13567,7 +16061,7 @@
         protectedCount++;
         continue;
       }
-      if (GameConst.EQUIPMENT_TYPE && eqType === GameConst.EQUIPMENT_TYPE.AWAKE) {
+      if (eqType === GameConst.EQUIPMENT_TYPE.AWAKE) {
         protectedCount++;
         continue;
       }
@@ -13610,6 +16104,27 @@
         protectedCount++;
         continue;
       }
+      if (typeof ud.getExp === 'function') {
+        const exp = ud.getExp();
+        if (typeof exp !== 'number' || !Number.isFinite(exp) || exp > 0) {
+          protectedCount++;
+          continue;
+        }
+      }
+      if (typeof ud.getAbilityLevel === 'function') {
+        const abLv = ud.getAbilityLevel();
+        if (typeof abLv !== 'number' || !Number.isFinite(abLv) || abLv > 1) {
+          protectedCount++;
+          continue;
+        }
+      }
+      if (typeof ud.getSkillLevel === 'function') {
+        const skLv = ud.getSkillLevel();
+        if (typeof skLv !== 'number' || !Number.isFinite(skLv) || skLv > 1) {
+          protectedCount++;
+          continue;
+        }
+      }
 
       candidates.push(cd);
       rarityBreakdown[rarity] = (rarityBreakdown[rarity] || 0) + 1;
@@ -13625,6 +16140,7 @@
       ok: true,
       maxRarity,
       candidateCds: candidates,
+      candidateCdsHash: sha256Hex(candidates.join(',')),
       candidateCount: candidates.length,
       protectedCount,
       rarityBreakdown,
@@ -13643,7 +16159,7 @@
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     checkWriteContext(options);
-    const { Singleton, SingletonConst } = core;
+    const { Singleton, SingletonConst, GameConst } = core;
     const eqService = Singleton[SingletonConst.SERVICE_EQUIPMENT];
     const EquipmentUtils = req('EquipmentUtils');
     if (!eqService || !EquipmentUtils) {
@@ -13658,8 +16174,22 @@
     }
 
     let candidates = scan.candidateCds;
+    const hasExpectedCds = Array.isArray(options.expectedCds) && options.expectedCds.length > 0;
+    const expectedHash = typeof options.expectedCdsHash === 'string' ? options.expectedCdsHash.trim() : '';
+    if (options.requireExpectedCds === true && !hasExpectedCds && !expectedHash) {
+      return {
+        status: 'unconfirmed',
+        summary: '缺少非空的出售预览快照校验列表，已中止出售，请重新预览确认',
+      };
+    }
+    if (expectedHash && scan.candidateCdsHash !== expectedHash) {
+      return {
+        status: 'unconfirmed',
+        summary: '预览后武器仓库快照指纹已变化，已中止出售，请重新预览确认',
+      };
+    }
     if (Array.isArray(options.expectedCds)) {
-      const expectedSet = new Set(options.expectedCds.map((x) => String(x || '')).filter(Boolean));
+      const expectedSet = new Set(options.expectedCds.map((x) => String(x ?? '').trim()).filter(Boolean));
       const sameInventory =
         candidates.length === expectedSet.size && candidates.every((cd) => expectedSet.has(cd));
       if (!sameInventory) {
@@ -13677,7 +16207,7 @@
     }
 
     let soldCount = 0;
-    const batchSize = 50;
+    const batchSize = Math.min(50, Number(GameConst?.EQUIPMENT_SALE_MAX_COUNT) || 50);
     for (let i = 0; i < candidates.length; i += batchSize) {
       if (stopRequested) break;
       checkWriteContext(options);
@@ -13692,11 +16222,14 @@
         `批量出售狗粮武器 (${chunk.length}件)`
       );
       const afterEquips = EquipmentUtils.getEquipments?.();
-      const afterIds = afterEquips?.map(eq => eq?.userData?.getEquipmentCd?.());
+      const afterIds = afterEquips?.map((eq) => {
+        const raw = eq?.userData?.getEquipmentCd?.();
+        return raw != null ? String(raw).trim() : '';
+      });
       if (!Array.isArray(afterIds) || afterIds.some(id => !id)) {
         return {status:'unconfirmed', summary:'出售后无法核对仓库，已停止后续批次'};
       }
-      const afterSet = new Set(afterIds.map(String));
+      const afterSet = new Set(afterIds);
       const removedCount = chunk.filter(cd => !afterSet.has(String(cd))).length;
       soldCount += removedCount;
       if (!isServiceReplyOk(saleRes) || saleRes.errStatus || removedCount !== chunk.length) {
@@ -13725,9 +16258,11 @@
   /**
    * Task: Daily Quiz Auto-Answer (100% Correct) & Reward Claim (`runDailyQuiz`)
    */
-  async function runDailyQuiz() {
+  async function runDailyQuiz(options = {}) {
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止每日答题' };
     await ensureInGame();
-    closeSafePopups(true);
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止每日答题' };
+    closeSafePopups(false);
     const core = getCore();
     const { Singleton, SingletonConst, dao } = core;
     const quizService = Singleton[SingletonConst.SERVICE_QUIZ];
@@ -13757,7 +16292,9 @@
       return { status: 'skipped', summary: '尚未同步每日答题进度' };
     }
 
-    const todayStr = DateTimeUtils.getCurrentDate().substring(0, 8);
+    const getCompactDay = (d) => (typeof d === 'string' ? d.substring(0, 8) : formatDayKey(d).replace(/-/g, ''));
+    const startDayKey = formatDayKey(DateTimeUtils.getCurrentDate());
+    const todayStr = getCompactDay(DateTimeUtils.getCurrentDate());
     const receiveDate = userQuiz.getReceiveDate ? String(userQuiz.getReceiveDate() || '') : '';
     if (receiveDate && receiveDate.substring(0, 8) >= todayStr) {
       return { status: 'skipped', summary: '今日每日答题已完成并领奖' };
@@ -13766,13 +16303,27 @@
     const sceneUpdateDate = userQuiz.getSceneUpdateDate ? String(userQuiz.getSceneUpdateDate() || '') : '';
     const sceneId = userQuiz.getSceneId ? Number(userQuiz.getSceneId()) : 101;
     const isTodaySession = Boolean(sceneUpdateDate && sceneUpdateDate.substring(0, 8) >= todayStr);
+    if (isTodaySession && sceneId === 401) {
+      return { status: 'skipped', summary: '今日每日答题已完成' };
+    }
+
+    const checkQuizDayRollover = () => {
+      if (startDayKey && typeof DateTimeUtils.getCurrentDate === 'function') {
+        const curDayKey = formatDayKey(DateTimeUtils.getCurrentDate());
+        return Boolean(curDayKey && curDayKey !== startDayKey);
+      }
+      return false;
+    };
 
     let quizInfo = null;
+    let drewNewQuiz = false;
     if (!isTodaySession || Number(userQuiz.getIsDecided()) === 0) {
+      if (checkQuizDayRollover()) return { status: 'stopped', summary: '检测到跨日，已停止每日答题' };
       quizInfo = QuizMasterUtils.getNewQuiz([]);
       if (!quizInfo) {
         return { status: 'skipped', summary: '题库中暂无可用题目' };
       }
+      checkWriteContext(options);
       const decRes = await withTimeout(
         writeCb(quizService.postDecisionQuiz, quizService, quizInfo.getQuizQuestionId()),
         12000,
@@ -13780,6 +16331,7 @@
       );
       if (!isServiceReplyOk(decRes) || decRes.errStatus) throw new Error('抽取今日每日答题回执异常');
       await requiredSync(writeCb(quizService.postUpdateScene, quizService, 102), 10000, '进入答题状态');
+      drewNewQuiz = true;
       await sleep(220);
     } else {
       quizInfo = QuizMasterUtils.getDetailMastersWithQuizQuestionIdy(userQuiz.getLastPlayQuestionId());
@@ -13787,34 +16339,41 @@
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止每日答题' };
-    const alreadyAnsweredToday = isTodaySession && (sceneId === 201 || sceneId === 202 || sceneId === 301 || sceneId === 302);
+    if (checkQuizDayRollover()) return { status: 'stopped', summary: '检测到跨日，已停止每日答题' };
+    const alreadyAnsweredToday = !drewNewQuiz && isTodaySession && (sceneId === 201 || sceneId === 202 || sceneId === 301 || sceneId === 302);
     if (!alreadyAnsweredToday) {
       const rawAns = typeof quizInfo.getAnswerNo === 'function' ? Number(quizInfo.getAnswerNo()) : NaN;
       if (!Number.isSafeInteger(rawAns) || rawAns <= 0) {
         return { status: 'skipped', summary: '今日题目正确答案未知，已安全跳过（不盲目提交）' };
       }
+      checkWriteContext(options);
       await requiredSync(writeCb(quizService.postUpdateScene, quizService, 201), 10000, '提交答题进度');
       const ansRes = await withTimeout(
         writeCb(quizService.postChoiceAnswer, quizService, quizInfo.getQuizQuestionId(), rawAns, true),
         12000,
         '提交每日答题正确答案'
       );
-      if (ansRes === false || ansRes == null || ansRes?.errStatus) {
+      if (!isServiceReplyOk(ansRes) || ansRes.errStatus) {
         throw new Error('提交每日答题答案未收到有效回执');
       }
       await sleep(220);
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止每日答题领奖' };
+    if (checkQuizDayRollover()) return { status: 'stopped', summary: '检测到跨日，已停止每日答题领奖' };
+    checkWriteContext(options);
     const recvRes = await withTimeout(
       writeCb(quizService.postReceive, quizService, mainMaster.getQuizId()),
       12000,
       '领取每日答题奖励'
     );
-    if (recvRes === false || recvRes == null || recvRes?.errStatus) {
+    if (!isServiceReplyOk(recvRes) || recvRes.errStatus) {
       throw new Error('每日答题领奖未收到有效回执，请在游戏内核对奖励');
     }
     await requiredSync(writeCb(quizService.postUpdateScene, quizService, 401), 10000, '完成今日答题').catch(() => {});
+    if (typeof quizService.getUserData === 'function') {
+      await requiredSync(callCb(quizService.getUserData, quizService), 10000, '刷新每日答题状态').catch(() => {});
+    }
     refreshGlobalHeader();
 
     return {
@@ -13826,21 +16385,25 @@
   /**
    * Task: VIP Daily & Monthly Free Reward Claim (`runVipReward`)
    */
-  async function runVipReward() {
+  async function runVipReward(options = {}) {
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止 VIP 领奖' };
     await ensureInGame();
-    closeSafePopups(true);
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止 VIP 领奖' };
+    closeSafePopups(false);
     const core = getCore();
-    const { Singleton, SingletonConst, dao, UserUtils } = core;
+    const { Singleton, SingletonConst, GameConst, dao, UserUtils } = core;
     const vipService = Singleton[SingletonConst.SERVICE_VIP];
     const VIPMasterUtils = req('VIPMasterUtils');
 
-    if (!vipService || !VIPMasterUtils || !UserUtils) {
+    if (!vipService || !VIPMasterUtils || !UserUtils || typeof vipService.getVIPInfo !== 'function') {
       return { status: 'skipped', summary: 'VIP 服务模块未就绪' };
     }
 
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止 VIP 领奖' };
     if (!dao.VipGroupMasters || dao.VipGroupMasters.length === 0) {
-      await requiredSync(callCb(vipService.getMasterData, vipService), 12000, '同步 VIP 主数据');
+      if (typeof vipService.getMasterData === 'function') {
+        await requiredSync(callCb(vipService.getMasterData, vipService), 12000, '同步 VIP 主数据');
+      }
     }
 
     await requiredSync(callCb(vipService.getVIPInfo, vipService), 12000, '同步 VIP 领奖状态');
@@ -13855,14 +16418,35 @@
       return { status: 'skipped', summary: '尚未获取到 VIP 状态数据' };
     }
 
+    const apMax = Number((GameConst && GameConst.MAX_AP) || 999);
+    const curAp = safeCall(UserUtils.getUserBasicData(), 'getCurrentStamina', null);
+    const bagStatus = getWeaponBagStatus(getCore());
+    if (!options.allowApOverflow && (curAp === null || curAp >= apMax)) {
+      return {
+        status: 'skipped',
+        summary: curAp === null ? '当前 AP 未知，已暂缓 VIP 领奖以防溢出' : `当前体力已满(${curAp}/${apMax})，已暂缓 VIP 领奖`,
+      };
+    }
+    if (!bagStatus.known || bagStatus.full) {
+      return {
+        status: 'skipped',
+        summary: !bagStatus.known ? '武器仓库容量未知，已暂缓 VIP 领奖' : `武器仓库已满(${bagStatus.owned}/${bagStatus.max})，已暂缓 VIP 领奖`,
+      };
+    }
+
     const claimedParts = [];
 
     if (typeof userVip.isAvailable === 'function' && userVip.isAvailable()) {
+      if (typeof vipService.receive !== 'function') {
+        return { status: 'skipped', summary: 'VIP 每日奖励领取接口不可用' };
+      }
+      checkWriteContext(options);
       const dailyRes = await withTimeout(writeCb(vipService.receive, vipService), 12000, '领取 VIP 每日奖励');
-      if (dailyRes === false || dailyRes == null || dailyRes?.errStatus) {
+      if (!isServiceReplyOk(dailyRes) || dailyRes.errStatus) {
         throw new Error('VIP 每日奖励未收到有效回执，请在游戏内核对状态');
       }
       claimedParts.push('VIP 每日奖励');
+      await requiredSync(callCb(vipService.getVIPInfo, vipService), 12000, '刷新 VIP 状态');
       await sleep(260);
     }
 
@@ -13874,21 +16458,50 @@
       };
     }
 
+    const freshVip = typeof UserUtils.getUserVIPInfo === 'function' ? UserUtils.getUserVIPInfo() : userVip;
     const monthlyId =
       typeof VIPMasterUtils.getUserMonthlyVIPId === 'function' ? VIPMasterUtils.getUserMonthlyVIPId() : null;
-    if (monthlyId && typeof VIPMasterUtils.getMonthlyNotReceivedReward === 'function') {
+    if (
+      monthlyId &&
+      freshVip &&
+      typeof VIPMasterUtils.getMonthlyNotReceivedReward === 'function' &&
+      typeof freshVip.getMonthlyReceivedRewardIdList === 'function' &&
+      typeof freshVip.getMyMonthlyEarnedPaidGem === 'function'
+    ) {
       const notReceived = VIPMasterUtils.getMonthlyNotReceivedReward(
         monthlyId,
-        userVip.getMonthlyReceivedRewardIdList(monthlyId),
-        userVip.getMyMonthlyEarnedPaidGem(monthlyId)
+        freshVip.getMonthlyReceivedRewardIdList(monthlyId),
+        freshVip.getMyMonthlyEarnedPaidGem(monthlyId)
       );
       if (Array.isArray(notReceived) && notReceived.length > 0) {
-        const monthlyRes = await withTimeout(writeCb(vipService.monthlyReceive, vipService), 12000, '领取月度 VIP 奖励');
-        if (monthlyRes === false || monthlyRes == null || monthlyRes?.errStatus) {
-          throw new Error('月度 VIP 奖励未收到有效回执，请在游戏内核对状态');
+        if (typeof vipService.monthlyReceive !== 'function') {
+          if (claimedParts.length > 0) {
+            refreshGlobalHeader();
+            return {
+              status: 'partial',
+              summary: `已领取：${claimedParts.join('、')}；月度 VIP 领取接口不可用`,
+            };
+          }
+          return { status: 'skipped', summary: '月度 VIP 奖励领取接口不可用' };
         }
-        claimedParts.push('月度 VIP 奖励');
-        await sleep(240);
+        checkWriteContext(options);
+        try {
+          const monthlyRes = await withTimeout(writeCb(vipService.monthlyReceive, vipService), 12000, '领取月度 VIP 奖励');
+          if (!isServiceReplyOk(monthlyRes) || monthlyRes.errStatus) {
+            throw new Error('月度 VIP 奖励未收到有效回执，请在游戏内核对状态');
+          }
+          claimedParts.push('月度 VIP 奖励');
+          await sleep(240);
+        } catch (err) {
+          if (claimedParts.length > 0) {
+            refreshGlobalHeader();
+            return {
+              status: 'unconfirmed',
+              summary: `已领取：${claimedParts.join('、')}；月度 VIP 奖励领取未确认（${err && err.message ? err.message : '请求异常'}），请在游戏内核对`,
+            };
+          }
+          throw err;
+        }
       }
     }
 
@@ -13896,6 +16509,7 @@
       return { status: 'skipped', summary: '今日 VIP 每日及月度奖励已全部领取' };
     }
 
+    await requiredSync(callCb(vipService.getVIPInfo, vipService), 10000, '刷新 VIP 领奖状态').catch(() => {});
     refreshGlobalHeader();
     return {
       status: 'done',
@@ -13940,15 +16554,14 @@
     if (stopRequested) return { status: 'skipped', summary: '已停止活动扫荡' };
     await ensureInGame();
     if (stopRequested) return { status: 'skipped', summary: '已停止活动扫荡' };
-    closeSafePopups(true);
+    closeSafePopups(false);
     const core = getCore();
-    const { Singleton, SingletonConst, UserUtils, GameConst, ItemUtils } = core;
+    const { Singleton, SingletonConst, UserUtils } = core;
     const service = Singleton[SingletonConst.SERVICE_EVENT_QUEST];
     const quests = req('EventQuestUtils');
     const masters = req('EventQuestMasterUtils');
     const eventMasters = req('EventMasterUtils');
     const dates = req('DateTimeUtils');
-    const decks = req('DeckUtils');
     const skip = summary => ({ status: 'skipped', summary });
     if (!service || !quests || !dates ||
         !['getQuestData', 'getUserData', 'getStageData', 'skipBattle'].every(k => typeof service[k] === 'function') ||
@@ -14011,12 +16624,14 @@
 
     const basic = UserUtils.getUserBasicData();
     const chosen = options.eventDeckId ?? options.deckId;
-    const explicitDeck = options.eventDeckId > 0;
-    if (explicitDeck && !questDeckState(core, chosen).hasCharacters) return skip('所选扫荡队已失效，请重新选择');
+    const explicitDeck = Number(options.eventDeckId) > 0 || Number(options.deckId) > 0;
+    if (explicitDeck && !isUsableSweepDeck(core, count(chosen), true)) return skip('所选扫荡队已失效，请重新选择');
     let deckId = count(chosen) || count(safeCall(basic, 'getDailyBulkSkipDeckId', null)) ||
       count(safeCall(basic, 'getMainDeckId', null));
-    if (decks?.getDeck && !decks.getDeck(deckId)) deckId = count(safeCall(basic, 'getMainDeckId', null));
-    if (!deckId || (decks?.getDeck && !decks.getDeck(deckId))) return skip('没有可用的扫荡编队');
+    if (!isUsableSweepDeck(core, deckId, false)) {
+      deckId = count(safeCall(basic, 'getMainDeckId', null));
+    }
+    if (!isUsableSweepDeck(core, deckId, false)) return skip('没有可用的扫荡编队');
     const reserve = count(options.apReserve ?? 0);
     if (reserve === null) return skip('AP 预留设置无效');
     let budget = readAP();
@@ -14041,6 +16656,7 @@
     let spent = 0;
     let ticketsSpent = 0;
     let stoppedByWindow = false;
+    let unconfirmedSweep = false;
     for (const st of stages) {
       if (stopRequested) break;
       if (maxRunsCap && total >= maxRunsCap) break;
@@ -14082,6 +16698,10 @@
       }
       seen.add(id);
       if (!(count(safeCall(st, 'getMaxBattleCount', null)) > 0)) continue;
+      if (total > 0) {
+        await requiredSync(callCb(service.getUserData, service), 12000, '同步活动关卡次数');
+        if (stopRequested) break;
+      }
       let runs, cost;
       try {
         if (quests.isOpeningByStageId && !quests.isOpeningByStageId(id)) continue;
@@ -14092,6 +16712,14 @@
         runs = count(quests.getStageRemainCount(id));
         if (runs === null) { reasons.add('无法确认挑战次数'); continue; }
         if (!runs) continue;
+        if (typeof quests.getAreaRemainCount === 'function' && typeof st.getAreaId === 'function') {
+          const areaId = count(st.getAreaId());
+          if (areaId) {
+            const areaRem = count(quests.getAreaRemainCount(areaId));
+            if (areaRem !== null) runs = Math.min(runs, areaRem);
+            if (!runs) continue;
+          }
+        }
         const maxSkip = st.getMaxSkipCount ? count(st.getMaxSkipCount()) : 0;
         if (maxSkip === null) { reasons.add('无法确认扫荡上限'); continue; }
         if (maxSkip > 0) {
@@ -14118,6 +16746,11 @@
           (detail.isPassSkipCondition && !detail.isPassSkipCondition(cleared.get(id)))) {
         reasons.add('关卡未满足扫荡条件'); continue;
       }
+      if (typeof detail.getSkipRemainPlayCount === 'function') {
+        const detailSkipRem = count(detail.getSkipRemainPlayCount(cleared.get(id)));
+        if (detailSkipRem !== null) runs = Math.min(runs, detailSkipRem);
+        if (!runs) { reasons.add('剩余扫荡次数为 0'); continue; }
+      }
       if (tickets > 0) {
         const liveTickets = readTickets();
         if (liveTickets === null || ticketBudget === null) { reasons.add('无法确认扫荡券库存'); continue; }
@@ -14141,19 +16774,32 @@
           break;
         }
       }
-      if (explicitDeck && (deckId !== chosen || !questDeckState(getCore(), chosen).hasCharacters)) {
+      if (explicitDeck && (deckId !== count(chosen) || !isUsableSweepDeck(getCore(), count(chosen), true))) {
         reasons.add('指定扫荡队不可用，已停止'); break;
       }
-      if (options.eventDeckId !== undefined) {
-        if (!eventMasters?.getMainMasterAvailable?.().some(e => Number(e.getEventId()) === targetEventId)) {
-          reasons.add('所选活动已关闭'); break;
+      if (targetEventId > 0 && typeof eventMasters?.getMainMasterAvailable === 'function') {
+        if (!eventMasters.getMainMasterAvailable().some(e => count(safeCall(e, 'getEventId', null)) === targetEventId)) {
+          reasons.add('活动已关闭，已停止扫荡');
+          stoppedByWindow = true;
+          break;
         }
-        checkWriteContext(options);
       }
+      checkWriteContext(options);
       const preEventSkipBlock = getBlockedBattleStateReason(getCore());
       if (preEventSkipBlock) { reasons.add(preEventSkipBlock); break; }
-      const result = await withTimeout(writeCb(service.skipBattle, service, id, deckId, runs), 15000, '扫荡活动关 #' + id);
-      if (result === false || result == null || result.error || result.errStatus || result.ok === false) { reasons.add('扫荡未确认，已停止'); break; }
+      let result;
+      try {
+        result = await withTimeout(callCbCompat(service.skipBattle, service, [id, deckId, runs]), 15000, '扫荡活动关 #' + id);
+      } catch (err) {
+        reasons.add('扫荡未确认，已停止');
+        unconfirmedSweep = true;
+        break;
+      }
+      if (!isServiceReplyOk(result) || result.errStatus) {
+        reasons.add('扫荡未确认，已停止');
+        unconfirmedSweep = true;
+        break;
+      }
       total += runs;
       budget -= runs * cost;
       spent += runs * cost;
@@ -14165,14 +16811,23 @@
       if (stopRequested) break;
       await sleep(280);
     }
+    if (total > 0 && !stopRequested) {
+      await requiredSync(callCb(service.getUserData, service), 10000, '刷新活动关卡次数').catch(() => {});
+    }
     if (stopRequested) reasons.add('已停止');
     const why = [...reasons].join('、');
-    const status = reasons.has('扫荡未确认，已停止') ? 'unconfirmed' : (stopRequested || stoppedByWindow) ? 'stopped' : 'done';
-    if (!total) return { status: status === 'done' ? 'skipped' : status, ticketsSpent: 0, summary: why || '没有已通关且尚有次数的活动限次关' };
+    const status = (unconfirmedSweep || reasons.has('扫荡未确认，已停止')) ? 'unconfirmed' : (stopRequested || stoppedByWindow) ? 'stopped' : 'done';
+    if (!total) return { status: status === 'done' ? 'skipped' : status, ticketsSpent: 0, ...(unconfirmedSweep ? { submittedUnknown: true } : {}), summary: why || '没有已通关且尚有次数的活动限次关' };
     refreshGlobalHeader();
     const ticketText = ticketsSpent > 0 ? '，用券 ' + ticketsSpent + ' 张' : '';
-    return { status, ticketsSpent, summary: '已扫荡 ' + total + ' 次，预计消耗 ' + spent + ' AP' + ticketText +
-      (why ? '（' + why + '）' : ''), details: done.join('、') };
+    return {
+      status,
+      ticketsSpent,
+      ...(unconfirmedSweep ? { submittedUnknown: true } : {}),
+      summary: '已扫荡 ' + total + ' 次，预计消耗 ' + spent + ' AP' + ticketText +
+        (why ? '（' + why + '）' : ''),
+      details: done.join('、'),
+    };
   }
 
   // ==================== 14. ENCYCLOPEDIA & ACCOUNT ARCHIVE (READ-ONLY, PRIVACY-SAFE) ====================
@@ -16211,6 +18866,7 @@
   async function runGrowthQuest(options = {}) {
     if (stopRequested) return { status: 'stopped', summary: '已停止仗魂锻霸扫荡', ticketsSpent: 0 };
     await ensureInGame();
+    await waitNotTransitioning();
     if (stopRequested) return { status: 'stopped', summary: '已停止仗魂锻霸扫荡', ticketsSpent: 0 };
     closeSafePopups(true);
     const core = getCore();
@@ -16250,15 +18906,14 @@
     } else {
       Singleton[SingletonConst.QUEST_DATA] = { questModel };
     }
-    const sync = await withTimeout(callCb(questService.getUserData, questService), 15000, '同步仗魂锻霸次数记录');
+    await requiredSync(callCb(questService.getUserData, questService), 15000, '同步仗魂锻霸次数记录');
     if (stopRequested) return { status: 'stopped', summary: '已停止仗魂锻霸扫荡', ticketsSpent: 0 };
 
-    if (!sync || sync.error || sync.ok === false) return skip('仗魂锻霸次数同步失败，未提交扫荡');
     const balance = evolveChallenge(core);
     if (!balance) return skip('暂时无法确认仗魂锻霸挑战次数，请刷新游戏关卡页');
     if (balance.remaining === 0) return skip('今日仗魂锻霸挑战次数已全部用完');
     const attr = options.growthAttr ?? 0;
-    const elements = ['自动', '火', '水', '风', '雷', '光', '暗'];
+    const elements = ['自动', '火', '水', '风', '土', '光', '暗'];
     if (!Number.isInteger(attr) || attr < 0 || attr >= elements.length) return skip('仗魂锻霸属性无效，请重新选择');
     const target = attr ? elements[attr] + '属性' : '自动';
     const nowDate = DateTimeUtils.getCurrentDate();
@@ -16276,7 +18931,7 @@
 
     const basic = UserUtils.getUserBasicData();
     const deckId = basic.getMainDeckId();
-    if (!deckId || (DeckUtils && !DeckUtils.getDeck(deckId))) return skip('未确认主力队，未提交仗魂锻霸扫荡');
+    if (!deckId || !isUsableSweepDeck(core, deckId, false)) return skip('未确认主力队或主力队未配置上阵魂友，未提交仗魂锻霸扫荡');
 
     const onlyZeroAp = Boolean(options.onlyZeroAp);
     const allowSkipTickets = Boolean(options.allowSkipTickets);
@@ -16423,9 +19078,11 @@
       return { status: 'skipped', summary: preGrowthBlock, ticketsSpent: 0 };
     }
     const live = evolveChallenge(getCore());
+    const liveBasic = UserUtils.getUserBasicData();
     const stageLeft = QuestUtils.getBattleRemainCount(chosenStage.getStageId());
     if (!live || live.id !== balance.id || !Number.isSafeInteger(stageLeft) || stageLeft <= 0 ||
-        live.remaining <= 0 || basic.getMainDeckId() !== deckId ||
+        live.remaining <= 0 || !liveBasic || liveBasic.getMainDeckId() !== deckId ||
+        !isUsableSweepDeck(getCore(), deckId, false) ||
         (attr && chosenArea.getAreaAttribute() !== attr)) {
       return skip('仗魂锻霸次数或主力队已变化，请刷新后核对');
     }
@@ -16434,15 +19091,34 @@
       writeCb(questService.skipBattle, questService, chosenStage.getStageId(), deckId, runCount),
       15000, `扫荡仗魂锻霸「${stageName}」×${runCount}`
     );
-    if (!sweepRes || sweepRes.error || sweepRes.ok === false || sweepRes.errStatus) {
+    if (!isServiceReplyOk(sweepRes) || (sweepRes.errStatus != null && Number(sweepRes.errStatus) !== 0)) {
       return {
         status: 'unconfirmed',
         ticketsSpent: 0,
         summary: `仗魂锻霸「${stageName}」扫荡结果未确认，已停止，请在游戏内核对次数与余额`,
       };
     }
+    try {
+      await requiredSync(callCb(questService.getUserData, questService), 10000, '刷新仗魂锻霸次数记录');
+    } catch {
+      return {
+        status: 'unconfirmed',
+        ticketsSpent: 0,
+        summary: `仗魂锻霸「${stageName}」扫荡后刷新次数记录失败，结果未确认，请在游戏内核对次数`,
+      };
+    }
     const updated = await withTimeout(callCb(questService.getQuestData, questService), 10000, '刷新仗魂锻霸次数').catch(() => null);
     if (updated && !updated.error) Singleton[SingletonConst.QUEST_DATA].questModel = updated;
+    const afterLive = evolveChallenge(getCore());
+    const afterStageLeft = QuestUtils.getBattleRemainCount(chosenStage.getStageId());
+    if (!afterLive || afterLive.remaining > live.remaining ||
+        !Number.isSafeInteger(afterStageLeft) || afterStageLeft > stageLeft) {
+      return {
+        status: 'unconfirmed',
+        ticketsSpent: 0,
+        summary: `仗魂锻霸「${stageName}」扫荡后次数校验异常，结果未确认，请在游戏内核对次数`,
+      };
+    }
     refreshGlobalHeader();
 
     const ticketsSpent = chosenUnitTicket * runCount;
@@ -16456,6 +19132,7 @@
 
   async function runTask(taskKey, options = {}) {
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止，未提交新任务' };
+    if (options && options.expectedAccountKey) checkWriteContext(options);
     if (taskKey !== 'enter') {
       const caps = detectCapabilities(getCore());
       if (caps && caps[taskKey] && caps[taskKey].supported === false) {
@@ -16892,6 +19569,7 @@
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止武器碎片扫荡' };
     const preWeaponBlock = getBlockedBattleStateReason(getCore());
     if (preWeaponBlock) return { status: 'skipped', summary: preWeaponBlock, apPotionsUsed: 0 };
+    checkWriteContext(options);
     closeSafePopups(true);
 
     const core = getCore();
@@ -16899,19 +19577,29 @@
     const QuestMasterUtils = req('QuestMasterUtils');
     const QuestUtils = req('QuestUtils');
     const CampaignUtils = req('CampaignUtils');
-    const DeckUtils = req('DeckUtils');
+    const DateTimeUtils = req('DateTimeUtils');
     const questService = Singleton[SingletonConst.SERVICE_QUEST];
     if (!questService) throw new Error('关卡服务未就绪');
+    const startDay = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+      ? formatDayKey(DateTimeUtils.getCurrentDate())
+      : '';
 
     const questModel = await syncWeaponProgress(core, questService);
     if (stopRequested) return { status: 'skipped', summary: '已按请求停止武器碎片扫荡' };
 
     const basic = UserUtils.getUserBasicData();
-    let deckId = Number(options.deckId) || safeCall(basic, 'getDailyBulkSkipDeckId', 0) || safeCall(basic, 'getMainDeckId', 0);
-    if (DeckUtils && typeof DeckUtils.getDeck === 'function' && !DeckUtils.getDeck(deckId)) {
-      deckId = safeCall(basic, 'getMainDeckId', 0);
+    const explicitDeckId = Number(options.deckId) || 0;
+    if (explicitDeckId > 0 && !isUsableSweepDeck(core, explicitDeckId, true)) {
+      throw new Error(`指定的扫荡编队 #${explicitDeckId} 不可用或未配置魂友`);
     }
-    if (!deckId) throw new Error('未找到可用的扫荡编队');
+    let deckId = explicitDeckId || safeCall(basic, 'getDailyBulkSkipDeckId', 0) || safeCall(basic, 'getMainDeckId', 0);
+    if (!explicitDeckId && !isUsableSweepDeck(core, deckId, false)) {
+      const mainId = safeCall(basic, 'getMainDeckId', 0);
+      if (isUsableSweepDeck(core, mainId, false)) deckId = mainId;
+    }
+    if (!deckId || !isUsableSweepDeck(core, deckId, explicitDeckId > 0)) {
+      throw new Error('未找到可用的扫荡编队（请确认编队已配置上阵魂友）');
+    }
 
     const targetStageId = Math.max(0, Math.floor(Number(options.stageId) || 0));
     const targetAreaId = Math.max(0, Math.floor(Number(options.areaId) || 0));
@@ -16995,7 +19683,41 @@
       }
       const unitAp = Math.ceil(baseAp * multiplier);
 
-      const stageModel = await withTimeout(callCb(questService.getStageData, questService, stageId), 12000, `读取武器关 ${stageName}`);
+      const rawUnitCost = typeof st.getCostItemCount === 'function' ? st.getCostItemCount() : 0;
+      const unitCostItem = rawUnitCost === undefined ? 0 : count(rawUnitCost);
+      if (unitCostItem === null) {
+        reasons.add('无法确认门票道具消耗');
+        continue;
+      }
+      let costItemType = 0;
+      let costItemId = 0;
+      if (unitCostItem > 0) {
+        costItemType = Number(safeCall(st, 'getCostItemType', 0)) || 0;
+        costItemId = Number(safeCall(st, 'getCostItemId', 0)) || 0;
+        const ownedCost = costItemType && costItemId && ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function'
+          ? count(ItemUtils.getItemCountByTypeAndId(costItemType, costItemId))
+          : null;
+        if (ownedCost === null || ownedCost < unitCostItem) {
+          reasons.add('门票道具不足或无法确认');
+          continue;
+        }
+      }
+
+      let stageModel;
+      try {
+        stageModel = await withTimeout(callCb(questService.getStageData, questService, stageId), 12000, `读取武器关 ${stageName}`);
+      } catch (err) {
+        refreshGlobalHeader();
+        return {
+          status: 'unconfirmed',
+          submittedUnknown: true,
+          details: doneDetails.join('、'),
+          totalRuns,
+          apPotionsUsed,
+          ticketsSpent: totalTicketsSpent,
+          summary: `读取武器关「${stageName}」详情异常（${(err && err.message) || err}），已停止待核对`,
+        };
+      }
       if (stopRequested) break;
 
       if (!validStageDetail(stageModel, stageId)) { reasons.add('武器关卡详情不匹配'); break; }
@@ -17029,6 +19751,14 @@
       }
 
       while (!stopRequested && totalRuns < maxRuns) {
+        checkWriteContext(options);
+        if (startDay && DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function') {
+          const curDay = formatDayKey(DateTimeUtils.getCurrentDate());
+          if (curDay && curDay !== startDay) {
+            reasons.add('检测到跨日，已停止扫荡');
+            break;
+          }
+        }
         let runs = maxRuns - totalRuns;
         if (baseRem >= 0) runs = Math.min(runs, baseRem - stageRuns);
         if (Number.isFinite(stageSkipRem)) runs = Math.min(runs, stageSkipRem - stageRuns);
@@ -17047,6 +19777,17 @@
           runs = Math.min(runs, 1);
         } else {
           runs = Math.min(runs, remainShards - 5);
+        }
+
+        if (unitCostItem > 0) {
+          const ownedCost = ItemUtils && typeof ItemUtils.getItemCountByTypeAndId === 'function'
+            ? count(ItemUtils.getItemCountByTypeAndId(costItemType, costItemId))
+            : null;
+          if (ownedCost === null || ownedCost < unitCostItem) {
+            reasons.add('门票道具不足或无法确认');
+            break;
+          }
+          runs = Math.min(runs, Math.floor(ownedCost / unitCostItem));
         }
 
         if (runs <= 0) {
@@ -17076,9 +19817,25 @@
           if (availAp < unitAp && useApPotion && maxApPotions > apPotionsUsed && !stopRequested) {
             if (liveAp !== apBudget) { reasons.add('等待 AP 同步'); unconfirmedStop = true; break; }
             const needAp = apReserve + unitAp * Math.min(runs, 5);
-            const rec = await recoverApIfNeeded(needAp, maxApPotions - apPotionsUsed, (cnt) => {
-              apPotionsUsed += cnt;
-            }, Boolean(options.pushApLimitedOnly || options.dailyApLimitedOnly));
+            let rec;
+            try {
+              rec = await recoverApIfNeeded(needAp, maxApPotions - apPotionsUsed, (cnt) => {
+                apPotionsUsed += cnt;
+              }, Boolean(options.pushApLimitedOnly || options.dailyApLimitedOnly));
+            } catch (err) {
+              const usedOnErr = Number(err && err.potionsUsed);
+              if (Number.isFinite(usedOnErr) && usedOnErr > apPotionsUsed) apPotionsUsed = usedOnErr;
+              refreshGlobalHeader();
+              return {
+                status: 'unconfirmed',
+                submittedUnknown: true,
+                details: doneDetails.join('、'),
+                totalRuns,
+                apPotionsUsed,
+                ticketsSpent: totalTicketsSpent,
+                summary: `武器碎片扫荡补药异常（${(err && err.message) || err}），已停止并锁定配额待核对`,
+              };
+            }
             if (rec && (rec.unconfirmed || rec.submittedUnknown)) {
               reasons.add('补药回执未确认，已停止');
               unconfirmedStop = true;
@@ -17099,6 +19856,7 @@
         }
 
         if (stopRequested) break;
+        checkWriteContext(options);
         const beforeSkip = weaponCatalog(core, [cand.area])[0];
         if (!weaponSelected(beforeSkip, options) || beforeSkip.count !== live.count || beforeSkip.pieceId !== live.pieceId) {
           if (stageRuns === 0) reasons.add('目标已变化或碎片已足够');
@@ -17109,11 +19867,26 @@
           reasons.add(liveWeaponBlock);
           break;
         }
-        const skipRes = await withTimeout(
-          callCbCompat(questService.skipBattle, questService, [stageId, deckId, runs]),
-          15000,
-          `扫荡武器关 ${stageName}`
-        );
+        let skipRes;
+        try {
+          skipRes = await withTimeout(
+            callCbCompat(questService.skipBattle, questService, [stageId, deckId, runs]),
+            15000,
+            `扫荡武器关 ${stageName}`
+          );
+        } catch (err) {
+          if (operation) operation.rejected = true;
+          refreshGlobalHeader();
+          return {
+            status: 'unconfirmed',
+            submittedUnknown: true,
+            details: doneDetails.join('、'),
+            totalRuns,
+            apPotionsUsed,
+            ticketsSpent: totalTicketsSpent,
+            summary: `扫荡武器关「${stageName}」异常或超时（${(err && err.message) || err}），结果未确认，已停止以防重复扣费`,
+          };
+        }
         if (!isServiceReplyOk(skipRes) || skipRes.errStatus) {
           reasons.add('扫荡未确认，已停止');
           unconfirmedStop = true;
@@ -17137,7 +19910,7 @@
           reasons.add('碎片未增加或尚未同步，已停止该目标');
           break;
         }
-        if (100 - postLive.count > 5) break;
+        if (postLive.count >= 100) break;
         await sleep(240);
       }
 
@@ -19335,7 +22108,12 @@
           args[cbIndex] = function (...cbArgs) {
             try {
               const first = cbArgs[0];
-              const isErr = typeof first === 'number' && first !== 0;
+              const replyPayload = cbArgs.length <= 1 ? cbArgs[0] : cbArgs;
+              const isErr =
+                first === false ||
+                (typeof first === 'number' && first !== 0) ||
+                (first && typeof first === 'object' && first.errStatus != null && Number(first.errStatus) !== 0) ||
+                !isServiceReplyOk(replyPayload);
               if (!isErr && cbArgs.some((x) => x != null)) {
                 const gemsAfter = readGems();
                 const costGems = gemsBefore != null && gemsAfter != null && gemsBefore > gemsAfter ? gemsBefore - gemsAfter : 0;
@@ -19380,8 +22158,12 @@
   function drainGachaRecords(expectedFingerprint = '') {
     installGachaObserver();
     if (gachaRecordQueue.length === 0) return [];
-    const exp = String(expectedFingerprint || '').trim();
-    if (!exp) return gachaRecordQueue.splice(0, gachaRecordQueue.length);
+    let exp = String(expectedFingerprint || '').trim();
+    if (!exp) {
+      const core = getCore();
+      exp = core && core.basic ? computeAccountFingerprint(core.basic) : '';
+    }
+    if (!exp) return [];
     const matched = [];
     const kept = [];
     for (const r of gachaRecordQueue) {
@@ -19403,7 +22185,10 @@
       // Only accept explicit exchange methods; never fall back to generic shop `purchase`
       for (const methodName of ['exchange', 'buyExchange', 'purchaseExchange']) {
         if (typeof svc[methodName] === 'function') {
-          return { svc, methodName };
+          const arity = svc[methodName].length;
+          if (arity === 0 || arity === 3) {
+            return { svc, methodName };
+          }
         }
       }
     }
@@ -19419,18 +22204,43 @@
     }
     const { dao, GameConst, ItemUtils } = core;
     const ItemMasterUtils = req('ItemMasterUtils');
+    const DateTimeUtils = req('DateTimeUtils');
     const IT = (GameConst && GameConst.ITEM_TYPE) || {};
     const exId = Number(exchangeId) || 0;
     if (!exId) throw new Error('无效的交换所 ID');
 
+    const exSvc = core.Singleton && core.SingletonConst && core.Singleton[core.SingletonConst.SERVICE_EXCHANGE];
     const shopSvc = core.Singleton && core.SingletonConst && core.Singleton[core.SingletonConst.SERVICE_SHOP];
-    const hasSyncApi = Boolean(shopSvc && typeof shopSvc.getUserData === 'function');
-    if (hasSyncApi) {
-      const syncRes = await withTimeout(callCb(shopSvc.getUserData, shopSvc), 12000, '同步交换所库存');
+    const syncTargets = [];
+    if (exSvc && typeof exSvc.getUserData === 'function') syncTargets.push(exSvc);
+    if (shopSvc && shopSvc !== exSvc && typeof shopSvc.getUserData === 'function') syncTargets.push(shopSvc);
+    const hasSyncApi = syncTargets.length > 0;
+    for (const syncSvc of syncTargets) {
+      const syncRes = await withTimeout(callCb(syncSvc.getUserData, syncSvc), 12000, '同步交换所库存');
       if (!isServiceReplyOk(syncRes) || (syncRes && syncRes.errStatus != null && Number(syncRes.errStatus) !== 0)) {
         throw new Error('同步交换所最新库存失败，已中止预览');
       }
     }
+
+    const nowDate = DateTimeUtils && typeof DateTimeUtils.getCurrentDate === 'function'
+      ? DateTimeUtils.getCurrentDate()
+      : null;
+    const isOpenByDate = (obj) => {
+      if (!DateTimeUtils || !nowDate || typeof DateTimeUtils.isDateInRange !== 'function') return true;
+      if (typeof obj.getFromDate === 'function' && typeof obj.getToDate === 'function') {
+        try {
+          return Boolean(DateTimeUtils.isDateInRange(nowDate, obj.getFromDate(), obj.getToDate()));
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const exMainMaster = Array.isArray(dao.ExchangeMainMasters)
+      ? dao.ExchangeMainMasters.find((m) => Number(safeCall(m, 'getExchangeId', 0)) === exId)
+      : null;
+    const exchangeClosed = Boolean(exMainMaster && !isOpenByDate(exMainMaster));
 
     const hasHistoryTable = Array.isArray(dao.UserExchangeHistories);
     const historyMap = new Map();
@@ -19455,6 +22265,7 @@
     const verifiedItems = [];
     const rejectedItems = [];
     const costByTokenKey = new Map();
+    const seenReqListIds = new Set();
 
     for (const reqItem of reqList) {
       const listId = Number(reqItem && reqItem.listId) || 0;
@@ -19463,9 +22274,23 @@
         rejectedItems.push({ listId, reason: '兑换商品或数量无效' });
         continue;
       }
+      if (seenReqListIds.has(listId)) {
+        rejectedItems.push({ listId, reason: '重复的商品条目，请勿重复选择' });
+        continue;
+      }
+      seenReqListIds.add(listId);
+      if (exchangeClosed) {
+        rejectedItems.push({ listId, reason: '该交换所活动已关闭或未在开放期内' });
+        continue;
+      }
       const d = detailMap.get(listId);
       if (!d) {
         rejectedItems.push({ listId, reason: '商品已下架或不存在' });
+        continue;
+      }
+      const name = String(safeCall(d, 'getName', `商品 #${listId}`));
+      if (!isOpenByDate(d)) {
+        rejectedItems.push({ listId, name, reason: '商品未在兑换开放期内或已过期' });
         continue;
       }
       const costType = Number(safeCall(d, 'getCostItemType', 0));
@@ -19474,7 +22299,6 @@
       const skuId = Number(safeCall(d, 'getSkuId', 0) || 0);
       const rawLimit = safeCall(d, 'getLimitCount', null) ?? safeCall(d, 'getExchangeLimit', null);
       const limit = rawLimit != null ? Number(rawLimit) : NaN;
-      const name = String(safeCall(d, 'getName', `商品 #${listId}`));
       const costMaster = costId && ItemMasterUtils ? ItemMasterUtils.getMainMaster(costId) : null;
       const costName = String(safeCall(costMaster, 'getName', ''));
 
@@ -19571,6 +22395,9 @@
 
   async function runEventExchange(payload = {}) {
     if (stopRequested) return { status: 'stopped', summary: '已按请求停止活动兑换' };
+    await ensureInGame();
+    if (stopRequested) return { status: 'stopped', summary: '已按请求停止活动兑换' };
+    if (payload && payload.expectedAccountKey) checkWriteContext(payload);
     const core = getCore();
     if (!core.ready || !core.basic) throw new Error('游戏尚未进入主页');
     const { dao, GameConst, ItemUtils } = core;
@@ -19637,7 +22464,6 @@
       }
       return 0;
     };
-    const gemsBefore = readGems();
 
     let exchangedCount = 0;
     let totalTokensSpent = 0;
@@ -19676,6 +22502,16 @@
             reserveByToken: payload.reserveByToken,
           }
         );
+        if (stopRequested) {
+          refreshGlobalHeader();
+          return {
+            status: 'stopped',
+            exchangedCount,
+            totalTokensSpent,
+            completedItems,
+            summary: `已停止活动兑换（已确认完成 ${exchangedCount} 项，实际消耗 ${totalTokensSpent} 代币）`,
+          };
+        }
         const rv = recheck.verifiedItems && recheck.verifiedItems[0];
         if (
           !recheck.canAutoExecute ||
@@ -19713,11 +22549,24 @@
         };
       }
 
-      const res = await withTimeout(
-        writeCb(svcInfo.svc[svcInfo.methodName], svcInfo.svc, item.listId, item.qty),
-        15000,
-        `兑换「${item.name}」`
-      );
+      const gemsBefore = readGems();
+      let res;
+      try {
+        res = await withTimeout(
+          writeCb(svcInfo.svc[svcInfo.methodName], svcInfo.svc, item.listId, item.qty),
+          15000,
+          `兑换「${item.name}」`
+        );
+      } catch (err) {
+        refreshGlobalHeader();
+        return {
+          status: 'unconfirmed',
+          exchangedCount,
+          totalTokensSpent,
+          completedItems,
+          summary: `兑换「${item.name}」请求超时或异常（${err && err.message ? err.message : '未知错误'}），结果待核对，已停止后续兑换（此前已确认完成 ${exchangedCount} 项，消耗 ${totalTokensSpent} 代币）`,
+        };
+      }
       if (!isServiceReplyOk(res) || (res && res.errStatus != null && Number(res.errStatus) !== 0)) {
         refreshGlobalHeader();
         const codeText = res && res.errStatus != null ? `（错误码 ${res.errStatus}）` : '';

@@ -2,6 +2,7 @@
 <html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>神绊双服助手</title>
   <style>
@@ -1598,6 +1599,7 @@
 
     // Cached dynamic module payloads
     let favoriteStagesCache = [];
+    let equipSalePreviewCache = null;
     let wikiDataCache = null;
     let dualCompareCache = null;
     let gachaHistoryCache = null;
@@ -1643,7 +1645,12 @@
     }
 
     function buildRunConfig(extraOptions) {
-      const safeOpts = { ...config.options, ...(extraOptions || {}) };
+      const expectedAccountKey = currentExpectedAccountKey();
+      const safeOpts = {
+        ...config.options,
+        ...(expectedAccountKey ? { expectedAccountKey } : {}),
+        ...(extraOptions || {}),
+      };
       delete safeOpts.raidBossDecksByRegion;
       return {
         tasks: { ...config.tasks },
@@ -1672,6 +1679,7 @@
 
     function clearTransientCaches() {
       favoriteStagesCache = [];
+      equipSalePreviewCache = null;
       wikiDataCache = dualCompareCache = gachaHistoryCache = wikiEffectResultCache = null;
       $('sel-fav-stage').innerHTML = '<option value="">请先点「扫描收藏」</option>';
       $('wiki-modal').style.display = 'none';
@@ -1738,7 +1746,12 @@
     function saveConfig() {
       try {
         const b = bridge();
-        if (b && b.saveConfig) b.saveConfig(JSON.stringify(config));
+        if (b && b.saveConfig) {
+          const ok = b.saveConfig(JSON.stringify(config));
+          if (ok === false && typeof showToast === 'function') {
+            showToast('error', '配置保存失败（配置体过大或格式异常）');
+          }
+        }
       } catch {}
     }
 
@@ -1803,13 +1816,37 @@
           runBtn.disabled = busy;
           runBtn.addEventListener('click', (e) => {
             e.stopPropagation();
+            const expectedAccountKey = currentExpectedAccountKey();
+            if (!expectedAccountKey) {
+              showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+              return;
+            }
             if (key === 'equipSale') {
-              openConfirmModal('确认单项清理狗粮武器？', '将出售未锁定、未装备、未强化的 N+R 武器（不动 SSR+），确认继续吗？', () => {
-                sendCommand('runSingleDaily', { taskKey: key, config: buildRunConfig() });
+              if (!equipSalePreviewCache || equipSalePreviewCache.accountKey !== expectedAccountKey || !Array.isArray(equipSalePreviewCache.expectedCds)) {
+                sendCommand('previewEquipSale');
+                showToast('warn', '请先点击「预览狗粮」确认待售清单后再单项清理！');
+                return;
+              }
+              if (equipSalePreviewCache.expectedCds.length === 0) {
+                showToast('info', '当前没有符合安全条件的待售狗粮武器');
+                return;
+              }
+              const previewedCds = [...equipSalePreviewCache.expectedCds];
+              const previewCount = safeNum(equipSalePreviewCache.count, previewedCds.length);
+              openConfirmModal('确认单项清理狗粮武器？', `预览到 ${previewCount} 件 N+R 未锁定/未装备/未强化狗粮武器（不动 SSR+），确认全部出售吗？`, () => {
+                if (currentExpectedAccountKey() !== expectedAccountKey) {
+                  showToast('warn', '账号已变化，请重新预览后再清理');
+                  return;
+                }
+                equipSalePreviewCache = null;
+                sendCommand('runSingleDaily', {
+                  taskKey: key,
+                  config: buildRunConfig({ expectedAccountKey, expectedCds: previewedCds, requireExpectedCds: true }),
+                });
               });
               return;
             }
-            sendCommand('runSingleDaily', { taskKey: key, config: buildRunConfig() });
+            sendCommand('runSingleDaily', { taskKey: key, config: buildRunConfig({ expectedAccountKey }) });
           });
           item.appendChild(runBtn);
         }
@@ -2070,8 +2107,17 @@
           btn.textContent = `${o.name}${safeNum(o.bonus) ? ' +' + safeNum(o.bonus) + '%' : ''}`;
           btn.disabled = Boolean(runningState.active);
           btn.addEventListener('click', () => {
+            const expectedAccountKey = currentExpectedAccountKey();
+            if (!expectedAccountKey) {
+              showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+              return;
+            }
             sendCommand('saToggleOrder', {
-              payload: { eventId: safeNum(chosen.eventId), items: [{ orderUniqueId: safeNum(o.orderUniqueId), isSelected: !o.selected }] },
+              payload: {
+                eventId: safeNum(chosen.eventId),
+                expectedAccountKey,
+                items: [{ orderUniqueId: safeNum(o.orderUniqueId), isSelected: !o.selected }],
+              },
             });
           });
           orderPills.appendChild(btn);
@@ -2339,8 +2385,8 @@
         if (!t.el) continue;
         t.el.innerHTML = `<option value="0">${t.defLabel}</option>`;
         decks.forEach((d, idx) => {
-          const grp = Math.floor(idx / 10) + 1;
-          const pos = (idx % 10) + 1;
+          const grp = Number(d.group) > 0 ? Number(d.group) : Math.floor(idx / 10) + 1;
+          const pos = Number(d.id) > 0 ? (((Number(d.id) % 1000) - 1) % 10) + 1 : (idx % 10) + 1;
           const opt = document.createElement('option');
           opt.value = String(d.id);
           const nm = d.name ? ` · ${d.name}` : '';
@@ -2447,11 +2493,22 @@
         $('rep-raid-potions').textContent = `${p.bpPotionsUsed || 0}/${p.apPotionsUsed || 0}`;
       } else if (ev.type === 'equipSalePreview' && p) {
         const box = $('equip-sale-preview-box');
-        const cnt = Number(p.candidateCount ?? (Array.isArray(p.candidates) ? p.candidates.length : 0));
-        const gold = Number(p.estimatedGold || 0);
+        const rawCds = Array.isArray(p.expectedCds)
+          ? p.expectedCds
+          : (Array.isArray(p.candidates)
+            ? p.candidates.map((c) => (c && typeof c === 'object' ? (c.cd ?? c.equipmentCd ?? c.id) : c)).filter((x) => x != null)
+            : []);
+        const cnt = safeNum(p.candidateCount ?? (Array.isArray(p.candidates) ? p.candidates.length : rawCds.length), 0);
+        const gold = safeNum(p.estimatedGold, 0);
+        equipSalePreviewCache = {
+          accountKey: p.expectedAccountKey || currentExpectedAccountKey(),
+          expectedCds: rawCds,
+          count: cnt,
+          previewAt: Date.now(),
+        };
         box.style.display = 'block';
         box.innerHTML = cnt > 0
-          ? `待售安全狗粮（N+R 未锁未装备）：<b>${cnt} 件</b>${gold ? `（预计 +${gold.toLocaleString()} 金币）` : ''}`
+          ? `待售安全狗粮（N+R 未锁未装备）：<b>${cnt} 件</b>${gold ? `（预计 +${escHtml(gold.toLocaleString())} 金币）` : ''}`
           : '当前背包没有符合安全条件（N+R 未锁定/未装备）的待售狗粮武器。';
       } else if (ev.type === 'repeatStages' && p) {
         repeatStagesCache = Array.isArray(p.stages) ? p.stages : [];
@@ -2528,7 +2585,7 @@
         const sel = $('sel-fav-stage');
         if (sel) {
           sel.innerHTML = favoriteStagesCache.length
-            ? favoriteStagesCache.map((s) => `<option value="${escHtml(s.stageId)}::${escHtml(s.source || '')}">${escHtml(s.name || s.label || ('关卡 #' + s.stageId))}${s.remainCount != null ? ` (余${s.remainCount})` : ''}</option>`).join('')
+            ? favoriteStagesCache.map((s) => `<option value="${safeNum(s.stageId)}::${escHtml(s.source || '')}">${escHtml(s.name || s.label || ('关卡 #' + safeNum(s.stageId)))}${s.remainCount != null ? ` (余${safeNum(s.remainCount)})` : ''}</option>`).join('')
             : '<option value="">未找到收藏关卡</option>';
         }
         showToast(favoriteStagesCache.length ? 'success' : 'warn', favoriteStagesCache.length ? `已扫描到 ${favoriteStagesCache.length} 个收藏关卡` : (p.error || '当前没有收藏的关卡'));
@@ -2579,7 +2636,7 @@
         if (box && Array.isArray(p.results)) {
           box.innerHTML = p.results.map((r) => {
             const color = r.ok ? '#34d399' : '#f87171';
-            const badge = r.ok ? `${r.ms}ms (HTTP ${r.status})` : `失败(${r.error || r.status || '超时'})`;
+            const badge = r.ok ? `${safeNum(r.ms)}ms (HTTP ${safeNum(r.status)})` : `失败(${r.error || r.status || '超时'})`;
             return `<div style="display:flex;justify-content:space-between;padding:2px 0;"><span>${escHtml(r.label)}</span><span style="color:${color};font-weight:600;">${escHtml(badge)}</span></div>`;
           }).join('');
         }
@@ -2711,7 +2768,12 @@
         showToast('warn', '请先点击「刷新」并选择要连刷的指定关卡');
         return;
       }
-      sendCommand('runPush', { config: buildRunConfig({ repeatStageId: repeatId }) });
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+        return;
+      }
+      sendCommand('runPush', { config: buildRunConfig({ repeatStageId: repeatId, expectedAccountKey }) });
     });
     $('btn-scan-repeat').addEventListener('click', () => sendCommand('scanRepeatStages'));
 
@@ -2785,17 +2847,35 @@
     $('btn-sa-scan').addEventListener('click', () => sendCommand('scanScoreAttack'));
     $('sel-sa-event').addEventListener('change', () => renderScoreAttack());
     $('btn-sa-order-all').addEventListener('click', () => {
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+        return;
+      }
       const ev = scoreAttackCache && (scoreAttackCache.events || []).find((e) => String(e.eventId) === $('sel-sa-event').value);
       if (!ev || !ev.orders || !ev.orders.length) return;
       sendCommand('saToggleOrder', {
-        payload: { eventId: ev.eventId, items: ev.orders.map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: true })) },
+        payload: {
+          eventId: ev.eventId,
+          expectedAccountKey,
+          items: ev.orders.map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: true })),
+        },
       });
     });
     $('btn-sa-order-clear').addEventListener('click', () => {
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+        return;
+      }
       const ev = scoreAttackCache && (scoreAttackCache.events || []).find((e) => String(e.eventId) === $('sel-sa-event').value);
       if (!ev || !ev.orders || !ev.orders.length) return;
       sendCommand('saToggleOrder', {
-        payload: { eventId: ev.eventId, items: ev.orders.map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: false })) },
+        payload: {
+          eventId: ev.eventId,
+          expectedAccountKey,
+          items: ev.orders.map((o) => ({ orderUniqueId: o.orderUniqueId, isSelected: false })),
+        },
       });
     });
     $('btn-sa-run').addEventListener('click', () => {
@@ -2805,10 +2885,16 @@
         showToast('warn', '请先刷新并选择武斗会活动与关卡');
         return;
       }
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+        return;
+      }
       sendCommand('runScoreAttack', {
         payload: {
           eventId,
           stageId,
+          expectedAccountKey,
           maxBattles: Number(config.options.saMaxBattles) || 5,
           deckStrategy: config.options.saDeckStrategy || 'last',
           deckId: Number(config.options.saDeckId) || 0,
@@ -2822,8 +2908,17 @@
         showToast('warn', '请先刷新并选择武斗会活动与关卡');
         return;
       }
+      const expectedAccountKey = currentExpectedAccountKey();
+      if (!expectedAccountKey) {
+        showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再试');
+        return;
+      }
       openConfirmModal('确认一键扫荡武斗会？', '将按当前最高分扫荡所选武斗会关卡的今日剩余次数，确认继续吗？', () => {
-        sendCommand('saSkip', { payload: { eventId, stageId } });
+        if (currentExpectedAccountKey() !== expectedAccountKey) {
+          showToast('warn', '账号已变化，请重新确认');
+          return;
+        }
+        sendCommand('saSkip', { payload: { eventId, stageId, expectedAccountKey } });
       });
     });
 
@@ -2842,6 +2937,10 @@
         showToast('warn', '当前账号身份尚未就绪，请等待进入游戏主页后再洗练');
         return;
       }
+      const bookObj = ringOverviewCache && Array.isArray(ringOverviewCache.books)
+        ? ringOverviewCache.books.find((b) => `${safeNum(b.itemType)}:${safeNum(b.itemId)}` === bookKey)
+        : null;
+      const expectedBookCount = bookObj && Number.isFinite(Number(bookObj.count)) ? Number(bookObj.count) : null;
       const bookText = $('sel-ring-book').options[$('sel-ring-book').selectedIndex].text;
       const maxDraws = Number(config.options.ringMaxDraws) || 100;
       const batchSize = Number(config.options.ringBatchSize) || 50;
@@ -2855,6 +2954,7 @@
               unitType,
               bookKey,
               expectedAccountKey,
+              ...(expectedBookCount !== null ? { expectedBookCount } : {}),
               batchSize,
               maxDraws,
               stopMinRank: Number(config.options.ringStopMinRank) || 0,
@@ -3302,10 +3402,10 @@
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 2px;border-bottom:1px solid rgba(148,163,184,0.12);">
           <div style="min-width:0;flex:1;">
             <div style="font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.name || '未命名预设')}</div>
-            <div style="font-size:10px;color:var(--muted);">${p.accountFingerprint ? "来自槽位 #" + safeNum(p.deckId) : "旧预设无账号信息，请重新保存"} · ${p.createdAt ? new Date(p.createdAt).toLocaleDateString() : ''}</div>
+            <div style="font-size:10px;color:var(--muted);">${p.accountFingerprint ? "来自槽位 #" + safeNum(p.deckId) : "旧预设无账号信息，请重新保存"} · ${p.createdAt ? escHtml(new Date(p.createdAt).toLocaleDateString()) : ''}</div>
           </div>
-          <button type="button" class="mini-btn gold" data-preset-apply="${idx}" ${p.accountFingerprint ? "" : "disabled"}>套用</button>
-          <button type="button" class="mini-btn" data-preset-del="${idx}">删</button>
+          <button type="button" class="mini-btn gold" data-preset-apply="${safeNum(idx)}" ${p.accountFingerprint ? "" : "disabled"}>套用</button>
+          <button type="button" class="mini-btn" data-preset-del="${safeNum(idx)}">删</button>
         </div>
       `).join('');
       for (const btn of box.querySelectorAll('[data-preset-apply]')) {
@@ -3493,29 +3593,117 @@
     $('btn-export-config')?.addEventListener('click', () => {
       const safeClone = JSON.parse(JSON.stringify(config));
       delete safeClone.deckSnapshots;
+      delete safeClone.deckPresets;
+      delete safeClone.customTwUrl;
       const jsonStr = JSON.stringify(safeClone, null, 2);
       if (bridge() && bridge().copyToClipboard && bridge().copyToClipboard(jsonStr)) {
-        showToast('success', '配置已复制到剪贴板（不含账号凭据）');
+        showToast('success', '配置已复制到剪贴板（不含账号凭据与预设）');
       } else {
         showToast('warn', '写入剪贴板失败');
       }
     });
+    const IMPORT_FORBIDDEN_KEYS = new Set(['customTwUrl', 'deckSnapshots', 'deckPresets', '__proto__', 'constructor', 'prototype']);
+    const IMPORT_TASK_KEYS = new Set(DAILY_ITEMS.map((x) => x[0]));
+    const IMPORT_BOOL_OPTS = new Set([
+      'dailyUseApPotion', 'dailyApLimitedOnly', 'allowSkipTickets', 'eventBoxAutoReset', 'claimEventMissions',
+      'upgradeCharAbilities', 'raidFollowGameBossFilter', 'raidUseBpPotion', 'raidBpLimitedOnly', 'raidUseApPotion',
+      'raidApLimitedOnly', 'raidAutoRescue', 'pushUseApPotion', 'pushApLimitedOnly', 'wqAllowTickets', 'wqUseApPotion',
+    ]);
+    const IMPORT_NUM_OPTS = {
+      maxApPotions: [1, 999], growthAttr: [0, 6], raidHostAttr: [0, 6], raidFriendAttr: [0, 6],
+      raidMaxEntryCount: [0, 30], raidMinBossHpPct: [0, 100], raidMaxMembers: [0, 30], raidMinHpPct: [0, 100],
+      raidMaxDurationMin: [0, 720], raidMaxConsecutiveLosses: [0, 50], raidMaxBattles: [1, 500],
+      raidSwitchTurn: [0, 3], raidDeckId: [0, 999999], raidMaxBpPotions: [1, 999], raidMaxApPotions: [1, 999],
+      dailyMaxApPotions: [0, 999], dailyMaxBpPotions: [0, 999], dailyMaxSkipTickets: [0, 999],
+      favMaxCount: [1, 50], favMaxTickets: [0, 999], repeatStageId: [0, 99999999], pushApBoostMult: [1, 6],
+      pushMaxStages: [1, 100], pushDeckId: [0, 999999], pushFriendAttr: [0, 6], pushMaxApPotions: [1, 999],
+      wqMult: [1, 6], wqMaxRuns: [1, 200], wqMaxApPotions: [1, 999], miningLimit: [1, 100],
+      saMaxBattles: [1, 30], saDeckId: [0, 999999], ringBatchSize: [1, 999], ringMaxDraws: [1, 9999],
+      ringStopMinRank: [0, 4], ringStopMinValue: [0, 999], deckStartId: [0, 999999], deckAttr: [0, 6], apReserve: [0, 999],
+    };
+    const IMPORT_STR_OPTS = {
+      raidCategory: new Set(['auto', 'event', 'regular']),
+      raidMode: new Set(['rescue', 'host', 'both']),
+      raidRescueSource: new Set(['all', 'guild', 'friend']),
+      raidDeckStrategy: new Set(['last', 'counter', 'fixed']),
+      pushTarget: new Set(['main_normal', 'main_hard', 'event', 'event_daily_battle', 'repeat_stage']),
+      repeatStageSource: new Set(['event', 'main', 'side', 'daily', 'weapon']),
+      pushDeckStrategy: new Set(['counter', 'last', 'fixed']),
+      wqMode: new Set(['farm', 'battle', 'first']),
+      saDeckStrategy: new Set(['last', 'counter', 'fixed']),
+      ringUnitType: new Set(['character', 'summon']),
+      ringStopMatchMode: new Set(['any', 'all']),
+      deckDamageType: new Set(['auto', 'physical', 'magic']),
+    };
+    function assertNoProtoKeys(obj) {
+      if (!obj || typeof obj !== 'object') return;
+      for (const bad of ['__proto__', 'constructor', 'prototype']) {
+        if (Object.prototype.hasOwnProperty.call(obj, bad)) {
+          throw new Error(`检测到危险属性 ${bad}`);
+        }
+      }
+    }
     $('btn-import-config')?.addEventListener('click', () => {
       if (!bridge() || !bridge().readFromClipboard) return;
       const raw = bridge().readFromClipboard();
       if (!raw || !raw.trim().startsWith('{')) return showToast('warn', '剪贴板中没有有效的 JSON 配置');
       try {
         const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || !parsed.options) throw new Error('格式缺少 options');
-        config = {
-          ...config,
-          ...parsed,
-          tasks: { ...config.tasks, ...(parsed.tasks || {}) },
-          options: { ...config.options, ...(parsed.options || {}) },
-        };
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.options || typeof parsed.options !== 'object' || Array.isArray(parsed.options)) {
+          throw new Error('格式缺少 options');
+        }
+        assertNoProtoKeys(parsed);
+        assertNoProtoKeys(parsed.tasks);
+        assertNoProtoKeys(parsed.options);
+
+        for (const k of ['keepScreenOn', 'cnPatchEnabled', 'powerSaverMode', 'muted', 'autoReclaimMemory', 'autoReconnect']) {
+          if (Object.prototype.hasOwnProperty.call(parsed, k) && typeof parsed[k] === 'boolean') {
+            config[k] = parsed[k];
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(parsed, 'siteEdition') && typeof parsed.siteEdition === 'string') {
+          config.siteEdition = normalizeEditionId(parsed.siteEdition);
+        }
+        if (Object.prototype.hasOwnProperty.call(parsed, 'uiTheme') && (parsed.uiTheme === 'dark' || parsed.uiTheme === 'light')) {
+          config.uiTheme = parsed.uiTheme;
+          applyTheme(config.uiTheme);
+        }
+        if (parsed.tasks && typeof parsed.tasks === 'object' && !Array.isArray(parsed.tasks)) {
+          for (const k of Object.keys(parsed.tasks)) {
+            if (IMPORT_TASK_KEYS.has(k) && !IMPORT_FORBIDDEN_KEYS.has(k) && typeof parsed.tasks[k] === 'boolean') {
+              config.tasks[k] = parsed.tasks[k];
+            }
+          }
+        }
+        const inOpts = parsed.options;
+        for (const k of Object.keys(inOpts)) {
+          if (IMPORT_FORBIDDEN_KEYS.has(k)) continue;
+          const v = inOpts[k];
+          if (IMPORT_BOOL_OPTS.has(k)) {
+            if (typeof v === 'boolean') config.options[k] = v;
+          } else if (Object.prototype.hasOwnProperty.call(IMPORT_NUM_OPTS, k)) {
+            const n = Number(v);
+            if (Number.isFinite(n)) {
+              const [minV, maxV] = IMPORT_NUM_OPTS[k];
+              config.options[k] = Math.max(minV, Math.min(maxV, Math.floor(n)));
+            }
+          } else if (Object.prototype.hasOwnProperty.call(IMPORT_STR_OPTS, k)) {
+            if (typeof v === 'string' && IMPORT_STR_OPTS[k].has(v)) {
+              config.options[k] = v;
+            }
+          } else if (k === 'ringStopKeyword') {
+            if (typeof v === 'string') config.options.ringStopKeyword = v.slice(0, 120);
+          } else if (k === 'raidDifficulties' && Array.isArray(v)) {
+            const validDiffs = v.map(Number).filter((d) => [10, 20, 30, 40, 41, 50, 60].includes(d));
+            if (validDiffs.length) config.options.raidDifficulties = [...new Set(validDiffs)].sort((a, b) => a - b);
+          } else if (k === 'miningCategories' && Array.isArray(v)) {
+            const validCats = v.filter((c) => ['character', 'summon', 'main', 'side', 'event'].includes(c));
+            if (validCats.length) config.options.miningCategories = [...new Set(validCats)];
+          }
+        }
         saveConfig();
         syncFormFromConfig();
-        showToast('success', '已从剪贴板导入配置');
+        showToast('success', '已安全导入配置（已过滤敏感与非白名单字段）');
       } catch (err) {
         showToast('error', `配置导入失败：${err.message || err}`);
       }
@@ -3633,32 +3821,32 @@
               ${portraits.map((p, i) => `<button type="button" class="mini-btn ${i === 0 ? 'gold' : ''}" data-purl="${escHtml(p.url)}">${escHtml(p.label || ('立绘 ' + (i + 1)))}</button>`).join('')}
             </div>
           </div>`
-        : (d.iconPath ? `<div style="display:flex;justify-content:center;margin-bottom:10px;"><div class="wiki-avatar-wrap r${d.rarity || 4}" style="width:76px;height:76px;"><img data-icon-src="${escHtml(d.iconPath)}" style="display:none;" /><span class="wiki-avatar-ph">${escHtml((d.rarityLabel || '').slice(0, 3))}</span></div></div>` : '');
+        : (d.iconPath ? `<div style="display:flex;justify-content:center;margin-bottom:10px;"><div class="wiki-avatar-wrap r${safeNum(d.rarity, 4)}" style="width:76px;height:76px;"><img data-icon-src="${escHtml(d.iconPath)}" style="display:none;" /><span class="wiki-avatar-ph">${escHtml((d.rarityLabel || '').slice(0, 3))}</span></div></div>` : '');
 
       const hasStats = d.hp != null || d.atk != null || d.matk != null;
       const statsHtml = hasStats
         ? `<div class="stat-grid-6">
-            <div class="stat-cell"><span>HP</span><strong>${d.hp != null ? d.hp : '-'}</strong></div>
-            <div class="stat-cell"><span>物攻 ATK</span><strong>${d.atk != null ? d.atk : '-'}</strong></div>
-            <div class="stat-cell"><span>魔攻 MATK</span><strong>${d.matk != null ? d.matk : '-'}</strong></div>
-            <div class="stat-cell"><span>物防 DEF</span><strong>${d.def != null ? d.def : '-'}</strong></div>
-            <div class="stat-cell"><span>魔防 MDEF</span><strong>${d.mdef != null ? d.mdef : '-'}</strong></div>
-            <div class="stat-cell"><span>速度 SPD</span><strong>${d.spd != null ? d.spd : '-'}</strong></div>
+            <div class="stat-cell"><span>HP</span><strong>${d.hp != null ? safeNum(d.hp) : '-'}</strong></div>
+            <div class="stat-cell"><span>物攻 ATK</span><strong>${d.atk != null ? safeNum(d.atk) : '-'}</strong></div>
+            <div class="stat-cell"><span>魔攻 MATK</span><strong>${d.matk != null ? safeNum(d.matk) : '-'}</strong></div>
+            <div class="stat-cell"><span>物防 DEF</span><strong>${d.def != null ? safeNum(d.def) : '-'}</strong></div>
+            <div class="stat-cell"><span>魔防 MDEF</span><strong>${d.mdef != null ? safeNum(d.mdef) : '-'}</strong></div>
+            <div class="stat-cell"><span>速度 SPD</span><strong>${d.spd != null ? safeNum(d.spd) : '-'}</strong></div>
           </div>`
         : '';
 
       const skills = Array.isArray(d.skills) ? d.skills : [];
       const skillsHtml = skills.length
-        ? `<div style="font-size:12px;font-weight:700;color:var(--muted);margin:6px 2px 5px;">技能列表（${skills.length}）</div>` +
+        ? `<div style="font-size:12px;font-weight:700;color:var(--muted);margin:6px 2px 5px;">技能列表（${safeNum(skills.length)}）</div>` +
           skills.map((s) => `<div class="skill-card">
-            <div class="skill-card-title"><span>${escHtml(s.name || '技能')}</span><span style="font-size:10.5px;color:var(--gold);font-weight:600;">${escHtml(s.typeLabel || s.kindLabel || (s.sp ? 'SP ' + s.sp : ''))}</span></div>
+            <div class="skill-card-title"><span>${escHtml(s.name || '技能')}</span><span style="font-size:10.5px;color:var(--gold);font-weight:600;">${escHtml(s.typeLabel || s.kindLabel || (s.sp ? 'SP ' + safeNum(s.sp) : ''))}</span></div>
             <div class="skill-card-desc">${escHtml(s.description || s.desc || '暂无描述')}</div>
           </div>`).join('')
         : '';
 
       const abilities = Array.isArray(d.abilities) ? d.abilities : [];
       const abilitiesHtml = abilities.length
-        ? `<div style="font-size:12px;font-weight:700;color:var(--muted);margin:8px 2px 5px;">被动能力 / 特性（${abilities.length}）</div>` +
+        ? `<div style="font-size:12px;font-weight:700;color:var(--muted);margin:8px 2px 5px;">被动能力 / 特性（${safeNum(abilities.length)}）</div>` +
           abilities.map((a) => `<div class="skill-card">
             <div class="skill-card-title"><span>${escHtml(a.name || '被动')}</span><span style="font-size:10.5px;color:var(--ok);font-weight:600;">${escHtml(a.unlockLabel || '')}</span></div>
             <div class="skill-card-desc">${escHtml(a.description || a.desc || '暂无描述')}</div>
@@ -3731,18 +3919,18 @@
           body.innerHTML = '<div class="empty-hint">正在读取抽卡记录…</div>';
           return;
         }
-        const poolRows = (g.pools || []).map((x) => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border-subtle);"><span>${escHtml(x.name)}</span><span style="color:var(--gold);font-weight:700;">${x.pulls}抽 · SSR ${x.ssr}</span></div>`).join('') || '<div class="empty-hint">暂无分池统计</div>';
+        const poolRows = (g.pools || []).map((x) => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border-subtle);"><span>${escHtml(x.name)}</span><span style="color:var(--gold);font-weight:700;">${safeNum(x.pulls)}抽 · SSR ${safeNum(x.ssr)}</span></div>`).join('') || '<div class="empty-hint">暂无分池统计</div>';
         const recRows = (g.records || []).slice(0, 60).map((r) => {
-          const itemsStr = (r.items || []).map((it) => `${Number(it.rarity) >= 4 ? '★SSR ' : ''}${it.name || it.id}`).join('、') || `${r.count || 1}连`;
-          return `<div style="padding:7px 0;border-bottom:1px solid var(--border-subtle);"><div style="display:flex;justify-content:space-between;color:var(--muted);font-size:11px;"><span>${escHtml(r.gachaName || '卡池')} · ${r.ts ? new Date(r.ts).toLocaleString() : ''}</span><button type="button" class="mini-btn" data-grec-del="${escHtml(r.id || '')}">删</button></div><div style="color:var(--text);margin-top:2px;font-weight:500;">${escHtml(itemsStr)}</div></div>`;
+          const itemsStr = (r.items || []).map((it) => `${safeNum(it.rarity) >= 4 ? '★SSR ' : ''}${it.name || it.id}`).join('、') || `${safeNum(r.count, 1)}连`;
+          return `<div style="padding:7px 0;border-bottom:1px solid var(--border-subtle);"><div style="display:flex;justify-content:space-between;color:var(--muted);font-size:11px;"><span>${escHtml(r.gachaName || '卡池')} · ${r.ts ? escHtml(new Date(r.ts).toLocaleString()) : ''}</span><button type="button" class="mini-btn" data-grec-del="${escHtml(r.id || '')}">删</button></div><div style="color:var(--text);margin-top:2px;font-weight:500;">${escHtml(itemsStr)}</div></div>`;
         }).join('') || '<div class="empty-hint">游戏内抽卡后将自动采集记录</div>';
         body.innerHTML = `
           <div class="card">
             <div class="card-head"><div class="card-title">抽卡总览</div><div style="display:flex;gap:5px;"><button type="button" class="mini-btn gold" id="btn-gacha-export">导出CSV</button><button type="button" class="mini-btn" id="btn-gacha-clear">清空</button></div></div>
             <div class="stat-grid-6" style="margin-bottom:0;">
-              <div class="stat-cell"><span>总抽数</span><strong style="color:var(--accent);">${g.totalPulls || 0}</strong></div>
-              <div class="stat-cell"><span>SSR 出货</span><strong style="color:var(--gold);">${g.ssrCount || 0}</strong></div>
-              <div class="stat-cell"><span>SSR 概率</span><strong style="color:var(--ok);">${g.ssrRate || 0}%</strong></div>
+              <div class="stat-cell"><span>总抽数</span><strong style="color:var(--accent);">${safeNum(g.totalPulls)}</strong></div>
+              <div class="stat-cell"><span>SSR 出货</span><strong style="color:var(--gold);">${safeNum(g.ssrCount)}</strong></div>
+              <div class="stat-cell"><span>SSR 概率</span><strong style="color:var(--ok);">${safeNum(g.ssrRate)}%</strong></div>
             </div>
           </div>
           <div class="card"><div class="card-title">卡池统计</div>${poolRows}</div>
@@ -3771,20 +3959,23 @@
       if (wikiActiveTab === 'dual') {
         const dc = dualCompareCache;
         if (!dc || !dc.ready) {
-          body.innerHTML = `<div class="card"><div class="card-title">双服未来视 & 持有对照</div><div style="color:var(--text-sub);">${escHtml((dc && dc.message) || '请分别在台服和日服登录并刷新一次百科，即可自动生成双服未来视对比！')}</div><div style="margin-top:8px;font-size:11.5px;color:var(--muted);">日服快照：${dc && dc.hasJp ? `已就绪 (${dc.jpCount.chars} 魂友 / ${dc.jpCount.summons} 神器)` : '未采集'}<br>台服快照：${dc && dc.hasTw ? `已就绪 (${dc.twCount.chars} 魂友 / ${dc.twCount.summons} 神器)` : '未采集'}</div></div>`;
+          body.innerHTML = `<div class="card"><div class="card-title">双服未来视 & 持有对照</div><div style="color:var(--text-sub);">${escHtml((dc && dc.message) || '请分别在台服和日服登录并刷新一次百科，即可自动生成双服未来视对比！')}</div><div style="margin-top:8px;font-size:11.5px;color:var(--muted);">日服快照：${dc && dc.hasJp ? `已就绪 (${safeNum(dc.jpCount && dc.jpCount.chars)} 魂友 / ${safeNum(dc.jpCount && dc.jpCount.summons)} 神器)` : '未采集'}<br>台服快照：${dc && dc.hasTw ? `已就绪 (${safeNum(dc.twCount && dc.twCount.chars)} 魂友 / ${safeNum(dc.twCount && dc.twCount.summons)} 神器)` : '未采集'}</div></div>`;
           return;
         }
-        const fut = (dc.futureUnits || []).slice(0, 90).map((u) => `
+        const fut = (dc.futureUnits || []).slice(0, 90).map((u) => {
+          const attrCode = safeNum(u.attr, 0);
+          return `
           <div class="wiki-unit-card">
             <div class="wiki-avatar-wrap r4">
               <img data-icon-src="${escHtml(u.iconPath || '')}" style="display:none;" />
               <span class="wiki-avatar-ph">${u.kind === 'summon' ? '神器' : '魂友'}</span>
-              ${ATTR_SHORT[u.attr] ? `<span class="wiki-attr-dot attr-${u.attr}">${ATTR_SHORT[u.attr]}</span>` : ''}
+              ${ATTR_SHORT[attrCode] ? `<span class="wiki-attr-dot attr-${attrCode}">${escHtml(ATTR_SHORT[attrCode])}</span>` : ''}
             </div>
             <div class="wiki-card-name">${escHtml(u.cnName || u.name)}</div>
             <div class="wiki-card-sub">SSR · ${u.kind === 'summon' ? '神器' : '魂友'}</div>
           </div>
-        `).join('');
+        `;
+        }).join('');
         const diff = (dc.boxDiff || []).slice(0, 80).map((u) => `
           <div class="wiki-item-row">
             <div class="wiki-item-icon"><img data-icon-src="${escHtml(u.iconPath || '')}" style="display:none;" /><span class="wiki-avatar-ph" style="font-size:10px;">${u.kind === 'summon' ? '神' : '魂'}</span></div>
@@ -3796,7 +3987,7 @@
           </div>
         `).join('');
         body.innerHTML = `
-          <div class="card"><div class="card-title">日服领先未实装 SSR（${(dc.futureUnits || []).length}）</div><div class="wiki-grid">${fut || '<div class="empty-hint">暂无未来视新单位</div>'}</div></div>
+          <div class="card"><div class="card-title">日服领先未实装 SSR（${safeNum((dc.futureUnits || []).length)}）</div><div class="wiki-grid">${fut || '<div class="empty-hint">暂无未来视新单位</div>'}</div></div>
           <div class="card"><div class="card-title">双服持有对照（前 80 项）</div>${diff}</div>
         `;
         bindLazyIcons(body);
@@ -3841,13 +4032,13 @@
             <div class="card-title">当前账号档案（${wikiDataCache.region === 'jp' ? '日服' : '台服'}）</div>
             <div class="stat-grid-6">
               <div class="stat-cell"><span>玩家名</span><strong>${escHtml(a.name || '-')}</strong></div>
-              <div class="stat-cell"><span>等级</span><strong>Lv.${a.rank || a.level || '-'}</strong></div>
-              <div class="stat-cell"><span>免费神绊石</span><strong style="color:var(--gem);">${a.freeGem != null ? a.freeGem : '-'}</strong></div>
-              <div class="stat-cell"><span>魂友持有</span><strong>${ownC}/${(wikiDataCache.characters || []).length}</strong></div>
-              <div class="stat-cell"><span>神器持有</span><strong>${ownS}/${(wikiDataCache.summons || []).length}</strong></div>
-              <div class="stat-cell"><span>武器收录</span><strong>${ownE}/${(wikiDataCache.equipments || []).length}</strong></div>
+              <div class="stat-cell"><span>等级</span><strong>Lv.${escHtml(String(a.rank ?? a.level ?? '-'))}</strong></div>
+              <div class="stat-cell"><span>免费神绊石</span><strong style="color:var(--gem);">${a.freeGem != null ? safeNum(a.freeGem) : '-'}</strong></div>
+              <div class="stat-cell"><span>魂友持有</span><strong>${safeNum(ownC)}/${safeNum((wikiDataCache.characters || []).length)}</strong></div>
+              <div class="stat-cell"><span>神器持有</span><strong>${safeNum(ownS)}/${safeNum((wikiDataCache.summons || []).length)}</strong></div>
+              <div class="stat-cell"><span>武器收录</span><strong>${safeNum(ownE)}/${safeNum((wikiDataCache.equipments || []).length)}</strong></div>
             </div>
-            <div style="font-size:11.5px;color:var(--muted);">道具素材 ${(wikiDataCache.items || []).length} 种 · 碎片 ${(wikiDataCache.pieces || []).length} 种 · 洗练词条 ${(wikiDataCache.rings || []).length} 种</div>
+            <div style="font-size:11.5px;color:var(--muted);">道具素材 ${safeNum((wikiDataCache.items || []).length)} 种 · 碎片 ${safeNum((wikiDataCache.pieces || []).length)} 种 · 洗练词条 ${safeNum((wikiDataCache.rings || []).length)} 种</div>
           </div>
         `;
         return;
@@ -3857,7 +4048,7 @@
 
       if (wikiActiveTab === 'items') {
         const list = (wikiDataCache.items || []).filter((it) => !q || String(it.name || '').toLowerCase().includes(q) || String(it.cnName || '').toLowerCase().includes(q));
-        body.innerHTML = `<div style="color:var(--muted);font-size:11.5px;margin-bottom:6px;">共 ${list.length} 种道具与素材</div>` +
+        body.innerHTML = `<div style="color:var(--muted);font-size:11.5px;margin-bottom:6px;">共 ${safeNum(list.length)} 种道具与素材</div>` +
           list.slice(0, 150).map((it) => `
             <div class="wiki-item-row">
               <div class="wiki-item-icon">
@@ -3868,7 +4059,7 @@
                 <div style="font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.cnName || it.name)}</div>
                 <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.cnName ? it.name : (it.category || it.description || ''))}</div>
               </div>
-              <div style="font-size:13px;font-weight:700;color:var(--accent);white-space:nowrap;">×${it.count != null ? it.count : 0}</div>
+              <div style="font-size:13px;font-weight:700;color:var(--accent);white-space:nowrap;">×${it.count != null ? safeNum(it.count) : 0}</div>
             </div>
           `).join('');
         bindLazyIcons(body);
@@ -3877,7 +4068,7 @@
 
       if (wikiActiveTab === 'pieces') {
         const list = (wikiDataCache.pieces || []).filter((pc) => !q || String(pc.name || '').toLowerCase().includes(q) || String(pc.cnName || '').toLowerCase().includes(q));
-        body.innerHTML = `<div style="color:var(--muted);font-size:11.5px;margin-bottom:6px;">共 ${list.length} 种碎片</div>` +
+        body.innerHTML = `<div style="color:var(--muted);font-size:11.5px;margin-bottom:6px;">共 ${safeNum(list.length)} 种碎片</div>` +
           list.slice(0, 150).map((pc) => `
             <div class="wiki-item-row">
               <div class="wiki-item-icon">
@@ -3888,7 +4079,7 @@
                 <div style="font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(pc.cnName || pc.name)}</div>
                 <div style="font-size:11px;color:var(--muted);">${escHtml(pc.kindLabel || '')} ${pc.ownedUnit ? '· 本体已持有' : '· 未持有本体'}</div>
               </div>
-              <div style="font-size:13px;font-weight:700;color:var(--gold);white-space:nowrap;">×${pc.count || 0}</div>
+              <div style="font-size:13px;font-weight:700;color:var(--gold);white-space:nowrap;">×${safeNum(pc.count)}</div>
             </div>
           `).join('');
         bindLazyIcons(body);
@@ -3906,19 +4097,22 @@
         if (q && !String(x.name || '').toLowerCase().includes(q) && !String(x.cnName || '').toLowerCase().includes(q)) return false;
         return true;
       });
-      body.innerHTML = `<div style="color:var(--muted);font-size:11.5px;margin-bottom:7px;">共 ${filtered.length} 项（点击卡片查看立绘、面板与技能详情）</div><div class="wiki-grid">` +
-        filtered.slice(0, 150).map((x) => `
-          <div class="wiki-unit-card ${x.owned ? '' : 'unowned'}" data-wdetail-kind="${kind}" data-wdetail-id="${x.id}">
-            <div class="wiki-avatar-wrap r${x.rarity || 1}">
+      body.innerHTML = `<div style="color:var(--muted);font-size:11.5px;margin-bottom:7px;">共 ${safeNum(filtered.length)} 项（点击卡片查看立绘、面板与技能详情）</div><div class="wiki-grid">` +
+        filtered.slice(0, 150).map((x) => {
+          const attrCode = safeNum(x.attr, 0);
+          return `
+          <div class="wiki-unit-card ${x.owned ? '' : 'unowned'}" data-wdetail-kind="${escHtml(kind)}" data-wdetail-id="${safeNum(x.id)}">
+            <div class="wiki-avatar-wrap r${safeNum(x.rarity, 1)}">
               <img data-icon-src="${escHtml(x.iconPath || '')}" style="display:none;" />
               <span class="wiki-avatar-ph">${escHtml((x.rarityLabel || '').slice(0, 3) || '#')}</span>
-              ${ATTR_SHORT[x.attr] ? `<span class="wiki-attr-dot attr-${x.attr}">${ATTR_SHORT[x.attr]}</span>` : ''}
-              ${x.owned && x.level ? `<span class="wiki-lv-tag">Lv.${x.level}</span>` : ''}
+              ${ATTR_SHORT[attrCode] ? `<span class="wiki-attr-dot attr-${attrCode}">${escHtml(ATTR_SHORT[attrCode])}</span>` : ''}
+              ${x.owned && x.level ? `<span class="wiki-lv-tag">Lv.${safeNum(x.level)}</span>` : ''}
             </div>
-            <div class="wiki-card-name">${escHtml(x.cnName || x.name || ('#' + x.id))}</div>
+            <div class="wiki-card-name">${escHtml(x.cnName || x.name || ('#' + safeNum(x.id)))}</div>
             <div class="wiki-card-sub">${escHtml(x.rarityLabel || '')}${x.weaponTypeLabel ? ' · ' + escHtml(x.weaponTypeLabel) : (x.owned ? '' : ' · 未持有')}</div>
           </div>
-        `).join('') + '</div>';
+        `;
+        }).join('') + '</div>';
       bindLazyIcons(body);
       for (const card of body.querySelectorAll('[data-wdetail-id]')) {
         card.addEventListener('click', () => {

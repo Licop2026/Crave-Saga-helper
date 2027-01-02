@@ -89,9 +89,9 @@ const {
 } = require('./region-config');
 
 const ALLOWED_LOCAL_RENDERER_DIR = path.resolve(__dirname, 'renderer');
-const ALLOWED_GAME_CLIENT_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|cravesaga\.jp|cravesaga\.com|ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp)$/i;
+const ALLOWED_GAME_CLIENT_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|crave-saga\.net|cravesaga\.jp|cravesaga\.com|ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp)$/i;
 const ALLOWED_NAVIGATION_EXTRA_HOST_RE = /(^|\.)(cloudflare\.com|challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|google\.com|gstatic\.com|apple\.com|twitter\.com|x\.com|line\.me)$/i;
-const ALLOWED_EXTERNAL_LINK_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|cravesaga\.jp|cravesaga\.com|ero-labs\.com|ero-labs\.cloud|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|github\.com|x\.com|twitter\.com)$/i;
+const ALLOWED_EXTERNAL_LINK_HOST_RE = /(^|\.)(crave-saga\.jp|crave-saga\.com|crave-saga\.net|cravesaga\.jp|cravesaga\.com|ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|github\.com|x\.com|twitter\.com)$/i;
 
 const IPC_PAGE_ALLOWLIST = {
   'logs.html': new Set(['helper:get-state', 'helper:clear-logs']),
@@ -157,24 +157,26 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     });
 }
 
-function isAllowedGameNavigationUrl(rawUrl) {
+function isAllowedGameNavigationUrl(rawUrl, { allowConfiguredCustom = true } = {}) {
   try {
     const u = new URL(String(rawUrl || ''));
-    if (u.protocol !== 'https:') return false;
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
     const host = u.hostname.toLowerCase();
+    if (!host) return false;
     if (
       ALLOWED_POPUP_HOST_RE.test(host) ||
-      DMM_HOST_RE.test(host) ||
-      EROLABS_HOST_RE.test(host) ||
       ALLOWED_GAME_CLIENT_HOST_RE.test(host) ||
       ALLOWED_NAVIGATION_EXTRA_HOST_RE.test(host)
     ) {
       return true;
     }
-    if (config && config.twEntryUrl) {
+    if (allowConfiguredCustom && config && config.twEntryUrl) {
       try {
-        const customHost = new URL(config.twEntryUrl).hostname.toLowerCase();
-        if (customHost && host === customHost) return true;
+        const customUrl = new URL(config.twEntryUrl);
+        if (customUrl.protocol === 'https:' && !customUrl.username && !customUrl.password) {
+          const customHost = customUrl.hostname.toLowerCase();
+          if (customHost && host === customHost) return true;
+        }
       } catch {}
     }
     return false;
@@ -186,11 +188,18 @@ function isAllowedGameNavigationUrl(rawUrl) {
 function isAllowedExternalLinkUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || ''));
-    if (u.protocol !== 'https:') return false;
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
     return ALLOWED_EXTERNAL_LINK_HOST_RE.test(u.hostname.toLowerCase());
   } catch {
     return false;
   }
+}
+
+function isAllowedWikiAssetUrl(parsed, allowedOrigin = '') {
+  if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  if (allowedOrigin && parsed.origin === allowedOrigin) return true;
+  const host = parsed.hostname.toLowerCase();
+  return Boolean(host && (ALLOWED_POPUP_HOST_RE.test(host) || ALLOWED_GAME_CLIENT_HOST_RE.test(host)));
 }
 
 function getSlotEdition(slotId) {
@@ -1198,6 +1207,8 @@ const slots = {
     id: 1,
     partition: getPartitionForSlot('tw_com', 1),
     sessionConfigured: false,
+    cacheEpoch: 0,
+    stopSeq: 0,
     view: null,
     engine: makeEmptySnapshot(),
     runningState: makeEmptyRunningState(),
@@ -1210,6 +1221,8 @@ const slots = {
     id: 2,
     partition: getPartitionForSlot('jp_r18', 2),
     sessionConfigured: false,
+    cacheEpoch: 0,
+    stopSeq: 0,
     view: null,
     engine: makeEmptySnapshot('点击顶栏「多开」启动账号 2（默认日服 R18）'),
     runningState: makeEmptyRunningState(),
@@ -1222,6 +1235,8 @@ const slots = {
     id: 3,
     partition: getPartitionForSlot('tw_com', 3),
     sessionConfigured: false,
+    cacheEpoch: 0,
+    stopSeq: 0,
     view: null,
     engine: makeEmptySnapshot('点击顶栏「多开」切换到三开启动账号 3'),
     runningState: makeEmptyRunningState(),
@@ -1234,6 +1249,8 @@ const slots = {
     id: 4,
     partition: getPartitionForSlot('jp_r18', 4),
     sessionConfigured: false,
+    cacheEpoch: 0,
+    stopSeq: 0,
     view: null,
     engine: makeEmptySnapshot('点击顶栏「多开」切换到四开启动账号 4'),
     runningState: makeEmptyRunningState(),
@@ -2105,9 +2122,13 @@ function createDailyAwareRunBudget(slotId, opts = {}, source = 'auto') {
     budgetObj.ledgerOk = false;
   }
 
-  // Fail-closed: if ledger persistence is corrupt/failed OR unresolved pending ops exist from a previous crashed/failed write
+  // Fail-closed: if ledger persistence is corrupt/failed OR unresolved pending ops exist OR daily cap on a connected/active slot lacks verified account fingerprint
+  const sid = normalizeSlotId(slotId);
   const initialPendingBlocked = hasAnyDailyCap && pendingOps.length > 0;
-  if (!dailyLedgerState.ok || initialPendingBlocked) {
+  const missingFingerprintBlocked = hasAnyDailyCap && !startIdentity.hasFingerprint && Boolean(
+    opts.requireFingerprint || slots[sid]?.engine?.connected || slots[sid]?.view
+  );
+  if (!dailyLedgerState.ok || initialPendingBlocked || missingFingerprintBlocked) {
     for (const r of ['apPotions', 'bpPotions', 'skipTickets', 'gold']) {
       if (dailyCaps[r] > 0) {
         merged.exhausted[r] = true;
@@ -2126,19 +2147,21 @@ function createDailyAwareRunBudget(slotId, opts = {}, source = 'auto') {
     dailyCaps,
     dailyExhausted: merged.exhausted,
     dailyRemaining: merged.dailyRemaining,
-    ledgerOk: dailyLedgerState.ok && !initialPendingBlocked,
+    ledgerOk: dailyLedgerState.ok && !initialPendingBlocked && !missingFingerprintBlocked,
     ledgerError: !dailyLedgerState.ok
       ? dailyLedgerState.error
-      : initialPendingBlocked
-        ? `检测到上次未完成结账的消耗记录（共 ${pendingOps.length} 笔），核对并清零前已暂停受每日上限保护的自动消耗`
-        : '',
+      : missingFingerprintBlocked
+        ? '无法核实当前角色身份指纹，受每日上限保护的自动消耗已暂停（请先进入游戏主页后再重试）'
+        : initialPendingBlocked
+          ? `检测到上次未完成结账的消耗记录（共 ${pendingOps.length} 笔），核对并清零前已暂停受每日上限保护的自动消耗`
+          : '',
     get writeFailed() {
-      return writeFailed || !dailyLedgerState.ok || initialPendingBlocked;
+      return writeFailed || !dailyLedgerState.ok || initialPendingBlocked || missingFingerprintBlocked;
     },
     beginProtectedStep(stepNote = '') {
       if (!hasAnyDailyCap) return { ok: true };
-      if (!dailyLedgerState.ok || writeFailed) {
-        lockDailyProtectedResources(dailyLedgerState.error || '每日账本保存失败，已中止后续消耗');
+      if (!dailyLedgerState.ok || writeFailed || missingFingerprintBlocked) {
+        lockDailyProtectedResources(budgetObj.ledgerError || '每日账本保存失败，已中止后续消耗');
         return { ok: false, error: budgetObj.ledgerError };
       }
       const livePending = getPendingConsumptions(loadDailyLedger(), accountKey, region);
@@ -3249,6 +3272,9 @@ async function execInEngine(slotId, expression, beforeDispatch) {
       .catch(() => null);
     const fp = (liveId?.ready === true && typeof liveId.accountFingerprint === 'string' && liveId.accountFingerprint.trim()) ||
       slots[slotId]?.engine?.player?.accountFingerprint || '';
+    if (!fp) {
+      throw new Error(`同区服已有其他窗口正在执行任务，且无法确认账号 ${slotId} 的角色身份，已阻止并发写操作`);
+    }
     checkConcurrentAccount(slotId, fp);
   }
   checkStop();
@@ -3699,66 +3725,77 @@ async function ensureSlotViewCreated(slotId) {
 
 async function switchSlotEdition(slotId, nextEditionId) {
   const target = normalizeSlotId(slotId);
+  const busy = getSlotBusyBlockReason(target, '切换区服');
+  if (busy) {
+    addLog('warn', busy, target);
+    return { ok: false, blocked: true, error: busy };
+  }
   const nextEd = normalizeEditionId(nextEditionId);
   const prevEd = getSlotEdition(target);
   if (nextEd === prevEd) return buildPublicState();
 
-  const prevRegion = getRegionGroup(prevEd);
-  const nextRegion = getRegionGroup(nextEd);
-  const ctx = slots[target];
-  if (ctx.runningState.running) {
-    stopSlotRunInternal(target, '切换区服中止当前任务');
-  }
-
-  const profile = getSlotProfile(target);
-  profile.edition = nextEd;
-  if (nextEd === 'tw_com' || nextEd === 'tw_cloud') {
-    config.twEntryUrl = EDITIONS[nextEd].entryUrl;
-  }
-  saveConfig();
-
-  ctx.detectedGameFrameUrl = '';
-  ctx.detectedGameFrameOrigin = '';
-  ctx.i18nFrameRef = null;
-  resetSlotModuleCaches(target);
-  ctx.engine = makeEmptySnapshot(`正在切换至 ${getEditionMeta(nextEd).label}…`);
-
-  if (prevRegion !== nextRegion) {
-    // Recreate WebContentsView on the new region's isolated partition so BOTH JP & TW login cookies stay preserved!
-    if (ctx.view) {
-      try {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.contentView.removeChildView(ctx.view);
-        }
-        if (!ctx.view.webContents.isDestroyed()) {
-          ctx.view.webContents.close();
-        }
-      } catch {}
-      ctx.view = null;
+  return withConnectionChange([target], async () => {
+    const prevRegion = getRegionGroup(prevEd);
+    const nextRegion = getRegionGroup(nextEd);
+    const ctx = slots[target];
+    if (ctx.runningState.running || ctx.runningState.stopping) {
+      const activeBusy = `已拦截切换区服：账号 ${target} 当前正在执行任务或等待结算停止`;
+      addLog('warn', activeBusy, target);
+      return { ok: false, blocked: true, error: activeBusy };
     }
-    if (target <= getSlotCount()) {
-      await ensureSlotViewCreated(target);
-      layoutGameViews();
-    }
-    addLog('success', `账号 ${target} 已切换至 ${getEditionMeta(nextEd).label}（原区服登录态已保留）`, target);
-  } else {
-    if (ctx.view && !ctx.view.webContents.isDestroyed()) {
-      ctx.view.webContents.loadURL(getGameEntryUrl(target));
-    }
-    addLog('info', `账号 ${target} 已切换入口为 ${getEditionMeta(nextEd).label}`, target);
-  }
 
-  pushState();
-  return buildPublicState();
+    const profile = getSlotProfile(target);
+    profile.edition = nextEd;
+    if (nextEd === 'tw_com' || nextEd === 'tw_cloud') {
+      config.twEntryUrl = EDITIONS[nextEd].entryUrl;
+    }
+    saveConfig();
+
+    ctx.detectedGameFrameUrl = '';
+    ctx.detectedGameFrameOrigin = '';
+    ctx.i18nFrameRef = null;
+    resetSlotModuleCaches(target);
+    ctx.engine = makeEmptySnapshot(`正在切换至 ${getEditionMeta(nextEd).label}…`);
+
+    if (prevRegion !== nextRegion) {
+      // Recreate WebContentsView on the new region's isolated partition so BOTH JP & TW login cookies stay preserved!
+      if (ctx.view) {
+        try {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.contentView.removeChildView(ctx.view);
+          }
+          if (!ctx.view.webContents.isDestroyed()) {
+            ctx.view.webContents.close();
+          }
+        } catch {}
+        ctx.view = null;
+      }
+      if (target <= getSlotCount()) {
+        await ensureSlotViewCreated(target);
+        layoutGameViews();
+      }
+      addLog('success', `账号 ${target} 已切换至 ${getEditionMeta(nextEd).label}（原区服登录态已保留）`, target);
+    } else {
+      if (ctx.view && !ctx.view.webContents.isDestroyed()) {
+        ctx.view.webContents.loadURL(getGameEntryUrl(target));
+      }
+      addLog('info', `账号 ${target} 已切换入口为 ${getEditionMeta(nextEd).label}`, target);
+    }
+
+    pushState();
+    return buildPublicState();
+  });
 }
 
 function destroySlotView(slotId) {
   const sid = Number(slotId);
-  if (!ALL_SLOTS.includes(sid) || sid === 1) return;
-  const ctx = slots[sid];
-  if (ctx.runningState.running) {
-    stopSlotRunInternal(sid, '关闭账号槽位中止任务');
+  if (!ALL_SLOTS.includes(sid) || sid === 1) return { ok: false, error: '无效的槽位' };
+  const busy = getSlotBusyBlockReason(sid, '关闭账号窗口');
+  if (busy) {
+    addLog('warn', busy, sid);
+    return { ok: false, blocked: true, error: busy };
   }
+  const ctx = slots[sid];
   if (ctx.view) {
     try {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -3803,6 +3840,7 @@ function destroySlotView(slotId) {
   layoutGameViews();
   updatePowerBlocker();
   pushState();
+  return { ok: true };
 }
 
 const TASK_META = {
@@ -3883,11 +3921,16 @@ function beginSlotRun(slotId, mode, progressText = '') {
 
 async function withSlotActionLock(slotId, mode, progressText, fn) {
   const target = normalizeSlotId(slotId);
-  const rs = slots[target].runningState;
-  if (rs.running) {
-    return { ok: false, busy: true, error: `账号 ${target} 当前正在执行其他自动化任务，请等待完成后再操作` };
+  const busy = getSlotBusyBlockReason(target, '执行当前操作');
+  if (busy) {
+    return { ok: false, busy: true, blocked: true, error: busy };
   }
-  const runToken = beginSlotRun(target, mode, progressText);
+  let runToken;
+  try {
+    runToken = beginSlotRun(target, mode, progressText);
+  } catch (err) {
+    return { ok: false, busy: true, error: (err && err.message) || String(err) };
+  }
   try {
     return await fn();
   } finally {
@@ -4092,21 +4135,87 @@ async function verifySlotRunIdentity(slotId, startCtx) {
     throw new Error(`账号 ${slotId} 登录角色身份已变更，已安全中止后续操作以防串号`);
   }
   if (startCtx.fingerprint) {
-    const live = await execInEngine(
-      slotId,
-      '(window.__CS_HELPER__ && typeof window.__CS_HELPER__.getAccountIdentity === "function") ? window.__CS_HELPER__.getAccountIdentity() : null'
-    ).catch(() => null);
-    const liveFp = live?.ready === true && typeof live.accountFingerprint === 'string' ? live.accountFingerprint.trim() : '';
-    if (liveFp && liveFp !== startCtx.fingerprint) {
-      throw new Error(`账号 ${slotId} 实时角色身份与启动时不一致，已安全中止后续操作以防串号`);
+    const frame = findGameClientFrame(slotId);
+    if (frame) {
+      await ensureEngineBridgeInjected(frame).catch(() => {});
+      const live = await frame
+        .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.getAccountIdentity ? window.__CS_HELPER__.getAccountIdentity() : null', true)
+        .catch(() => null);
+      const liveFp = live?.ready === true && typeof live.accountFingerprint === 'string' ? live.accountFingerprint.trim() : '';
+      if (!liveFp) {
+        throw new Error(`账号 ${slotId} 无法核实当前实时角色身份，已安全中止后续操作以防串号`);
+      }
+      if (liveFp !== startCtx.fingerprint) {
+        throw new Error(`账号 ${slotId} 实时角色身份与启动时不一致，已安全中止后续操作以防串号`);
+      }
     }
   }
+}
+
+async function syncPostEnterSlotState(slotId, enterRes, startCtx = null) {
+  const ctx = slots[slotId];
+  const rs = ctx && ctx.runningState;
+  if (!ctx || !rs || rs.stopping) return getSlotGemSnapshot(slotId);
+  let gemSnap = getSlotGemSnapshot(slotId);
+  if (enterRes?.entered || !rs.accountFingerprint || (!gemSnap && ctx.engine?.place?.inGame === false)) {
+    const prevEngine = ctx.engine;
+    await reconnect.bounded(
+      () => pollSingleSlotState(slotId),
+      15000,
+      ctx.runAbort?.signal,
+      '同步账号状态'
+    ).catch(() => {});
+    if (!ctx.engine?.connected && prevEngine?.connected) {
+      ctx.engine = prevEngine;
+    }
+    if (rs.stopping) return getSlotGemSnapshot(slotId);
+    const snapFp = String(ctx.engine?.player?.accountFingerprint || '').trim();
+    if (!rs.accountFingerprint && snapFp) {
+      rs.accountFingerprint = snapFp;
+    }
+    if (!rs.accountFingerprint) {
+      const frame = await findGameClientFrameAsync(slotId).catch(() => null);
+      let live = null;
+      if (frame) {
+        await ensureEngineBridgeInjected(frame).catch(() => {});
+        live = await frame
+          .executeJavaScript('window.__CS_HELPER__ && window.__CS_HELPER__.getAccountIdentity ? window.__CS_HELPER__.getAccountIdentity() : null', true)
+          .catch(() => null);
+      } else if (enterRes?.entered) {
+        live = await execInEngine(
+          slotId,
+          'window.__CS_HELPER__.getAccountIdentity()'
+        ).catch(() => null);
+      }
+      const liveFp = live?.ready === true && typeof live.accountFingerprint === 'string'
+        ? live.accountFingerprint.trim()
+        : '';
+      if (liveFp) {
+        rs.accountFingerprint = liveFp;
+        if (ctx.engine?.player && !ctx.engine.player.accountFingerprint) {
+          ctx.engine.player.accountFingerprint = liveFp;
+        }
+      }
+    }
+    if (rs.accountFingerprint) {
+      checkConcurrentAccount(slotId, rs.accountFingerprint);
+    }
+    gemSnap = getSlotGemSnapshot(slotId);
+  }
+  if (startCtx) {
+    startCtx.fingerprint = rs.accountFingerprint || ctx.engine?.player?.accountFingerprint || startCtx.fingerprint || '';
+  }
+  return gemSnap;
 }
 
 async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
   const ctx = slots[slotId];
   const rs = ctx.runningState;
-  const slotOptions = getSlotProfile(slotId).options || {};
+  const guardOverrides =
+    flowOpts && flowOpts.autoGuardOverrides && typeof flowOpts.autoGuardOverrides === 'object'
+      ? flowOpts.autoGuardOverrides
+      : {};
+  const slotOptions = { ...(getSlotProfile(slotId).options || {}), ...guardOverrides };
   const transientTaskOpts = sanitizeTransientTaskOptions(flowOpts && flowOpts.taskOptions);
 
   const runToken = beginSlotRun(slotId, 'daily', '正在检查游戏主场景状态…');
@@ -4139,7 +4248,7 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
       addLog('success', '已自动从标题画面进入游戏主页', slotId);
     }
 
-    let gemSnap = getSlotGemSnapshot(slotId);
+    let gemSnap = await syncPostEnterSlotState(slotId, enterRes, startCtx);
     let consecutiveErrors = 0;
     const taskRunBudget = createDailyAwareRunBudget(slotId, slotOptions, 'daily');
 
@@ -4169,9 +4278,7 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
       try {
         const effectiveMaxApPotions = taskRunBudget.effectiveCap('apPotions', slotOptions.maxApPotions ?? 5);
         const runAccountKey = startCtx.fingerprint ? `${getSlotRegion(slotId)}:${startCtx.fingerprint}` : (transientTaskOpts.expectedAccountKey || '');
-        const extraSafeOpts = ['eventBoxGacha', 'eventDailyQuests', 'growthQuest', 'equipSale', 'missions', 'expedition'].includes(key) && runAccountKey
-          ? { expectedAccountKey: runAccountKey }
-          : {};
+        const extraSafeOpts = runAccountKey ? { expectedAccountKey: runAccountKey } : {};
         const payloadObj = {
           ...slotOptions,
           ...transientTaskOpts,
@@ -4250,6 +4357,32 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
           } else {
             consecutiveErrors = 0;
           }
+        } else if (result && result.status === 'failed') {
+          rs.taskStatuses[key] = 'failed';
+          consecutiveErrors++;
+          const failMsg = (result && result.summary) || '执行失败';
+          addLog('error', `${title}失败：${failMsg}`, slotId);
+          if (result.details) addLog('info', `└ 明细：${result.details}`, slotId);
+          recordSlotFault(slotId, failMsg, title);
+          if (result.fatal || FATAL_SESSION_OR_MAINT_RE.test(result.fatalReason || failMsg)) {
+            addLog('error', '检测到服务器维护或登录态失效，已立即停止该账号后续任务以保护账号安全！', slotId);
+            sendDesktopNotice('日常已安全暂停', `${title}检测到维护或登录失效，已停止后续任务`, slotId);
+            pauseSlotGuard(slotId, `${title}检测到维护或登录失效`);
+            rs.stopping = true;
+            break;
+          }
+          if (consecutiveErrors >= 3) {
+            addLog('error', `⚠️ 连续 ${consecutiveErrors} 项日常任务异常失败，已触发异常熔断停止后续任务，请检查网络或游戏状态。`, slotId);
+            sendDesktopNotice('日常连续异常熔断', `连续 ${consecutiveErrors} 项任务失败，已自动停止`, slotId);
+            pauseSlotGuard(slotId, `连续 ${consecutiveErrors} 项日常任务异常失败`);
+            rs.stopping = true;
+            break;
+          }
+        } else if (result && result.status === 'blocked') {
+          consecutiveErrors = 0;
+          rs.taskStatuses[key] = 'blocked';
+          addLog('warn', `${title}：${result.summary || '条件不足，已跳过'}`, slotId);
+          if (result.details) addLog('info', `└ 明细：${result.details}`, slotId);
         } else if (result && result.status === 'done') {
           consecutiveErrors = 0;
           rs.taskStatuses[key] = 'done';
@@ -4314,7 +4447,7 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
         const st = rs.taskStatuses[k];
         if (st === 'done') doneCount++;
         else if (st === 'failed') failCount++;
-        else if (['partial', 'needs_selection', 'unconfirmed', 'stopped'].includes(st)) pendingCount++;
+        else if (['partial', 'needs_selection', 'unconfirmed', 'stopped', 'blocked'].includes(st)) pendingCount++;
         else skipCount++;
       }
       if (pendingCount) {
@@ -4346,7 +4479,8 @@ async function executeTaskFlow(slotId, taskKeys, flowOpts = {}) {
  * 2) Unread Story Gem Mining Orchestrator (Per-Slot Independent!)
  */
 async function executeStoryMiningFlow(slotId) {
-  const rs = slots[slotId].runningState;
+  const ctx = slots[slotId];
+  const rs = ctx.runningState;
   const opts = getSlotProfile(slotId).options || {};
   const categories = Array.isArray(opts.miningCategories) && opts.miningCategories.length > 0
     ? opts.miningCategories
@@ -4354,6 +4488,12 @@ async function executeStoryMiningFlow(slotId) {
   const limit = Math.max(1, Math.min(200, Number(opts.miningLimit) || 25));
 
   const runToken = beginSlotRun(slotId, 'mining', `准备扫描并挖掘最多 ${limit} 篇未读剧情…`);
+  const startCtx = {
+    view: ctx.view,
+    cacheEpoch: ctx.cacheEpoch || 0,
+    edition: getSlotEdition(slotId),
+    fingerprint: ctx.engine?.player?.accountFingerprint || '',
+  };
 
   let minedCount = 0;
   let totalGems = 0;
@@ -4363,6 +4503,10 @@ async function executeStoryMiningFlow(slotId) {
     if (enterRes && enterRes.entered) {
       addLog('success', '已自动从标题画面进入游戏主页', slotId);
     }
+
+    let gemSnap = await syncPostEnterSlotState(slotId, enterRes, startCtx);
+    await verifySlotRunIdentity(slotId, startCtx);
+    const runAccountKey = startCtx.fingerprint ? `${getSlotRegion(slotId)}:${startCtx.fingerprint}` : '';
 
     const scanToken = beginSlotModuleQuery(slotId, 'storyScan');
     const scan = await execInEngine(
@@ -4381,7 +4525,6 @@ async function executeStoryMiningFlow(slotId) {
     }
 
     addLog('info', `扫描到 ${scan.total} 篇已解锁未读剧情（预计可得 ${scan.estimatedGems} 神绊石），本次上限 ${limit} 篇…`, slotId);
-    let gemSnap = getSlotGemSnapshot(slotId);
     const seenStoryIds = [];
 
     for (let i = 0; i < limit; i++) {
@@ -4390,16 +4533,35 @@ async function executeStoryMiningFlow(slotId) {
         break;
       }
 
+      await verifySlotRunIdentity(slotId, startCtx);
       rs.progressText = `正在挖矿 (${i + 1}/${Math.min(limit, scan.total)}) · 已领 ${totalGems} 石`;
       pushState();
 
       const res = await execInEngine(
         slotId,
-        `window.__CS_HELPER__.mineNextStory(${JSON.stringify({ categories, syncFirst: false, excludeStoryIds: seenStoryIds })})`
+        `window.__CS_HELPER__.mineNextStory(${JSON.stringify({
+          categories,
+          syncFirst: false,
+          excludeStoryIds: seenStoryIds,
+          ...(runAccountKey ? { expectedAccountKey: runAccountKey } : {}),
+        })})`
       );
 
       if (res && res.stopped) {
         addLog('warn', `已按请求停止挖矿（已完成 ${minedCount} 篇，累计获得 ${totalGems} 神绊石）`, slotId);
+        break;
+      }
+      if (res && res.status === 'unconfirmed') {
+        const msg = res.summary || '剧情挖矿回执未确认，已停止以防状态异常';
+        pauseSlotGuard(slotId, msg);
+        recordSlotFault(slotId, msg, '剧情挖矿');
+        addLog('warn', `⚠️ ${msg}`, slotId);
+        break;
+      }
+      if (res && (res.status === 'blocked' || res.status === 'failed')) {
+        const msg = res.summary || (res.status === 'blocked' ? '剧情挖矿条件不足，已停止' : '剧情挖矿失败，已停止');
+        if (res.status === 'failed') recordSlotFault(slotId, msg, '剧情挖矿');
+        addLog(res.status === 'failed' ? 'error' : 'warn', msg, slotId);
         break;
       }
       if (!res || res.done) {
@@ -4548,7 +4710,7 @@ async function reconnectQuestBattle(slotId, reason, prior, deadline) {
     wait: ms => interruptibleSleep(slotId, ms),
     reload(attempt) {
       generation = ctx.loadGeneration || 0;
-      progress('关卡战斗卡死自动刷新恢复 ' + attempt + '/2 · 正在续打原战斗（不重复出击）');
+      progress('关卡战斗卡死自动刷新恢复 ' + attempt + '/3 · 正在续打原战斗（不重复出击）');
       view.webContents.reload();
       recordRecovery(slotId, 'reload', attempt);
     },
@@ -4592,10 +4754,12 @@ function getEffectiveMemThresholdMb() {
   return PREVENTIVE_MEM_THRESHOLD_MB;
 }
 
-function trySoftReclaimSlotMemory(slotId) {
+function trySoftReclaimSlotMemory(slotId, opts = false) {
+  const allowDuringSafeGap = opts === true || Boolean(opts && opts.allowDuringSafeGap);
   const ctx = slots[slotId];
   if (!ctx || !ctx.view || ctx.view.webContents.isDestroyed()) return;
-  if (ctx.runningState && ctx.runningState.running) return;
+  if (!allowDuringSafeGap && ctx.runningState && ctx.runningState.running) return;
+  if (ctx.runningState && ctx.runningState.stopping) return;
   if (ctx.softReclaimInFlight) return;
   const now = Date.now();
   if (ctx.lastSoftReclaimAt && now - ctx.lastSoftReclaimAt < IDLE_MEM_RECLAIM_INTERVAL_MS) return;
@@ -4644,7 +4808,7 @@ async function maybePreventiveMemoryReloadInSafeGap(slotId, battlesDone, deadlin
   const now = Date.now();
   const memMb = getSlotRendererMemoryMb(slotId);
   if (memMb >= 850) {
-    trySoftReclaimSlotMemory(slotId);
+    trySoftReclaimSlotMemory(slotId, { allowDuringSafeGap: true });
   }
   if (ctx.lastMemoryReloadAt && now - ctx.lastMemoryReloadAt < PREVENTIVE_MEM_COOLDOWN_MS) return false;
 
@@ -4664,7 +4828,7 @@ async function maybePreventiveMemoryReloadInSafeGap(slotId, battlesDone, deadlin
   }
   const reason = `内存保护安全刷新（${memMb} MB / ${battlesDone} 场）`;
   addLog('info', `🧹 ${reason}：当前处于两局安全间隙，刷新单窗口释放内存…`, slotId);
-  await recoverRaidSlot(slotId, null, reason, deadline);
+  await reconnectRaid(slotId, reason, null, deadline);
   return true;
 }
 
@@ -4680,7 +4844,7 @@ function recordRecovery(slotId, event, attempt) {
 }
 
 async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = {}) {
-  stageName = formatStageNameForDisplay(slotId, stageName);
+  if (typeof formatStageNameForDisplay === 'function') stageName = formatStageNameForDisplay(slotId, stageName);
   const rs = slots[slotId].runningState;
   if (rs.stopping) return { outcome: 'stopped' };
   const startedAt = Date.now();
@@ -4736,20 +4900,21 @@ async function waitForActiveBattle(slotId, stageName, exitRoot, battleOptions = 
     }
     if (issue) {
       if (exitRoot !== 'RAID' && settlingSince === null && questReconnectCount < 1 &&
-          poll?.diag?.session && battleOptions.expectedStageId && battleOptions.questPollId) {
+          poll?.diag?.session && battleOptions.expectedStageId && battleOptions.questPollId &&
+          typeof reconnectQuestBattle === 'function') {
         questReconnectCount += 1;
         try {
           await reconnectQuestBattle(slotId, issue, {
             stage: battleOptions.expectedStageId,
             questPollId: battleOptions.questPollId,
-            isEvent: exitRoot === 'EVENT',
+            isEvent: Boolean(battleOptions.isEvent || exitRoot === 'EVENT'),
           }, deadline);
           enteredAt = Date.now();
           stall = reconnect.watchdog();
           lastLoggedNetRetry = 0;
           continue;
         } catch (recErr) {
-          if (rs.stopping || recErr instanceof DispatchStoppedError) return { outcome: 'stopped' };
+          if (rs.stopping || (typeof DispatchStoppedError === 'function' && recErr instanceof DispatchStoppedError)) return { outcome: 'stopped' };
           return {
             outcome: 'desync_title',
             reason: `${issue}；自动刷新续战未成功（${recErr?.message || recErr}），请点顶栏「刷新」核对原战斗，勿重复出击`,
@@ -4874,6 +5039,12 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
     apReserve: weapon.apReserve,
     pushUseApPotion: weapon.useApPotion,
     pushMaxApPotions: weapon.maxApPotions,
+    ...(Number(weapon.deckId) > 0 ? { deckId: Number(weapon.deckId), pushDeckId: Number(weapon.deckId), pushDeckStrategy: 'fixed' } : {}),
+    ...(Number(weapon.areaId) > 0 ? { areaId: Number(weapon.areaId) } : {}),
+    ...(Number(weapon.stageId) > 0 ? { stageId: Number(weapon.stageId) } : {}),
+    ...(typeof weapon.pushApLimitedOnly === 'boolean' ? { pushApLimitedOnly: weapon.pushApLimitedOnly } : {}),
+    ...(typeof weapon.dailyApLimitedOnly === 'boolean' ? { dailyApLimitedOnly: weapon.dailyApLimitedOnly } : {}),
+    ...(weapon.expectedAccountKey ? { expectedAccountKey: weapon.expectedAccountKey } : {}),
     ...(weapon.mode === 'battle' ? { pushApBoostMult: weapon.pushApBoostMult || 6 } : {}),
   } : fromEventHub
     ? {
@@ -4932,9 +5103,16 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
                   ? '武器碎片关 4/6 倍连战'
                   : '主线 NORMAL';
 
+  const ctx = slots[slotId];
   const runToken = beginSlotRun(slotId, 'push', `准备推进 ${modeLabel}（上限 ${maxStages} 战）…`);
+  const startCtx = {
+    view: ctx.view,
+    cacheEpoch: ctx.cacheEpoch || 0,
+    edition: getSlotEdition(slotId),
+    fingerprint: ctx.engine?.player?.accountFingerprint || '',
+  };
 
-  const pushBudget = createDailyAwareRunBudget(slotId, opts, 'push');
+  let pushBudget;
   const budgetState = { apPotionsUsed: 0, cleared: [], readStoryIds: [] };
   let completed = false;
   let stagesCleared = 0;
@@ -4947,8 +5125,9 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       addLog('success', '已自动从标题画面进入游戏主页', slotId);
     }
 
+    let gemSnap = await syncPostEnterSlotState(slotId, enterRes, startCtx);
+    pushBudget = createDailyAwareRunBudget(slotId, opts, 'push');
     addLog('info', `开始自动推图：${modeLabel}（最多通关 ${maxStages} 场战斗，自动跳过关联剧情）…`, slotId);
-    let gemSnap = getSlotGemSnapshot(slotId);
 
     while (stagesCleared < maxStages) {
       if (rs.stopping) {
@@ -4956,6 +5135,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         break;
       }
 
+      await verifySlotRunIdentity(slotId, startCtx);
       rs.progressText = `正在检索下一处未通关节点 (${stagesCleared}/${maxStages})…`;
       pushState();
 
@@ -4973,10 +5153,12 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         : pushBudget.caps.apPotions > 0
           ? Math.min(rawPushApCap, pushBudget.caps.apPotions)
           : rawPushApCap;
+      const runAccountKey = startCtx.fingerprint ? `${getSlotRegion(slotId)}:${startCtx.fingerprint}` : (opts.expectedAccountKey || '');
       const stepOpts = {
         ...opts,
         ...liveOpts,
         ...eventOverrides,
+        ...(runAccountKey ? { expectedAccountKey: runAccountKey } : {}),
         pushApLimitedOnly: Boolean(opts.pushApLimitedOnly || liveOpts.pushApLimitedOnly),
         pushUseApPotion: weapon ? weapon.useApPotion : Boolean(opts.pushUseApPotion !== false && liveOpts.pushUseApPotion !== false),
         pushMaxApPotions: effectivePushApCap,
@@ -5032,9 +5214,11 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
       }
 
       if (step && step.action === 'unconfirmed') {
-        pauseSlotGuard(slotId, step.summary || `${modeLabel}回执未确认，请核对库存后再继续`);
-        addLog('warn', `⚠️ ${step.summary || `${modeLabel}补药回执未确认，已停止`}`, slotId);
-        return;
+        const err = step.summary || `${modeLabel}回执未确认，请核对库存后再继续`;
+        pauseSlotGuard(slotId, err);
+        recordSlotFault(slotId, err, modeLabel);
+        addLog('warn', `⚠️ ${err}`, slotId);
+        return { ok: false, error: err };
       }
 
       if (!step || step.action === 'disconnected') {
@@ -5090,6 +5274,7 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         const battleOutcome = await waitForActiveBattle(slotId, step.stageName, questExitRoot, {
           expectedStageId: step.stageId,
           questPollId: step.battlePollId,
+          isEvent: Boolean(step.isEvent),
           verifyRepeatStage: isRepeatMode && step.isEvent,
         });
         await pollSingleSlotState(slotId);
@@ -5112,6 +5297,12 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
           battleOutcome.outcome !== 'win' ||
           (battleOutcome.stageId != null && step.stageId != null && Number(battleOutcome.stageId) !== Number(step.stageId))
         ) {
+          const faultReason = battleOutcome.reason || `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.outcome || 'unknown'}）`;
+          if (['fatal_title', 'desync_title', 'unconfirmed_result'].includes(battleOutcome.outcome) ||
+              (battleOutcome.stageId != null && step.stageId != null && Number(battleOutcome.stageId) !== Number(step.stageId))) {
+            pauseSlotGuard(slotId, faultReason);
+            recordSlotFault(slotId, faultReason, `推图「${step.stageName}」`);
+          }
           addLog('warn', `关卡「${step.stageName}」未确认胜负结果（${battleOutcome.reason || battleOutcome.outcome || 'unknown'}），已暂停自动推图，请核对关卡进度`, slotId);
           return {ok:false, error:battleOutcome.reason || '战果未确认，请核对进度'};
         }
@@ -5119,6 +5310,9 @@ async function executeQuestPushFlow(slotId, fromEventHub = false, extra = null, 
         if (!isRepeatMode && step.stageId != null) budgetState.cleared.push(step.stageId);
         stagesCleared++;
         addLog('success', `✅ ${isRepeatMode ? '连战完成' : '通关'}「${step.stageName}」${multTag}（已完成 ${stagesCleared}/${maxStages} 战）`, slotId);
+        if (getSlotRendererMemoryMb(slotId) >= 850) {
+          trySoftReclaimSlotMemory(slotId, { allowDuringSafeGap: true });
+        }
         await humanizedSleep(slotId, 550, 1100, 2400);
       }
     }
@@ -5243,10 +5437,17 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
   // Keep waiting for an in-flight spending receipt on manual stop. A dead renderer
   // cannot deliver one, and an unknown result must never be replayed.
+  const ctx = slots[slotId];
+  const startCtx = {
+    view: ctx.view,
+    cacheEpoch: ctx.cacheEpoch || 0,
+    edition: getSlotEdition(slotId),
+    fingerprint: ctx.engine?.player?.accountFingerprint || '',
+  };
   const raidAction = expr => reconnect.bounded(() => execInEngine(slotId, expr),
     120000, slots[slotId].rendererAbort.signal, 'RAID 操作回执');
   const budgetState = { bpPotionsUsed: 0, apPotionsUsed: 0 };
-  const runBudget = createDailyAwareRunBudget(slotId, opts, 'raid');
+  let runBudget;
   const maxDurationMin = Math.max(0, Math.floor(Number(opts.raidMaxDurationMin) || 0));
   const maxConsecutiveLosses = Math.max(0, Math.floor(Number(opts.raidMaxConsecutiveLosses) || 0));
   const raidStartedAt = Date.now();
@@ -5257,15 +5458,19 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
   let pendingClaims = 0;
   let phase = '检查游戏入口';
   let lastBattleCategory = opts.raidCategory || 'auto';
+  let lockedRaidCategory = '';
   let loggedFallbackTip = false;
+  let gemSnap = null;
+  let gemBreakerTripped = false;
 
   try {
-    await raidAction('window.__CS_HELPER__.ensureInGame({ requireInGame: true })');
+    const enterRes = await raidAction('window.__CS_HELPER__.ensureInGame({ requireInGame: true })');
+    gemSnap = await syncPostEnterSlotState(slotId, enterRes, startCtx);
+    runBudget = createDailyAwareRunBudget(slotId, opts, 'raid');
     const extraCaps = [];
     if (maxDurationMin > 0) extraCaps.push(`限时 ${maxDurationMin} 分钟`);
     if (maxConsecutiveLosses > 0) extraCaps.push(`连败 ${maxConsecutiveLosses} 次停手`);
     addLog('info', `开始 ${catLabel} 挂机（模式：${modeLabel}，上限 ${maxBattles} 场${extraCaps.length ? `，${extraCaps.join(' / ')}` : ''}）…`, slotId);
-    let gemSnap = getSlotGemSnapshot(slotId);
 
     while (battlesDone < maxBattles) {
       if (rs.stopping) {
@@ -5312,6 +5517,7 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         ...eventOverrides,
         ...favoriteRaidOverrides,
         recoverRead: config.raidReconnect === true,
+        ...(lockedRaidCategory ? { raidCategory: lockedRaidCategory } : {}),
         raidMode: opts.raidMode,
         raidRelayMode: fromEventHub || hasFavRaid ? 'off' : effectiveRelayMode,
         raidRelayTargets: fromEventHub || hasFavRaid ? [] : relayTargets,
@@ -5347,11 +5553,6 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       );
 
       if (!step) throw new Error('RAID 操作没有返回结果');
-      if (step.action === 'disconnected' && !rs.stopping) {
-        if (raidPendingOp) runBudget.finishProtectedStep(raidPendingOp);
-        await reconnectRaid(slotId, step.summary, null, maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : Infinity);
-        continue;
-      }
 
       let raidLedgerOk = true;
       const raidKeepPending = Boolean(
@@ -5384,6 +5585,10 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
         sessionRep.stopReason = '每日账本保存失败';
         addLog('error', '🛑 每日账本落盘失败，已中止后续 RAID 补药循环', slotId);
         break;
+      }
+      if (step.action === 'disconnected' && !rs.stopping) {
+        await reconnectRaid(slotId, step.summary, null, maxDurationMin ? raidStartedAt + maxDurationMin * 60000 : Infinity);
+        continue;
       }
       if (step && step.action === 'unconfirmed') {
         sessionRep.stopReason = step.summary || '补药回执未确认';
@@ -5457,7 +5662,13 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
 
       if (step.action !== 'battle_started') throw new Error('未识别的 RAID 操作结果');
       // A requested event can fall back to regular RAID, or resume a different category.
-      if (typeof step.isEventRaid === 'boolean') lastBattleCategory = step.isEventRaid ? 'event' : 'regular';
+      if (typeof step.isEventRaid === 'boolean') {
+        const resolvedCategory = step.isEventRaid ? 'event' : 'regular';
+        lastBattleCategory = resolvedCategory;
+        if (!lockedRaidCategory && (!opts.raidCategory || opts.raidCategory === 'auto')) {
+          lockedRaidCategory = resolvedCategory;
+        }
+      }
       const displayStageName = formatStageNameForDisplay(slotId, step.stageName);
       phase = '战斗监控 · ' + displayStageName;
       emptyWaitStreak = 0;
@@ -5532,7 +5743,10 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
       }
 
       await reconnect.bounded(() => pollSingleSlotState(slotId), 15000, slots[slotId].runAbort.signal, '同步 RAID 状态');
-      if (checkGemCircuitBreaker(slotId, gemSnap, `${catLabel}「${displayStageName}」`)) break;
+      if (checkGemCircuitBreaker(slotId, gemSnap, `${catLabel}「${displayStageName}」`)) {
+        gemBreakerTripped = true;
+        break;
+      }
       gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
       pushState();
       await humanizedSleep(slotId, 500, 1200, 2500);
@@ -5596,9 +5810,16 @@ async function executeRaidFarmFlow(slotId, fromEventHub = false, extra = null) {
     const message = 'RAID 挂机异常中止（' + phase + '）：' + reason;
     sessionRep.stopReason = message;
     stopSlotRunInternal(slotId, message);
+    recordSlotFault(slotId, message, `RAID 挂机（${phase}）`);
     addLog('error', message + '。本账号托管已暂停，请手动核对战况、消耗和结算。', slotId);
     sendDesktopNotice('RAID 异常已安全停止', message, slotId);
   } finally {
+    if (gemSnap && !gemBreakerTripped && !slots[slotId].rendererGone) {
+      await reconnect.bounded(() => pollSingleSlotState(slotId), 4000, null, '核对神绊石').catch(() => {});
+      if (checkGemCircuitBreaker(slotId, gemSnap, catLabel)) {
+        gemBreakerTripped = true;
+      }
+    }
     if (slots[slotId].raidSessionReport === sessionRep) {
       sessionRep.active = false;
       sessionRep.endedAt = Date.now();
@@ -5630,7 +5851,14 @@ async function executeRingDrawFlow(slotId, confirmed) {
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean);
 
+  const ctx = slots[slotId];
   const runToken = beginSlotRun(slotId, 'ring', `准备为${unitLabel}批量抽取洗练词条…`);
+  const startCtx = {
+    view: ctx.view,
+    cacheEpoch: ctx.cacheEpoch || 0,
+    edition: getSlotEdition(slotId),
+    fingerprint: ctx.engine?.player?.accountFingerprint || '',
+  };
 
   let totalDrawn = 0;
   let batchNo = 0;
@@ -5642,6 +5870,8 @@ async function executeRingDrawFlow(slotId, confirmed) {
     if (enterRes && enterRes.entered) {
       addLog('success', '已自动从标题画面进入游戏主页', slotId);
     }
+
+    let gemSnap = await syncPostEnterSlotState(slotId, enterRes, startCtx);
 
     const overviewToken = beginSlotModuleQuery(slotId, 'ringOverview');
     const overview = await execInEngine(
@@ -5666,7 +5896,7 @@ async function executeRingDrawFlow(slotId, confirmed) {
       `开始${unitLabel}洗练抽词条：「${targetBook.name}」（库存 ${targetBook.count}，本次目标 ${targetCap} 抽，每批 ${batchSize} 抽，${modeTag}${minValTag}；${overshootInfo.hint}）`,
       slotId
     );
-    let gemSnap = getSlotGemSnapshot(slotId);
+    gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
 
     while (totalDrawn < targetCap) {
       if (rs.stopping) {
@@ -5697,7 +5927,22 @@ async function executeRingDrawFlow(slotId, confirmed) {
         }
       );
 
+      if (res && res.status === 'unconfirmed') {
+        await pollSingleSlotState(slotId);
+        checkGemCircuitBreaker(slotId, gemSnap, `${unitLabel}洗练抽取`);
+        const reason = res.summary || '洗练抽取回执未确认，已停止';
+        pauseSlotGuard(slotId, reason);
+        recordSlotFault(slotId, reason, `${unitLabel}洗练抽取`);
+        stoppedReason = reason;
+        addLog('warn', `⚠️ ${reason}`, slotId);
+        break;
+      }
       if (!res || res.done) {
+        await pollSingleSlotState(slotId);
+        if (checkGemCircuitBreaker(slotId, gemSnap, `${unitLabel}洗练抽取`)) {
+          stoppedReason = '触发神绊石安全熔断';
+          break;
+        }
         stoppedReason = '所选洗练书已抽完';
         break;
       }
@@ -5729,6 +5974,13 @@ async function executeRingDrawFlow(slotId, confirmed) {
         slotId
       );
 
+      await pollSingleSlotState(slotId);
+      if (checkGemCircuitBreaker(slotId, gemSnap, `${unitLabel}洗练抽取`)) {
+        stoppedReason = '触发神绊石安全熔断';
+        break;
+      }
+      gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
+
       if (evalRes.hit) {
         stoppedReason = evalRes.reason;
         addLog('success', `🎯 ${stoppedReason}，已自动停手！`, slotId);
@@ -5740,9 +5992,6 @@ async function executeRingDrawFlow(slotId, confirmed) {
         break;
       }
 
-      await pollSingleSlotState(slotId);
-      if (checkGemCircuitBreaker(slotId, gemSnap, `${unitLabel}洗练抽取`)) break;
-      gemSnap = getSlotGemSnapshot(slotId) || gemSnap;
       await humanizedSleep(slotId, 420, 1000, 2300);
     }
 
@@ -5787,10 +6036,17 @@ function formatDailyMissionLog(ms) {
 }
 
 async function executeScoreAttackFlow(slotId, payload = {}) {
-  const rs = slots[slotId].runningState;
+  const ctx = slots[slotId];
+  const rs = ctx.runningState;
   const maxBattles = Math.max(1, Math.min(30, Number(payload.maxBattles) || 5));
 
   const runToken = beginSlotRun(slotId, 'scoreAttack', `准备进入武斗会自动挑战（最多 ${maxBattles} 场）…`);
+  const startCtx = {
+    view: ctx.view,
+    cacheEpoch: ctx.cacheEpoch || 0,
+    edition: getSlotEdition(slotId),
+    fingerprint: ctx.engine?.player?.accountFingerprint || '',
+  };
   let doneCount = 0;
 
   try {
@@ -5798,7 +6054,8 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
     if (enterRes && enterRes.entered) {
       addLog('success', '已自动从标题画面进入游戏主页', slotId);
     }
-    let gemSnap = getSlotGemSnapshot(slotId);
+    let gemSnap = await syncPostEnterSlotState(slotId, enterRes, startCtx);
+    const runAccountKey = startCtx.fingerprint ? `${getSlotRegion(slotId)}:${startCtx.fingerprint}` : '';
 
     for (let i = 0; i < maxBattles; i++) {
       if (rs.stopping) {
@@ -5806,14 +6063,25 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
         break;
       }
 
+      await verifySlotRunIdentity(slotId, startCtx);
       rs.progressText = `武斗会准备出击 (${i + 1}/${maxBattles})…`;
       pushState();
 
       const step = await execInEngine(
         slotId,
-        `window.__CS_HELPER__.scoreAttackNextStep(${JSON.stringify(payload || {})})`
+        `window.__CS_HELPER__.scoreAttackNextStep(${JSON.stringify({
+          ...(payload || {}),
+          ...(runAccountKey && !(payload && payload.expectedAccountKey) ? { expectedAccountKey: runAccountKey } : {}),
+        })})`
       );
 
+      if (step && step.action === 'unconfirmed') {
+        const reason = step.summary || '武斗会出击回执未确认，已停止以防重复扣减次数';
+        pauseSlotGuard(slotId, reason);
+        recordSlotFault(slotId, reason, '武斗会挑战');
+        addLog('warn', `⚠️ ${reason}`, slotId);
+        break;
+      }
       if (!step || step.action === 'done') {
         addLog('skip', (step && step.summary) || '当前没有可挑战的武斗会场次', slotId);
         break;
@@ -5833,9 +6101,11 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
 
       if (step.action === 'battle_started') {
         addLog('info', `开始第 ${i + 1} 场：${step.stageName}（${step.deckNote}）`, slotId);
-        const battleRes = await waitForActiveBattle(slotId, step.stageName, 'EVENT', {
+        const battleRes = await waitForActiveBattle(slotId, step.stageName, 'HOME', {
           isRaid: false,
           switchTurn: 0,
+          expectedStageId: step.stageId,
+          questPollId: step.battlePollId,
         });
         await pollSingleSlotState(slotId);
         if (checkGemCircuitBreaker(slotId, gemSnap, `武斗会「${step.stageName}」`)) break;
@@ -5850,6 +6120,11 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
           break;
         }
         if (battleRes.outcome !== 'win') {
+          const reason = battleRes.reason || `武斗会「${step.stageName}」未确认战斗结果（${battleRes.outcome || 'unknown'}）`;
+          if (['fatal_title', 'desync_title', 'unconfirmed_result'].includes(battleRes.outcome)) {
+            pauseSlotGuard(slotId, reason);
+            recordSlotFault(slotId, reason, `武斗会「${step.stageName}」`);
+          }
           addLog('warn', `武斗会「${step.stageName}」未确认战斗结果（${battleRes.outcome || 'unknown'}），已暂停`, slotId);
           break;
         }
@@ -5865,7 +6140,10 @@ async function executeScoreAttackFlow(slotId, payload = {}) {
           : null;
         const missionNote = formatDailyMissionLog(postOv && postOv.dailyMissionSummary);
         if (deducted === null || deducted <= 0) {
-          addLog('warn', `武斗会「${step.stageName}」已通关但未核实到次数扣减（前 ${step.beforeUsed} 次），已暂停以防计数异常${missionNote ? '；' + missionNote : ''}`, slotId);
+          const warnMsg = `武斗会「${step.stageName}」已通关但未核实到次数扣减（前 ${step.beforeUsed} 次），已暂停以防计数异常${missionNote ? '；' + missionNote : ''}`;
+          pauseSlotGuard(slotId, warnMsg);
+          recordSlotFault(slotId, warnMsg, `武斗会「${step.stageName}」`);
+          addLog('warn', warnMsg, slotId);
           break;
         }
 
@@ -5932,64 +6210,75 @@ async function runAutoGuardTick() {
     const visible = getVisibleSlots();
     for (const slotId of visible) {
       if (!config || !config.autoGuardEnabled) break;
-      if (!slots[slotId].view) continue;
-      const ctx = slots[slotId];
-      if (!ctx.view || ctx.view.webContents.isDestroyed()) continue;
-      if (ctx.runningState.running || ctx.guardPausedByStop) continue;
-      await pollSingleSlotState(slotId).catch(() => {});
-      if (!config || !config.autoGuardEnabled) break;
-      if (ctx.runningState.running || ctx.guardPausedByStop) continue;
-      const eng = ctx.engine;
-      if (!eng || !eng.connected || !eng.place || !eng.place.inGame || !eng.player) continue;
+      try {
+        if (!slots[slotId].view) continue;
+        const ctx = slots[slotId];
+        if (!ctx.view || ctx.view.webContents.isDestroyed()) continue;
+        if (changingConnections.has(slotId) || ctx.runningState.running || ctx.runningState.stopping || ctx.guardPausedByStop) continue;
+        await pollSingleSlotState(slotId).catch(() => {});
+        if (!config || !config.autoGuardEnabled) break;
+        if (changingConnections.has(slotId) || ctx.runningState.running || ctx.runningState.stopping || ctx.guardPausedByStop) continue;
+        const eng = ctx.engine;
+        if (!eng || !eng.connected || !eng.place || !eng.place.inGame || !eng.player) continue;
 
-      const tasksToRun = [];
-      if (config.autoGuardExpedition && eng.badges && eng.badges.receivableExpedition) {
-        tasksToRun.push('expedition');
-      }
-      if (
-        config.autoGuardDailyAp &&
-        eng.player.maxAp > 0 &&
-        eng.player.ap >= Math.floor(eng.player.maxAp * 0.8) &&
-        eng.badges &&
-        eng.badges.dailyAreasRemain > 0
-      ) {
-        tasksToRun.push('dailyTraining');
-      }
-
-      const stopSeqBefore = ctx.stopSeq || 0;
-      if (tasksToRun.length > 0) {
-        const taskNames = tasksToRun.map((k) => TASK_META[k] || k).join('、');
-        addLog('info', `⏰ 定时托管守护触发：自动执行 ${taskNames}`, slotId);
-        await executeTaskFlow(slotId, tasksToRun);
-        if (
-          (ctx.stopSeq || 0) !== stopSeqBefore ||
-          ctx.guardPausedByStop ||
-          !config ||
-          !config.autoGuardEnabled
-        ) {
-          continue;
+        const tasksToRun = [];
+        if (config.autoGuardExpedition && eng.badges && eng.badges.receivableExpedition) {
+          tasksToRun.push('expedition');
         }
-        sendDesktopNotice('定时托管完成', `已自动完成：${taskNames}`, slotId);
-      }
+        if (
+          config.autoGuardDailyAp &&
+          eng.player.maxAp > 0 &&
+          eng.player.ap >= Math.floor(eng.player.maxAp * 0.8) &&
+          eng.badges &&
+          eng.badges.dailyAreasRemain > 0
+        ) {
+          tasksToRun.push('dailyTraining');
+        }
 
-      if (
-        config &&
-        config.autoGuardEnabled &&
-        config.autoGuardRaidRp &&
-        !ctx.guardPausedByStop &&
-        (ctx.stopSeq || 0) === stopSeqBefore &&
-        !ctx.runningState.running &&
-        (ctx.engine.player?.bp || 0) >= 4
-      ) {
-        addLog('info', '⏰ 定时托管守护触发：RP 接近上限，自动参与轻量救援（最多 3 场，不喝药）', slotId);
-        await executeRaidFarmFlow(slotId, false, {
-          autoGuardOverrides: {
-            raidMaxBattles: 3,
-            raidUseApPotion: false,
-            raidUseBpPotion: false,
-            raidMode: 'rescue',
-          },
-        });
+        const stopSeqBefore = ctx.stopSeq || 0;
+        if (tasksToRun.length > 0) {
+          const taskNames = tasksToRun.map((k) => TASK_META[k] || k).join('、');
+          addLog('info', `⏰ 定时托管守护触发：自动执行 ${taskNames}`, slotId);
+          const taskFlowOpts = tasksToRun.includes('dailyTraining')
+            ? { autoGuardOverrides: { dailyUseApPotion: false, allowSkipTickets: false } }
+            : {};
+          await executeTaskFlow(slotId, tasksToRun, taskFlowOpts);
+          if (
+            (ctx.stopSeq || 0) !== stopSeqBefore ||
+            ctx.guardPausedByStop ||
+            !config ||
+            !config.autoGuardEnabled
+          ) {
+            continue;
+          }
+          sendDesktopNotice('定时托管完成', `已自动完成：${taskNames}`, slotId);
+        }
+
+        if (
+          config &&
+          config.autoGuardEnabled &&
+          config.autoGuardRaidRp &&
+          !changingConnections.has(slotId) &&
+          !ctx.guardPausedByStop &&
+          (ctx.stopSeq || 0) === stopSeqBefore &&
+          !ctx.runningState.running &&
+          !ctx.runningState.stopping &&
+          (ctx.engine.player?.bp || 0) >= 4
+        ) {
+          addLog('info', '⏰ 定时托管守护触发：RP 接近上限，自动参与轻量救援（最多 3 场，不喝药）', slotId);
+          await executeRaidFarmFlow(slotId, false, {
+            autoGuardOverrides: {
+              raidMaxBattles: 3,
+              raidUseApPotion: false,
+              raidUseBpPotion: false,
+              raidMode: 'rescue',
+              raidRelayMode: 'off',
+              raidMaxDurationMin: 20,
+            },
+          });
+        }
+      } catch (slotErr) {
+        addLog('warn', `定时托管执行异常：${(slotErr && slotErr.message) || slotErr}`, slotId);
       }
     }
   } finally {
@@ -5998,7 +6287,7 @@ async function runAutoGuardTick() {
 }
 
 function setupAppMenu() {
-  const activeView = () => slots[normalizeSlotId(config?.activeSlot)].view || slots[1].view;
+  const activeView = () => slots[normalizeSlotId(config?.activeSlot)]?.view || null;
   const template = [
     {
       label: APP_DISPLAY_NAME,
@@ -6020,7 +6309,7 @@ function setupAppMenu() {
               addLog('warn', busyReason, target);
               return;
             }
-            const v = activeView();
+            const v = slots[target] && slots[target].view;
             if (v && !v.webContents.isDestroyed()) v.webContents.reload();
           },
         },
@@ -6192,6 +6481,18 @@ function saveMainWindowState(win) {
   }
 }
 
+function hardenAppWindowNavigation(win) {
+  if (!win || !win.webContents) return;
+  if (typeof win.webContents.on === 'function') {
+    win.webContents.on('will-navigate', (event) => {
+      event.preventDefault();
+    });
+  }
+  if (typeof win.webContents.setWindowOpenHandler === 'function') {
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  }
+}
+
 async function createMainWindow() {
   config = loadConfig();
   setupAppMenu();
@@ -6216,6 +6517,7 @@ async function createMainWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       backgroundThrottling: false,
       devTools: !IS_HARDENED,
     },
@@ -6239,7 +6541,26 @@ async function createMainWindow() {
   }
 
   mainWindow = new BrowserWindow(winOpts);
-  mainWindow.on('close', function () { saveMainWindowState(this); });
+  hardenAppWindowNavigation(mainWindow);
+  mainWindow.on('close', function (e) {
+    saveMainWindowState(this);
+    const blockReason = getActiveRunOrSettlementBlockReason();
+    if (blockReason && !process.env.CS_HELPER_FORCE_QUIT && dialog && typeof dialog.showMessageBoxSync === 'function') {
+      const choice = dialog.showMessageBoxSync(this, {
+        type: 'warning',
+        title: '确认退出神绊双服助手',
+        message: '当前仍有自动化任务或结算尚未完成',
+        detail: `${blockReason}\n\n强行关闭可能导致战斗结算未确认或消耗记账中断，确定要退出吗？`,
+        buttons: ['继续等待（取消关闭）', '强制停止并退出'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (choice !== 1) {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        return;
+      }
+    }
+  });
   if (savedWindow?.maximized) mainWindow.maximize();
 
   if (IS_HARDENED) {
@@ -6269,7 +6590,7 @@ async function createMainWindow() {
 
   if (!updater) {
     updater = createUpdater({
-      getNetworkSession: () => gameSession(getSlotPartition(1)),
+      getNetworkSession: () => getAnonymousProxySession(getSlotRegion(1)),
       canSafelyRestart: () => {
         const reason = getActiveRunOrSettlementBlockReason();
         return reason ? { ok: false, reason } : { ok: true };
@@ -6435,7 +6756,8 @@ ipcMain.handle('helper:set-slot-edition', async (_event, slotId, editionId) => {
 });
 
 ipcMain.handle('helper:close-slot2', () => {
-  destroySlotView(2);
+  const res = destroySlotView(2);
+  if (res && res.blocked) return res;
   addLog('info', '已关闭账号 2 游戏进程并释放内存（登录 Cookie 仍安全保留在独立分区中）');
   return buildPublicState();
 });
@@ -6443,7 +6765,8 @@ ipcMain.handle('helper:close-slot2', () => {
 ipcMain.handle('helper:close-slot', (_event, slotId) => {
   const sid = Number(slotId);
   if (ALL_SLOTS.includes(sid) && sid !== 1) {
-    destroySlotView(sid);
+    const res = destroySlotView(sid);
+    if (res && res.blocked) return res;
     addLog('info', `已关闭账号 ${sid} 游戏进程并释放内存（登录 Cookie 仍安全保留在独立分区中）`);
   }
   return buildPublicState();
@@ -6617,6 +6940,52 @@ ipcMain.handle('helper:export-config', async () => {
   }
 });
 
+function sanitizeImportedProxyRules(rawRules) {
+  const s = String(rawRules || '').trim();
+  if (!s) return { ok: true, rules: '', hadUnsafe: false };
+  if (/[\r\n\0"'`<>\\]/.test(s)) return { ok: false, rules: '', hadUnsafe: true };
+  const parts = s.split(/[;\s,]+/).filter(Boolean);
+  if (!parts.length) return { ok: true, rules: '', hadUnsafe: false };
+  const clean = [];
+  let hadUnsafe = false;
+  for (const part of parts) {
+    let prefix = '';
+    let target = part;
+    const eqIdx = part.indexOf('=');
+    if (eqIdx > 0 && !part.slice(0, eqIdx).includes('://')) {
+      const scheme = part.slice(0, eqIdx).toLowerCase();
+      if (!['http', 'https', 'socks', 'socks4', 'socks5'].includes(scheme)) {
+        return { ok: false, rules: '', hadUnsafe: true };
+      }
+      prefix = `${scheme}=`;
+      target = part.slice(eqIdx + 1);
+    }
+    if (/^direct:\/\/$/i.test(target)) {
+      clean.push(`${prefix}direct://`);
+      continue;
+    }
+    const hasProto = target.includes('://');
+    let u;
+    try {
+      u = new URL(hasProto ? target : `http://${target}`);
+    } catch {
+      return { ok: false, rules: '', hadUnsafe: true };
+    }
+    if (hasProto && !['http:', 'https:', 'socks:', 'socks4:', 'socks5:'].includes(u.protocol)) {
+      return { ok: false, rules: '', hadUnsafe: true };
+    }
+    if (!u.hostname || !isLocalLoopbackHost(u.hostname)) {
+      return { ok: false, rules: '', hadUnsafe: true };
+    }
+    if (u.username || u.password || u.pathname !== '/' || u.search || u.hash) {
+      hadUnsafe = true;
+    }
+    const hostPort = u.port ? `${u.hostname}:${u.port}` : u.hostname;
+    clean.push(hasProto ? `${prefix}${u.protocol}//${hostPort}` : `${prefix}${hostPort}`);
+  }
+  return { ok: clean.length > 0, rules: clean.join(';'), hadUnsafe };
+}
+
 ipcMain.handle('helper:import-config', async () => {
   const prevConfig = JSON.parse(JSON.stringify(config));
   let committed = false;
@@ -6676,23 +7045,59 @@ ipcMain.handle('helper:import-config', async () => {
     }
     if (typeof s.twEntryUrl === 'string' && s.twEntryUrl.trim()) {
       const normalizedTw = normalizeEntryUrl(s.twEntryUrl);
-      if (!DMM_HOST_RE.test(normalizedTw)) {
+      let twHost = '';
+      try { twHost = new URL(normalizedTw).hostname.toLowerCase(); } catch {}
+      if (
+        !DMM_HOST_RE.test(normalizedTw) &&
+        isAllowedGameNavigationUrl(normalizedTw, { allowConfiguredCustom: false }) &&
+        twHost &&
+        !ALLOWED_NAVIGATION_EXTRA_HOST_RE.test(twHost)
+      ) {
         nextConfig.twEntryUrl = normalizedTw;
+      } else {
+        nextConfig.twEntryUrl = DEFAULT_ENTRY_URL;
+        addLog('warn', `已拦截配置备份中非白名单的台服入口地址：${sanitizeUrlForShare(s.twEntryUrl)}`);
       }
     }
-    if (validProxyModes.includes(s.proxyMode)) nextConfig.proxyMode = normalizeProxyMode(s.proxyMode);
-    if (typeof s.proxyRules === 'string') nextConfig.proxyRules = s.proxyRules.trim();
+    const applySanitizedImportedProxy = (rawMode, rawRules, fallbackMode, fallbackRules, label) => {
+      const mode = normalizeProxyMode(validProxyModes.includes(rawMode) ? rawMode : fallbackMode);
+      const checked = sanitizeImportedProxyRules(typeof rawRules === 'string' ? rawRules : fallbackRules);
+      if (checked.hadUnsafe) {
+        addLog('warn', `配置备份中的${label}包含不安全或非本机代理覆盖，已自动净化处理`);
+      }
+      if (mode === 'custom' && (!checked.ok || !checked.rules)) {
+        return { mode: 'system', rules: '' };
+      }
+      return { mode, rules: checked.ok ? checked.rules : '' };
+    };
+    if (validProxyModes.includes(s.proxyMode) || typeof s.proxyRules === 'string') {
+      const flatProxy = applySanitizedImportedProxy(
+        validProxyModes.includes(s.proxyMode) ? s.proxyMode : nextConfig.proxyMode,
+        typeof s.proxyRules === 'string' ? s.proxyRules : nextConfig.proxyRules,
+        nextConfig.proxyMode,
+        nextConfig.proxyRules,
+        '全局代理规则'
+      );
+      nextConfig.proxyMode = flatProxy.mode;
+      nextConfig.proxyRules = flatProxy.rules;
+    }
     if (s.proxyJp && typeof s.proxyJp === 'object' && !Array.isArray(s.proxyJp)) {
-      nextConfig.proxyJp = {
-        mode: normalizeProxyMode(validProxyModes.includes(s.proxyJp.mode) ? s.proxyJp.mode : nextConfig.proxyJp?.mode),
-        rules: typeof s.proxyJp.rules === 'string' ? s.proxyJp.rules.trim() : ((nextConfig.proxyJp && nextConfig.proxyJp.rules) || ''),
-      };
+      nextConfig.proxyJp = applySanitizedImportedProxy(
+        s.proxyJp.mode,
+        s.proxyJp.rules,
+        nextConfig.proxyJp?.mode,
+        nextConfig.proxyJp?.rules || '',
+        '日服代理规则'
+      );
     }
     if (s.proxyTw && typeof s.proxyTw === 'object' && !Array.isArray(s.proxyTw)) {
-      nextConfig.proxyTw = {
-        mode: normalizeProxyMode(validProxyModes.includes(s.proxyTw.mode) ? s.proxyTw.mode : nextConfig.proxyTw?.mode),
-        rules: typeof s.proxyTw.rules === 'string' ? s.proxyTw.rules.trim() : ((nextConfig.proxyTw && nextConfig.proxyTw.rules) || ''),
-      };
+      nextConfig.proxyTw = applySanitizedImportedProxy(
+        s.proxyTw.mode,
+        s.proxyTw.rules,
+        nextConfig.proxyTw?.mode,
+        nextConfig.proxyTw?.rules || '',
+        '台服代理规则'
+      );
     }
     if (Number.isFinite(Number(s.rawPageZoom))) {
       nextConfig.rawPageZoom = Math.max(0.5, Math.min(1.5, Number(s.rawPageZoom)));
@@ -6746,79 +7151,90 @@ ipcMain.handle('helper:import-config', async () => {
 
     const busy = ALL_SLOTS.map(id => getSlotBusyBlockReason(id, '导入配置')).find(Boolean);
     if (busy) return { ok: false, blocked: true, error: busy };
-    // Atomic commit: only replace active config after full validation and disk persistence succeed
-    config = nextConfig;
-    if (!saveConfig()) {
-      config = prevConfig;
-      throw new Error('保存导入配置到磁盘失败，已回滚并保留原配置');
-    }
-    committed = true;
+    return await withConnectionChange(ALL_SLOTS, async () => {
+      const activeBusy = ALL_SLOTS.map((id) => {
+        const rs = slots[id] && slots[id].runningState;
+        if (rs && (rs.running || rs.stopping)) {
+          return `已拦截导入配置：账号 ${id} ${rs.stopping ? '正在等待在途结算停止' : `正在执行 ${rs.currentTask || rs.mode || '任务'}`}，请先停止并等待结算完成`;
+        }
+        return '';
+      }).find(Boolean);
+      if (activeBusy) return { ok: false, blocked: true, error: activeBusy };
 
-    if (skippedCrossRegionSlots.length > 0) {
-      addLog('warn', `⚠️ 旧版台服备份已跳过日服槽位（账号 ${skippedCrossRegionSlots.join('、')}），避免跨区服混用配置`);
-    }
-    applyWindowTheme(config.theme);
-    rescheduleAutoGuard();
-    for (const sid of ALL_SLOTS) {
-      if (sid >= 2) slots[sid].hiddenInMulti = false;
-    }
+      // Atomic commit: only replace active config after full validation and disk persistence succeed
+      config = nextConfig;
+      if (!saveConfig()) {
+        config = prevConfig;
+        throw new Error('保存导入配置到磁盘失败，已回滚并保留原配置');
+      }
+      committed = true;
 
-    // Sync active proxy, audio, and open game views with imported config
-    await applyProxyToAllActiveSessions(true);
-    let needRestart = false;
-    const targetCount = getSlotCount();
-    const twUrlChanged = prevTwEntryUrl !== getTwConfiguredEntryUrl();
-    for (const sid of ALL_SLOTS) {
-      const ctx = slots[sid];
-      const nextEd = getSlotEdition(sid);
-      const prevEd = prevEditions[sid];
-      const regionChanged = getRegionGroup(prevEd) !== getRegionGroup(nextEd);
-      const editionChanged = prevEd !== nextEd;
-      const shouldExist = sid <= targetCount;
-
-      if (regionChanged || editionChanged) {
-        resetSlotModuleCaches(sid);
+      if (skippedCrossRegionSlots.length > 0) {
+        addLog('warn', `⚠️ 旧版台服备份已跳过日服槽位（账号 ${skippedCrossRegionSlots.join('、')}），避免跨区服混用配置`);
+      }
+      applyWindowTheme(config.theme);
+      rescheduleAutoGuard();
+      for (const sid of ALL_SLOTS) {
+        if (sid >= 2) slots[sid].hiddenInMulti = false;
       }
 
-      if (ctx.view && !ctx.view.webContents.isDestroyed()) {
-        if (typeof ctx.view.webContents.setAudioMuted === 'function') {
-          ctx.view.webContents.setAudioMuted(isSlotMuted(sid));
+      // Sync active proxy, audio, and open game views with imported config
+      await applyProxyToAllActiveSessions(true);
+      let needRestart = false;
+      const targetCount = getSlotCount();
+      const twUrlChanged = prevTwEntryUrl !== getTwConfiguredEntryUrl();
+      for (const sid of ALL_SLOTS) {
+        const ctx = slots[sid];
+        const nextEd = getSlotEdition(sid);
+        const prevEd = prevEditions[sid];
+        const regionChanged = getRegionGroup(prevEd) !== getRegionGroup(nextEd);
+        const editionChanged = prevEd !== nextEd;
+        const shouldExist = sid <= targetCount;
+
+        if (regionChanged || editionChanged) {
+          resetSlotModuleCaches(sid);
         }
-        if (regionChanged) {
-          if (ctx.runningState.running) ctx.runningState.stopping = true;
+
+        if (ctx.view && !ctx.view.webContents.isDestroyed()) {
+          if (typeof ctx.view.webContents.setAudioMuted === 'function') {
+            ctx.view.webContents.setAudioMuted(isSlotMuted(sid));
+          }
+          if (regionChanged) {
+            if (ctx.runningState.running) ctx.runningState.stopping = true;
+            try {
+              if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(ctx.view);
+              ctx.view.webContents.close();
+            } catch {}
+            ctx.view = null;
+            ctx.detectedGameFrameUrl = '';
+            ctx.detectedGameFrameOrigin = '';
+            ctx.i18nFrameRef = null;
+            ctx.engine = makeEmptySnapshot(`正在切换至 ${getEditionMeta(nextEd).label}…`);
+          } else if (editionChanged || (getRegionGroup(nextEd) === 'tw' && twUrlChanged)) {
+            ctx.detectedGameFrameUrl = '';
+            ctx.i18nFrameRef = null;
+            ctx.view.webContents.loadURL(getGameEntryUrl(sid));
+          }
+        }
+
+        if (shouldExist && (!ctx.view || ctx.view.webContents.isDestroyed())) {
           try {
-            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(ctx.view);
-            ctx.view.webContents.close();
-          } catch {}
-          ctx.view = null;
-          ctx.detectedGameFrameUrl = '';
-          ctx.detectedGameFrameOrigin = '';
-          ctx.i18nFrameRef = null;
-          ctx.engine = makeEmptySnapshot(`正在切换至 ${getEditionMeta(nextEd).label}…`);
-        } else if (editionChanged || (getRegionGroup(nextEd) === 'tw' && twUrlChanged)) {
-          ctx.detectedGameFrameUrl = '';
-          ctx.i18nFrameRef = null;
-          ctx.view.webContents.loadURL(getGameEntryUrl(sid));
+            await ensureSlotViewCreated(sid);
+          } catch {
+            needRestart = true;
+          }
         }
       }
-
-      if (shouldExist && (!ctx.view || ctx.view.webContents.isDestroyed())) {
-        try {
-          await ensureSlotViewCreated(sid);
-        } catch {
-          needRestart = true;
-        }
-      }
-    }
-    layoutGameViews();
-    pushState();
-    addLog(
-      'success',
-      needRestart
-        ? `📥 已导入配置备份：${path.basename(filePaths[0])}（区服或多开窗口数量已变更，请重启应用以完成窗口同步）`
-        : `📥 已成功导入配置备份并同步窗口：${path.basename(filePaths[0])}`
-    );
-    return { ok: true, state: buildPublicState() };
+      layoutGameViews();
+      pushState();
+      addLog(
+        'success',
+        needRestart
+          ? `📥 已导入配置备份：${path.basename(filePaths[0])}（区服或多开窗口数量已变更，请重启应用以完成窗口同步）`
+          : `📥 已成功导入配置备份并同步窗口：${path.basename(filePaths[0])}`
+      );
+      return { ok: true, state: buildPublicState() };
+    });
   } catch (err) {
     if (!committed) {
       config = prevConfig;
@@ -7126,6 +7542,14 @@ ipcMain.handle('helper:scan-favorite-stages', async (_event, slotId) => {
 
 ipcMain.handle('helper:skip-favorite-stages', async (_event, payload = {}, slotId) => {
   const target = normalizeSlotId(slotId || (config && config.activeSlot) || 1);
+  const expectedAccountKey = typeof payload?.expectedAccountKey === 'string' ? payload.expectedAccountKey.trim() : '';
+  if (expectedAccountKey) {
+    const idCheck = checkExpectedAccountMatch(target, expectedAccountKey);
+    if (!idCheck.ok) {
+      addLog('warn', idCheck.error, target);
+      return idCheck;
+    }
+  }
   const busy = getSlotBusyBlockReason(target, '扫荡收藏副本');
   if (busy) {
     addLog('warn', busy, target);
@@ -7138,14 +7562,32 @@ ipcMain.handle('helper:skip-favorite-stages', async (_event, payload = {}, slotI
   const maxCount = Math.max(1, Math.min(50, Math.floor(Number((payload && payload.maxCount) || opts.pushMaxStages || 10))));
   const deckId = opts.pushDeckStrategy === 'fixed' ? (Number(opts.pushDeckId) || 0) : 0;
   const budget = createDailyAwareRunBudget(target, opts, 'push');
-  const ticketCap = budget.dailyExhausted?.skipTickets ? 0 : budget.effectiveCap('skipTickets', Math.max(0, Math.floor(Number(opts.runMaxSkipTickets) || 0)));
+  const ticketCap = budget.dailyExhausted?.skipTickets ? 0 : budget.caps.skipTickets;
   if (budget.dailyExhausted?.skipTickets) {
-    const msg = '今日扫荡券消耗已触及红线上限，已阻止收藏扫荡';
+    const msg = budget.ledgerError || '今日扫荡券消耗已触及红线上限，已阻止收藏扫荡';
     addLog('warn', msg, target);
     return { ok: false, error: msg };
   }
-  const runToken = beginSlotRun(target, 'favoriteSkip', scope === 'all' ? '正在一键扫荡全部可扫荡收藏副本…' : '正在扫荡当前选中的收藏副本…');
+  let runToken;
   try {
+    runToken = beginSlotRun(target, 'favoriteSkip', scope === 'all' ? '正在一键扫荡全部可扫荡收藏副本…' : '正在扫荡当前选中的收藏副本…');
+  } catch (lockErr) {
+    const msg = (lockErr && lockErr.message) || String(lockErr);
+    addLog('warn', msg, target);
+    return { ok: false, busy: true, error: msg };
+  }
+  const gemSnap = getSlotGemSnapshot(target);
+  let favPendingOp = '';
+  try {
+    const liveKey = expectedAccountKey || (slots[target].engine?.player?.accountFingerprint ? `${getSlotRegion(target)}:${slots[target].engine.player.accountFingerprint}` : '');
+    if (budget.dailyCaps?.skipTickets > 0 || budget.hasAnyDailyCap) {
+      const pre = budget.beginProtectedStep('收藏副本扫荡');
+      if (!pre.ok) {
+        addLog('error', `🛑 收藏副本扫荡已中止：${pre.error}`, target);
+        return { ok: false, error: pre.error };
+      }
+      favPendingOp = pre.opId || '';
+    }
     const res = await execInEngine(
       target,
       `window.__CS_HELPER__.skipFavoriteQuests(${JSON.stringify({
@@ -7156,19 +7598,39 @@ ipcMain.handle('helper:skip-favorite-stages', async (_event, payload = {}, slotI
         deckId,
         apReserve: Math.max(0, Math.floor(Number(opts.apReserve) || 0)),
         runMaxSkipTickets: ticketCap,
+        skipTicketBudgetExhausted: Boolean(budget.dailyExhausted?.skipTickets),
+        ...(liveKey ? { expectedAccountKey: liveKey } : {}),
       })})`
     );
-    let ledgerPersisted = true;
-    if (res && Number(res.ticketsSpent) > 0) {
-      const commitRes = budget.commitStep({ skipTickets: Number(res.ticketsSpent) }, { note: '收藏副本扫荡' });
-      if (!commitRes || !commitRes.persisted) {
-        ledgerPersisted = false;
+    const keepUnconfirmed = Boolean(
+      budget.hasAnyDailyCap &&
+      res?.status === 'unconfirmed' &&
+      res?.submittedUnknown !== false
+    );
+    const commitRes = budget.commitStep(
+      { skipTickets: Number(res?.ticketsSpent) || 0 },
+      {
+        note: '收藏副本扫荡',
+        keepPending: keepUnconfirmed,
+        pendingReason: keepUnconfirmed ? ((res && res.summary) || '收藏副本扫荡回执未确认，已锁定每日配额待核对') : '',
       }
+    );
+    favPendingOp = '';
+    await pollSingleSlotState(target);
+    if (checkGemCircuitBreaker(target, gemSnap, '收藏副本扫荡')) {
+      return { ...(res || {}), ok: false, error: '检测到神绊石异常下降，已紧急停止收藏副本扫荡' };
     }
-    if (!ledgerPersisted) {
-      const errMsg = '每日账本保存失败，已停止后续扫荡，请核对扫荡券消耗记录';
+    if (!commitRes || !commitRes.persisted) {
+      const errMsg = budget.ledgerError || '每日账本保存失败，已停止后续扫荡，请核对扫荡券消耗记录';
       addLog('error', `🛑 ${errMsg}`, target);
       return { ...(res || {}), ok: false, ledgerError: true, error: errMsg, summary: errMsg };
+    }
+    if (res?.status === 'unconfirmed') {
+      const reason = res.summary || '收藏副本扫荡回执未确认，请核对库存与次数后再继续';
+      pauseSlotGuard(target, reason);
+      recordSlotFault(target, reason, '收藏副本扫荡');
+      addLog('warn', reason, target);
+      return { ...(res || {}), ok: false, error: reason };
     }
     if (res && res.ok) {
       addLog(res.skippedTotal > 0 ? 'success' : 'info', res.summary || '收藏扫荡完成', target);
@@ -7178,6 +7640,27 @@ ipcMain.handle('helper:skip-favorite-stages', async (_event, payload = {}, slotI
     return res || { ok: false, error: '未收到扫荡结果' };
   } catch (err) {
     const msg = (err && err.message) || String(err);
+    const isTimeoutOrAborted =
+      (typeof DispatchStoppedError === 'function' && err instanceof DispatchStoppedError) ||
+      /超时|timeout|aborted|中断|未收到有效回执|结果未知|destroyed|disposed/i.test(msg);
+    if (favPendingOp && budget.hasAnyDailyCap) {
+      if (isTimeoutOrAborted) {
+        budget.commitStep({}, {
+          note: '收藏副本扫荡',
+          keepPending: true,
+          pendingReason: `收藏副本扫荡异常或超时（${msg}），已锁定每日配额待核对`,
+        });
+      } else {
+        budget.finishProtectedStep(favPendingOp);
+      }
+      favPendingOp = '';
+    }
+    if (isTimeoutOrAborted) {
+      pauseSlotGuard(target, '收藏副本扫荡异常或超时，请核对扫荡券库存后再继续');
+    }
+    await pollSingleSlotState(target).catch(() => {});
+    checkGemCircuitBreaker(target, gemSnap, '收藏副本扫荡');
+    checkFatalErrorAndPause(target, msg, '收藏副本扫荡');
     addLog('error', `收藏副本扫荡异常：${msg}`, target);
     return { ok: false, error: msg };
   } finally {
@@ -7247,6 +7730,11 @@ ipcMain.handle('helper:open-game-devtools', (_event, slotId) => {
 
 ipcMain.handle('helper:teleport', async (_event, targetScene, slotId, navOpts) => {
   const target = normalizeSlotId(slotId);
+  const busy = getSlotBusyBlockReason(target, '快捷跳转');
+  if (busy) {
+    addLog('warn', busy, target);
+    return { ok: false, blocked: true, error: busy };
+  }
   const cleanNavOpts =
     navOpts && typeof navOpts === 'object'
       ? {
@@ -7254,18 +7742,20 @@ ipcMain.handle('helper:teleport', async (_event, targetScene, slotId, navOpts) =
           eventHubOnly: Boolean(navOpts.eventHubOnly),
         }
       : {};
-  try {
-    await execInEngine(
-      target,
-      `window.__CS_HELPER__.navigateTo(${JSON.stringify(targetScene)}, ${JSON.stringify(cleanNavOpts)})`
-    );
-    await pollSingleSlotState(target);
-    pushState();
-    return { ok: true };
-  } catch (err) {
-    addLog('warn', err.message || String(err), target);
-    return { ok: false, error: err.message || String(err) };
-  }
+  return withSlotActionLock(target, 'teleport', '正在快捷跳转游戏页面…', async () => {
+    try {
+      await execInEngine(
+        target,
+        `window.__CS_HELPER__.navigateTo(${JSON.stringify(targetScene)}, ${JSON.stringify(cleanNavOpts)})`
+      );
+      await pollSingleSlotState(target);
+      pushState();
+      return { ok: true };
+    } catch (err) {
+      addLog('warn', err.message || String(err), target);
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
 });
 
 function checkExpectedAccountMatch(target, expectedAccountKey) {
@@ -7299,7 +7789,7 @@ ipcMain.handle('helper:run-daily-all', async (_event, slotId, expectedAccountKey
     addLog('warn', '请至少勾选一项要执行的日常任务', target);
     return { ok: false };
   }
-  executeTaskFlow(target, enabledTasks).catch((err) => {
+  Promise.resolve(executeTaskFlow(target, enabledTasks)).catch((err) => {
     addLog('warn', (err && err.message) || String(err), target);
   });
   return { ok: true };
@@ -7324,7 +7814,7 @@ ipcMain.handle('helper:run-dual-daily-all', async () => {
         staggerIndex > 0 && config && config.humanizedDelay !== false
           ? staggerIndex * 1500 + Math.floor(Math.random() * 1200)
           : 0;
-      executeTaskFlow(slotId, enabledTasks, { startDelayMs }).catch((err) => {
+      Promise.resolve(executeTaskFlow(slotId, enabledTasks, { startDelayMs })).catch((err) => {
         addLog('warn', (err && err.message) || String(err), slotId);
       });
     }
@@ -7332,31 +7822,75 @@ ipcMain.handle('helper:run-dual-daily-all', async () => {
   return { ok: started > 0, started };
 });
 
+function slotUsesPermanentRaidPotions(slotId, raidMode) {
+  const o = getSlotProfile(slotId).options || {};
+  const budget = createDailyAwareRunBudget(slotId, o, 'raid');
+  const usesPermanentAp =
+    (raidMode === 'host' || raidMode === 'both') &&
+    o.raidUseApPotion !== false &&
+    o.raidApLimitedOnly === false &&
+    budget.effectiveCap('apPotions', Math.max(0, Math.floor(Number(o.raidMaxApPotions ?? 3) || 0))) > 0;
+  const usesPermanentRp =
+    raidMode !== 'host' &&
+    o.raidUseBpPotion !== false &&
+    o.raidBpLimitedOnly === false &&
+    budget.effectiveCap('bpPotions', Math.max(0, Math.floor(Number(o.raidMaxBpPotions ?? 5) || 0))) > 0;
+  return usesPermanentAp || usesPermanentRp;
+}
+
 ipcMain.handle('helper:run-raid-relay', async (_event, payload = {}) => {
   const hostSlotId = normalizeSlotId(payload.hostSlotId || config.activeSlot);
   const followerRelayMode = payload.followerRelayMode === 'only' ? 'only' : 'prefer';
   const hostRegion = getSlotRegion(hostSlotId);
 
-  if (!slots[hostSlotId].view || !slots[hostSlotId].engine?.connected) {
+  if (payload.expectedAccountKey) {
+    const idCheck = checkExpectedAccountMatch(hostSlotId, payload.expectedAccountKey);
+    if (!idCheck.ok) return idCheck;
+  }
+  if (!getVisibleSlots().includes(hostSlotId) || !slots[hostSlotId].view || slots[hostSlotId].view.webContents.isDestroyed() || !slots[hostSlotId].engine?.connected) {
     return { ok: false, error: `发车主号（账号 ${hostSlotId}）尚未连接游戏引擎` };
   }
-  if (slots[hostSlotId].runningState.running) {
-    return { ok: false, error: `发车主号（账号 ${hostSlotId}）正在运行其他任务，请先停止` };
+  const hostBusy = getSlotBusyBlockReason(hostSlotId, 'RAID 联动发车');
+  if (hostBusy) {
+    return { ok: false, busy: true, error: hostBusy };
   }
 
-  const peerSlots = getVisibleSlots().filter(
-    (sid) =>
-      sid !== hostSlotId &&
-      getSlotRegion(sid) === hostRegion &&
-      slots[sid].view &&
-      slots[sid].engine?.connected &&
-      !slots[sid].runningState.running
-  );
+  const hostFp = String(slots[hostSlotId].engine?.player?.accountFingerprint || '').trim();
+  const peerSlots = getVisibleSlots().filter((sid) => {
+    if (sid === hostSlotId || getSlotRegion(sid) !== hostRegion) return false;
+    const peerCtx = slots[sid];
+    if (!peerCtx?.view || peerCtx.view.webContents.isDestroyed() || !peerCtx.engine?.connected) return false;
+    if (getSlotBusyBlockReason(sid, 'RAID 联动抢车')) return false;
+    const peerFp = String(peerCtx.engine?.player?.accountFingerprint || '').trim();
+    if (hostFp && peerFp && peerFp === hostFp) return false;
+    return true;
+  });
   if (peerSlots.length === 0) {
     return {
       ok: false,
       error: `当前没有空闲且已连接的同服（${hostRegion === 'jp' ? '日服' : '台服'}）副号可联动抢车，请先开启多开并切到同一区服。`,
     };
+  }
+  if (payload.peerAccountKeys && typeof payload.peerAccountKeys === 'object') {
+    for (const fid of peerSlots) {
+      const expectedPeerKey = payload.peerAccountKeys[fid] ?? payload.peerAccountKeys[String(fid)];
+      if (expectedPeerKey) {
+        const peerCheck = checkExpectedAccountMatch(fid, expectedPeerKey);
+        if (!peerCheck.ok) return peerCheck;
+      }
+    }
+  }
+  if (payload.confirmed !== true) {
+    const permanentRisk =
+      slotUsesPermanentRaidPotions(hostSlotId, 'host') ||
+      peerSlots.some((fid) => slotUsesPermanentRaidPotions(fid, 'rescue'));
+    if (permanentRisk) {
+      return {
+        ok: false,
+        needsConfirm: true,
+        error: '联动账号中存在「允许消耗常驻体力/精力药水」配置，请确认后再启动联动',
+      };
+    }
   }
 
   addLog(
@@ -7366,25 +7900,50 @@ ipcMain.handle('helper:run-raid-relay', async (_event, payload = {}) => {
   );
 
   // Start host slot in 'host' mode with autoRescue enabled so followers see the room immediately
-  void executeRaidFarmFlow(hostSlotId, false, {
+  const prevHostToken = slots[hostSlotId].runningState.runToken;
+  const hostTask = executeRaidFarmFlow(hostSlotId, false, {
     raidRelayOverrides: {
       raidMode: 'host',
       raidAutoRescue: true,
       raidRelayMode: 'off',
     },
   });
+  Promise.resolve(hostTask).catch((err) => {
+    addLog('warn', (err && err.message) || String(err), hostSlotId);
+  });
+  const hostRunToken = slots[hostSlotId].runningState.runToken;
+  if (hostRunToken === prevHostToken || !slots[hostSlotId].runningState.running) {
+    return { ok: false, error: `发车主号（账号 ${hostSlotId}）未能成功启动联动发车` };
+  }
 
   // Start同区服 followers slightly staggered to avoid simultaneous API burst
+  const peerStopSeqs = Object.fromEntries(peerSlots.map((fid) => [fid, slots[fid].stopSeq || 0]));
   peerSlots.forEach((fid, idx) => {
     const delayMs = 1200 + idx * 800;
     setTimeout(() => {
-      if (slots[fid].runningState.running || !slots[fid].engine?.connected) return;
+      const hostRs = slots[hostSlotId]?.runningState;
+      if (!hostRs || !hostRs.running || hostRs.stopping || hostRs.runToken !== hostRunToken) return;
+      const peerCtx = slots[fid];
+      const peerRs = peerCtx?.runningState;
+      if (!peerCtx || !peerCtx.view || peerCtx.view.webContents.isDestroyed()) return;
+      if (!getVisibleSlots().includes(fid)) return;
+      if (changingConnections.has(fid)) return;
+      if (peerRs.running || peerRs.stopping) return;
+      if ((peerCtx.stopSeq || 0) !== peerStopSeqs[fid] || peerCtx.guardPausedByStop) return;
+      if (!peerCtx.engine?.connected) return;
       if (getSlotRegion(fid) !== hostRegion) return;
-      void executeRaidFarmFlow(fid, false, {
-        raidRelayOverrides: {
-          raidMode: 'rescue',
-          raidRelayMode: followerRelayMode,
-        },
+      const curHostFp = String(slots[hostSlotId].engine?.player?.accountFingerprint || '').trim();
+      const curPeerFp = String(peerCtx.engine?.player?.accountFingerprint || '').trim();
+      if (curHostFp && curPeerFp && curHostFp === curPeerFp) return;
+      Promise.resolve(
+        executeRaidFarmFlow(fid, false, {
+          raidRelayOverrides: {
+            raidMode: 'rescue',
+            raidRelayMode: followerRelayMode,
+          },
+        })
+      ).catch((err) => {
+        addLog('warn', (err && err.message) || String(err), fid);
       });
     }, delayMs);
   });
@@ -7407,7 +7966,7 @@ ipcMain.handle('helper:run-single-task', async (_event, taskKey, slotId, taskOpt
     addLog('warn', msg, target);
     return { ok: false, error: msg };
   }
-  executeTaskFlow(target, [taskKey], { taskOptions }).catch((err) => {
+  Promise.resolve(executeTaskFlow(target, [taskKey], { taskOptions })).catch((err) => {
     addLog('warn', (err && err.message) || String(err), target);
   });
   return { ok: true };
@@ -7449,7 +8008,7 @@ ipcMain.handle('helper:run-story-mining', async (_event, slotId, expectedAccount
   if (slots[target].runningState.running) {
     return { ok: false, error: `账号 ${target} 已有自动化任务正在执行中` };
   }
-  executeStoryMiningFlow(target).catch((err) => addLog('warn', (err && err.message) || String(err), target));
+  Promise.resolve(executeStoryMiningFlow(target)).catch((err) => addLog('warn', (err && err.message) || String(err), target));
   return { ok: true };
 });
 
@@ -7570,7 +8129,9 @@ ipcMain.handle('helper:run-ring-draw', async (_event, slotId, confirmed) => {
       !confirmed.accountKey || confirmed.accountKey !== `${getSlotRegion(target)}:${fingerprint}`) {
     return { ok: false, error: '洗练目标、库存或设置已变化，请刷新并重新确认' };
   }
-  void executeRingDrawFlow(target, confirmed);
+  Promise.resolve(executeRingDrawFlow(target, confirmed)).catch((err) => {
+    addLog('warn', (err && err.message) || String(err), target);
+  });
   return { ok: true };
 });
 
@@ -7606,6 +8167,7 @@ ipcMain.handle('helper:install-ring-ability', async (_event, payload, slotId) =>
     return preCheck;
   }
   return withSlotActionLock(target, 'ring', '正在安装洗练词条…', async () => {
+    const gemSnap = getSlotGemSnapshot(target);
     try {
       const lockCheck = checkExpectedAccountMatch(target, expectedAccountKey);
       if (!lockCheck.ok) {
@@ -7616,7 +8178,8 @@ ipcMain.handle('helper:install-ring-ability', async (_event, payload, slotId) =>
         target,
         `window.__CS_HELPER__.installRingAbility(${JSON.stringify(safePayload)})`
       );
-      addLog(res && res.status === 'done' ? 'success' : 'skip', (res && res.summary) || '词条安装完成', target);
+      await pollSingleSlotState(target);
+      const gemTripped = checkGemCircuitBreaker(target, gemSnap, '安装洗练词条');
       const unitType = safePayload.unitType === 'summon' ? 'summon' : 'character';
       const token = beginSlotModuleQuery(target, 'ringOverview');
       const updated = await execInEngine(
@@ -7624,9 +8187,32 @@ ipcMain.handle('helper:install-ring-ability', async (_event, payload, slotId) =>
         `window.__CS_HELPER__.getRingOverview(${JSON.stringify({ unitType })})`
       ).catch(() => null);
       if (updated) commitSlotModuleCache(token, updated);
+      if (gemTripped) {
+        return { ok: false, error: '检测到神绊石异常下降，已紧急停止安装词条', result: res };
+      }
+      const isUnconfirmed = res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+      if (isUnconfirmed) {
+        const reason = (res && res.summary) || '安装洗练词条回执未确认';
+        pauseSlotGuard(target, reason);
+        recordSlotFault(target, reason, '安装洗练词条');
+      } else if (res?.status === 'failed') {
+        recordSlotFault(target, (res && res.summary) || '安装洗练词条失败', '安装洗练词条');
+      }
+      const isFailureStatus = !res || ['unconfirmed', 'blocked', 'overcharged', 'failed', 'stopped'].includes(res.status) || Boolean(res.overcharged);
+      addLog(
+        res && res.status === 'done' ? 'success' : (isFailureStatus ? 'warn' : 'skip'),
+        (res && res.summary) || (isFailureStatus ? '词条安装未完成' : '词条安装完成'),
+        target
+      );
+      if (isFailureStatus) {
+        return { ok: false, error: (res && res.summary) || '词条安装未完成', result: res };
+      }
       return { ok: true, result: res };
     } catch (err) {
       const msg = err.message || String(err);
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, '安装洗练词条');
+      checkFatalErrorAndPause(target, msg, '安装洗练词条');
       addLog('error', `安装洗练词条失败：${msg}`, target);
       return { ok: false, error: msg };
     }
@@ -7758,6 +8344,7 @@ async function runGuardedDeckAction({
   const target = normalizeSlotId(slotId);
   const requireActiveSlotMatch = !hadExplicitSlot || normalizeSlotId() === target;
   return withSlotActionLock(target, 'deck', `正在执行：${label}…`, async () => {
+    let gemSnap = null;
     try {
       const slot = slots[target];
       if (!isDeckWindowOpen(target)) {
@@ -7765,6 +8352,7 @@ async function runGuardedDeckAction({
         addLog('warn', msg, target);
         return { ok: false, error: msg };
       }
+      gemSnap = getSlotGemSnapshot(target);
       const startIdentity = {
         view: slot.view,
         region: getSlotRegion(target),
@@ -7862,20 +8450,39 @@ async function runGuardedDeckAction({
         const check = checkDeckWindowContext(target, startIdentity);
         if (!check.ok) throw new Error(check.error);
       });
+      await pollSingleSlotState(target);
+      const gemTripped = checkGemCircuitBreaker(target, gemSnap, label);
+      const token = beginSlotModuleQuery(target, 'deckOverview');
+      const updated = await execInEngine(target, 'window.__CS_HELPER__.getDeckOverview()').catch(() => null);
+      if (updated) commitSlotModuleCache(token, updated);
+      if (gemTripped) {
+        return {
+          ok: false,
+          error: `检测到神绊石异常下降，已紧急停止${label}`,
+          result: res,
+          snapshots: newSnaps,
+        };
+      }
+      const isUnconfirmedOrOvercharged =
+        res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+      if (isUnconfirmedOrOvercharged) {
+        const reason = res?.summary || `${label}回执未确认`;
+        pauseSlotGuard(target, reason);
+        recordSlotFault(target, reason, label);
+      } else if (res?.status === 'failed') {
+        recordSlotFault(target, res?.summary || `${label}失败`, label);
+      }
       if (res?.status === 'stopped') {
         addLog('warn', res.summary, target);
         return { ok: false, stopped: true, error: res.summary, result: res, snapshots: newSnaps };
       }
-      if (res?.status === 'unconfirmed' || res?.status === 'partial') {
+      if (isUnconfirmedOrOvercharged || ['partial', 'blocked', 'failed'].includes(res?.status)) {
         addLog('warn', res.summary || `${label}未完全确认`, target);
-        const token = beginSlotModuleQuery(target, 'deckOverview');
-        const updated = await execInEngine(target, 'window.__CS_HELPER__.getDeckOverview()').catch(() => null);
-        if (updated) commitSlotModuleCache(token, updated);
         return {
           ok: false,
-          unconfirmed: res.status === 'unconfirmed',
-          partial: res.status === 'partial',
-          error: res.summary || `${label}部分失败或未确认`,
+          unconfirmed: res?.status === 'unconfirmed',
+          partial: res?.status === 'partial',
+          error: res?.summary || `${label}部分失败或未确认`,
           result: res,
           snapshots: newSnaps,
         };
@@ -7883,12 +8490,12 @@ async function runGuardedDeckAction({
       if (res && res.summary) {
         addLog('success', res.summary, target);
       }
-      const token = beginSlotModuleQuery(target, 'deckOverview');
-      const updated = await execInEngine(target, 'window.__CS_HELPER__.getDeckOverview()').catch(() => null);
-      if (updated) commitSlotModuleCache(token, updated);
       return { ok: true, result: res, snapshots: newSnaps };
     } catch (err) {
       const msg = err.message || String(err);
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, label);
+      checkFatalErrorAndPause(target, msg, label);
       addLog('error', `${label}失败：${msg}`, target);
       return { ok: false, error: msg };
     }
@@ -7904,7 +8511,7 @@ ipcMain.handle('helper:deck-auto-organize', async (_event, payload, slotId) => {
     deckIdsToBackup: p.deckId ? [p.deckId] : [],
     snapshotReason: '智能配队前',
     label: '智能配队',
-    buildEngineExpr: `window.__CS_HELPER__.autoOrganizeDeck(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.autoOrganizeDeck(${JSON.stringify({ ...p, expectedAccountKey: identity.accountKey })})`,
   });
 });
 
@@ -7936,7 +8543,7 @@ ipcMain.handle('helper:deck-upgrade-forge', async (_event, payload, slotId) => {
     deckIdsToBackup: p.autoOrganizeFirst && p.deckId ? [p.deckId] : [],
     snapshotReason: '配队升级前',
     label,
-    buildEngineExpr: `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.upgradeAndForgeDeck(${JSON.stringify({ ...p, expectedAccountKey: identity.accountKey })})`,
   });
   if (res?.result?.stats) {
     const st = res.result.stats;
@@ -7956,7 +8563,7 @@ ipcMain.handle('helper:deck-organize-equips', async (_event, payload, slotId) =>
     deckIdsToBackup: p.deckId ? [p.deckId] : [],
     snapshotReason: '自动配装武器前',
     label: '自动配装武器',
-    buildEngineExpr: `window.__CS_HELPER__.organizeDeckEquipmentsOnly(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.organizeDeckEquipmentsOnly(${JSON.stringify({ ...p, expectedAccountKey: identity.accountKey })})`,
   });
 });
 
@@ -8003,7 +8610,7 @@ ipcMain.handle('helper:deck-event-boost', async (_event, payload, slotId) => {
     deckIdsToBackup: normalizedPayload.deckId ? [normalizedPayload.deckId] : [],
     snapshotReason: '活动加成队前',
     label: '组建活动加成队',
-    buildEngineExpr: `window.__CS_HELPER__.buildEventBoostDeck(${JSON.stringify(normalizedPayload)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.buildEventBoostDeck(${JSON.stringify({ ...normalizedPayload, expectedAccountKey: identity.accountKey })})`,
   });
 });
 
@@ -8016,7 +8623,7 @@ ipcMain.handle('helper:deck-copy', async (_event, payload, slotId) => {
     deckIdsToBackup: p.targetDeckId ? [p.targetDeckId] : [],
     snapshotReason: '复制覆盖前',
     label: '复制编队',
-    buildEngineExpr: `window.__CS_HELPER__.copyDeck(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.copyDeck(${JSON.stringify({ ...p, expectedAccountKey: identity.accountKey })})`,
   });
 });
 
@@ -8028,7 +8635,7 @@ ipcMain.handle('helper:deck-rename', async (_event, payload, slotId) => {
     expectedAccountKey: p.expectedAccountKey || '',
     needsBackup: false,
     label: '修改队名',
-    buildEngineExpr: `window.__CS_HELPER__.renameDeck(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.renameDeck(${JSON.stringify({ ...p, expectedAccountKey: identity.accountKey })})`,
   });
 });
 
@@ -8042,7 +8649,7 @@ ipcMain.handle('helper:deck-clear', async (_event, payload, slotId) => {
     deckIdsToBackup: p.deckId ? [p.deckId] : [],
     snapshotReason: isEquipsOnly ? '卸下武器前' : '清空编队前',
     label: isEquipsOnly ? '卸下编队武器' : '清空编队',
-    buildEngineExpr: `window.__CS_HELPER__.clearDeck(${JSON.stringify(p)})`,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.clearDeck(${JSON.stringify({ ...p, expectedAccountKey: identity.accountKey })})`,
   });
 });
 
@@ -8074,8 +8681,8 @@ ipcMain.handle('helper:deck-restore-snapshot', async (_event, payload, slotId) =
       }
       return { ok: true };
     },
-    buildEngineExpr: `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({
-      deckId, preset: snap, strictSnapshot: true, expectedAccountKey: snap.accountKey,
+    buildEngineExpr: (_slot, identity) => `window.__CS_HELPER__.applyDeckPreset(${JSON.stringify({
+      deckId, preset: snap, strictSnapshot: true, expectedAccountKey: identity.accountKey,
     })})`,
   });
 });
@@ -8177,19 +8784,41 @@ ipcMain.handle('helper:sa-toggle-order', async (_event, payload = {}, slotId) =>
     return { ok: false, error: '账号已变更，请先刷新武斗会列表' };
   }
   return withSlotActionLock(target, 'scoreAttack', '正在更新武斗会词条…', async () => {
+    const gemSnap = getSlotGemSnapshot(target);
     try {
       const res = await execInEngine(
         target,
         `window.__CS_HELPER__.toggleScoreAttackOrder(${JSON.stringify(payload || {})})`
       );
-      if (res && res.summary) addLog(res.status === 'stopped' ? 'warn' : 'success', res.summary, target);
+      await pollSingleSlotState(target);
+      const gemTripped = checkGemCircuitBreaker(target, gemSnap, '更新武斗会词条');
       const token = beginSlotModuleQuery(target, 'scoreAttackOverview');
       const updated = await execInEngine(target, 'window.__CS_HELPER__.getScoreAttackOverview()').catch(() => null);
       if (updated) commitSlotModuleCache(token, updated);
+      if (gemTripped) {
+        return { ok: false, error: '检测到神绊石异常下降，已紧急停止更新武斗会词条', result: res };
+      }
+      const isUnconfirmed = res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+      if (isUnconfirmed) {
+        const reason = (res && res.summary) || '更新武斗会词条回执未确认';
+        pauseSlotGuard(target, reason);
+        recordSlotFault(target, reason, '武斗会词条');
+      } else if (res?.status === 'failed') {
+        recordSlotFault(target, (res && res.summary) || '更新武斗会词条失败', '武斗会词条');
+      }
+      const isFailureStatus = !res || ['unconfirmed', 'blocked', 'overcharged', 'failed', 'stopped'].includes(res.status) || Boolean(res.overcharged);
+      if (res && res.summary) addLog(isFailureStatus ? 'warn' : 'success', res.summary, target);
+      if (isFailureStatus) {
+        return { ok: false, error: (res && res.summary) || '更新武斗会词条未完成', result: res };
+      }
       return { ok: true, result: res };
     } catch (err) {
-      addLog('error', `更新武斗会词条失败：${err.message || err}`, target);
-      return { ok: false, error: err.message || String(err) };
+      const msg = err.message || String(err);
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, '更新武斗会词条');
+      checkFatalErrorAndPause(target, msg, '武斗会词条');
+      addLog('error', `更新武斗会词条失败：${msg}`, target);
+      return { ok: false, error: msg };
     }
   });
 });
@@ -8207,37 +8836,66 @@ ipcMain.handle('helper:sa-skip', async (_event, payload = {}, slotId) => {
         `window.__CS_HELPER__.skipScoreAttackStage(${JSON.stringify(payload || {})})`
       );
       await pollSingleSlotState(target);
-      checkGemCircuitBreaker(target, gemSnap, '武斗会扫荡');
-      const missionNote = formatDailyMissionLog(res && res.dailyMissionSummary);
-      const logLevel = res && res.status === 'done'
-        ? 'success'
-        : res && (res.status === 'unconfirmed' || res.status === 'blocked' || res.status === 'stopped')
-          ? 'warn'
-          : 'skip';
-      addLog(logLevel, `${(res && res.summary) || '武斗会扫荡完成'}${missionNote ? '；' + missionNote : ''}`, target);
+      const gemTripped = checkGemCircuitBreaker(target, gemSnap, '武斗会扫荡');
       const token = beginSlotModuleQuery(target, 'scoreAttackOverview');
       const updated = await execInEngine(target, 'window.__CS_HELPER__.getScoreAttackOverview()').catch(() => null);
       if (updated) commitSlotModuleCache(token, updated);
+      if (gemTripped) {
+        return { ok: false, error: '检测到神绊石异常下降，已紧急停止武斗会扫荡', result: res };
+      }
+      const isUnconfirmed = res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+      if (isUnconfirmed) {
+        const reason = (res && res.summary) || '武斗会扫荡回执未确认';
+        pauseSlotGuard(target, reason);
+        recordSlotFault(target, reason, '武斗会扫荡');
+      } else if (res?.status === 'failed') {
+        recordSlotFault(target, (res && res.summary) || '武斗会扫荡失败', '武斗会扫荡');
+      }
+      const missionNote = formatDailyMissionLog(res && res.dailyMissionSummary);
+      const isFailureStatus = !res || ['unconfirmed', 'blocked', 'overcharged', 'failed', 'stopped'].includes(res.status) || Boolean(res.overcharged);
+      const logLevel = res && res.status === 'done'
+        ? 'success'
+        : isFailureStatus
+          ? 'warn'
+          : 'skip';
+      addLog(logLevel, `${(res && res.summary) || '武斗会扫荡完成'}${missionNote ? '；' + missionNote : ''}`, target);
+      if (isFailureStatus) {
+        return { ok: false, error: (res && res.summary) || '武斗会扫荡未完成', result: res };
+      }
       return { ok: Boolean(res && (res.status === 'done' || res.status === 'skipped')), result: res };
     } catch (err) {
-      addLog('error', `武斗会扫荡失败：${err.message || err}`, target);
-      return { ok: false, error: err.message || String(err) };
+      const msg = err.message || String(err);
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, '武斗会扫荡');
+      checkFatalErrorAndPause(target, msg, '武斗会扫荡');
+      addLog('error', `武斗会扫荡失败：${msg}`, target);
+      return { ok: false, error: msg };
     }
   });
 });
 
 ipcMain.handle('helper:run-score-attack', async (_event, payload = {}, slotId) => {
-  const target = normalizeSlotId(slotId);
-  if (slots[target].runningState.running) {
-    return { ok: false, busy: true, error: `账号 ${target} 已有自动化任务正在执行中，请勿重复点击` };
+  let effectivePayload = payload;
+  let effectiveSlotId = slotId;
+  if (typeof payload === 'number') {
+    effectiveSlotId = payload;
+    effectivePayload = {};
   }
-  if (payload && payload.owner && payload.owner !== (slots[target].engine && slots[target].engine.player && slots[target].engine.player.accountFingerprint)) {
+  effectivePayload = effectivePayload && typeof effectivePayload === 'object' ? effectivePayload : {};
+  const target = normalizeSlotId(effectiveSlotId);
+  const busy = getSlotBusyBlockReason(target, '武斗会挑战');
+  if (busy) {
+    return { ok: false, busy: true, blocked: true, error: busy };
+  }
+  if (effectivePayload.owner && effectivePayload.owner !== (slots[target].engine && slots[target].engine.player && slots[target].engine.player.accountFingerprint)) {
     return { ok: false, error: '账号已变更，请先刷新武斗会列表' };
   }
-  if (!Number(payload && payload.eventId) || !Number(payload && payload.stageId)) {
+  if (!Number(effectivePayload.eventId) || !Number(effectivePayload.stageId)) {
     return { ok: false, error: '请先刷新并明确选择武斗会活动与关卡' };
   }
-  void executeScoreAttackFlow(target, payload || {});
+  Promise.resolve(executeScoreAttackFlow(target, effectivePayload)).catch((err) => {
+    addLog('warn', (err && err.message) || String(err), target);
+  });
   return { ok: true };
 });
 
@@ -8508,7 +9166,6 @@ ipcMain.handle('helper:scan-raid-bosses', async (_event, slotId) => {
         if (g && g.iconUrl) {
           try {
             const origin = new URL(g.iconUrl).origin;
-            allowedWikiAssetOrigin = origin;
             if (slots[target]) slots[target].wikiAssetOrigin = origin;
             break;
           } catch {}
@@ -8574,7 +9231,8 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
   const targets = Array.isArray(payload.targets) ? payload.targets.map(t => ({
     areaId:Number(t.areaId), unitId:Number(t.unitId), equipmentId:Number(t.equipmentId),
   })).filter(t => [t.areaId,t.unitId,t.equipmentId].every(n=>Number.isSafeInteger(n) && n>0)) : null;
-  if (slots[target].runningState.running) return {ok:false, error:'当前账号正在运行其他任务'};
+  const busy = getSlotBusyBlockReason(target, '武器碎片关卡');
+  if (busy) return {ok:false, busy:true, blocked:true, error:busy};
   if (!targets?.length || (!first && !battle && payload.mode !== 'farm')) return {ok:false,error:'请先选择模式和角色'};
   if (target !== normalizeSlotId(config.activeSlot) || !slots[target].weaponQuestOverview ||
       !payload.owner || payload.owner !== slots[target].engine?.player?.accountFingerprint) {
@@ -8585,6 +9243,7 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
   const budget = createDailyAwareRunBudget(target, profOpts, 'weapon_quest');
   const effMaxAp = budget.effectiveCap('apPotions', reqMaxAp);
   const runCapTickets = budget.dailyExhausted?.skipTickets ? 0 : budget.caps.skipTickets;
+  const expectedAccountKey = `${getSlotRegion(target)}:${payload.owner}`;
   const runOpts = {
       targets, includeExchanged:payload.includeExchanged === true,
       stageId: Math.max(0, Math.floor(Number(payload.stageId) || 0)),
@@ -8598,25 +9257,33 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
       runMaxSkipTickets: runCapTickets,
       skipTicketBudgetExhausted: Boolean(budget.dailyExhausted?.skipTickets),
       deckId: Math.max(0, Math.floor(Number(payload.deckId ?? profOpts.deckId ?? 0) || 0)),
+      pushApLimitedOnly: profOpts.pushApLimitedOnly !== false,
+      dailyApLimitedOnly: profOpts.dailyApLimitedOnly !== false,
+      expectedAccountKey,
     };
   const refresh = async () => {
     if (slots[target].runningState.running || slots[target].engine?.player?.accountFingerprint !== payload.owner) return;
     await refreshWeaponOverview(target).catch(err => addLog('warn', err.message, target));
   };
   if (first || battle) {
-    const outcome = await executeQuestPushFlow(target, false, null, {
-      ...runOpts,
-      mode: battle ? 'battle' : 'first',
-      pushApBoostMult: [1, 4, 6].includes(Number(payload.apBoostMult)) ? Number(payload.apBoostMult) : 6,
-    });
+    let outcome;
+    try {
+      outcome = await executeQuestPushFlow(target, false, null, {
+        ...runOpts,
+        mode: battle ? 'battle' : 'first',
+        pushApBoostMult: [1, 4, 6].includes(Number(payload.apBoostMult)) ? Number(payload.apBoostMult) : 6,
+      });
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
     if (!outcome?.ok) return outcome || {ok:false, error:'已停止，请核对原战斗和执行记录'};
     await refresh();
     return {ok:true};
   }
   const result = await withSlotActionLock(target, 'weaponQuest', '正在扫荡武器碎片关卡…', async () => {
     const gemSnap = getSlotGemSnapshot(target);
+    let wqPendingOp = '';
     try {
-      let wqPendingOp = '';
       if (
         (runOpts.allowSkipTickets && budget.dailyCaps?.skipTickets > 0) ||
         (runOpts.useApPotion && budget.dailyCaps?.apPotions > 0)
@@ -8645,25 +9312,56 @@ ipcMain.handle('helper:run-weapon-quest', async (_event, payload = {}, slotId) =
           pendingReason: keepUnconfirmed ? ((res && res.summary) || '武器碎片扫荡或补药回执未确认，已锁定每日配额待核对') : '',
         }
       );
+      wqPendingOp = '';
       await pollSingleSlotState(target);
-      checkGemCircuitBreaker(target, gemSnap, '武器碎片扫荡');
+      const gemTripped = checkGemCircuitBreaker(target, gemSnap, '武器碎片扫荡');
+      if (gemTripped) {
+        return { ok: false, error: '检测到神绊石异常下降，已紧急停止武器碎片扫荡', result: res };
+      }
       if (!commitRes.persisted) {
         const errMsg = budget.ledgerError || '每日消耗账本保存失败，已锁定受限额度待核对';
         addLog('error', `🛑 武器碎片扫荡记账失败：${errMsg}`, target);
         return { ok: false, error: errMsg, result: res };
       }
+      if (res?.status === 'unconfirmed' || res?.status === 'stopped') {
+        if (res.status === 'unconfirmed') {
+          const reason = res.summary || '武器碎片扫荡回执未确认，请核对库存与次数后再继续';
+          pauseSlotGuard(target, reason);
+          recordSlotFault(target, reason, '武器碎片扫荡');
+        }
+        addLog('warn', `🗡️ 武器碎片扫荡：${(res && res.summary) || '未执行'}`, target);
+        return { ok: false, result: res, error: res.summary || '武器碎片扫荡已停止或未确认' };
+      }
       if (res && res.status === 'done') {
         addLog('success', `🗡️ 武器碎片扫荡：${res.summary}`, target);
         if (res.details) addLog('info', `└ 明细：${res.details}`, target);
       } else {
-        if (res?.status === 'unconfirmed') {
-          pauseSlotGuard(target, '武器碎片扫荡回执未确认，请核对库存与次数后再继续');
-        }
-        addLog(res?.status === 'unconfirmed' || res?.status === 'stopped' ? 'warn' : 'skip', `🗡️ 武器碎片扫荡：${(res && res.summary) || '未执行'}`, target);
+        if (res?.status === 'failed') recordSlotFault(target, (res && res.summary) || '武器碎片扫荡失败', '武器碎片扫荡');
+        addLog('skip', `🗡️ 武器碎片扫荡：${(res && res.summary) || '未执行'}`, target);
       }
       return { ok: true, result: res };
     } catch (err) {
       const msg = (err && err.message) || String(err);
+      const isTimeoutOrAborted =
+        (typeof DispatchStoppedError === 'function' && err instanceof DispatchStoppedError) ||
+        /超时|timeout|aborted|中断|未收到有效回执|结果未知|destroyed|disposed/i.test(msg);
+      if (wqPendingOp && budget.hasAnyDailyCap) {
+        if (isTimeoutOrAborted) {
+          budget.commitStep({}, {
+            note: '武器碎片扫荡',
+            keepPending: true,
+            pendingReason: `武器碎片扫荡异常或超时（${msg}），已锁定每日配额待核对`,
+          });
+        } else {
+          budget.finishProtectedStep(wqPendingOp);
+        }
+        wqPendingOp = '';
+      }
+      if (isTimeoutOrAborted) {
+        pauseSlotGuard(target, '武器碎片扫荡异常或超时，请核对库存与次数后再继续');
+      }
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, '武器碎片扫荡');
       checkFatalErrorAndPause(target, msg, '武器碎片扫荡');
       addLog('error', `武器碎片扫荡失败：${msg}`, target);
       return {ok:false, error:msg};
@@ -8993,6 +9691,7 @@ function openWikiWindow() {
     wikiOpts.autoHideMenuBar = true;
   }
   wikiWindow = new BrowserWindow(wikiOpts);
+  hardenAppWindowNavigation(wikiWindow);
   if (!isMac) {
     wikiWindow.setMenuBarVisibility(false);
   }
@@ -9042,6 +9741,7 @@ function openSmartDeckWindow() {
     winOpts.autoHideMenuBar = true;
   }
   smartDeckWindow = new BrowserWindow(winOpts);
+  hardenAppWindowNavigation(smartDeckWindow);
   if (!isMac) {
     smartDeckWindow.setMenuBarVisibility(false);
   }
@@ -9266,7 +9966,11 @@ ipcMain.handle('smart-deck:apply-plan', async (_event, slotId, payload) => {
     label: '应用智能配队方案',
     buildEngineExpr: (_target, startIdentity) => {
       const fp = String((startIdentity && startIdentity.accountKey) || '').split(':').slice(1).join(':');
-      return `window.__CS_HELPER__.applySmartDeckPlan(${JSON.stringify({ ...p, expectedAccountFingerprint: fp })})`;
+      return `window.__CS_HELPER__.applySmartDeckPlan(${JSON.stringify({
+        ...p,
+        expectedAccountKey: startIdentity.accountKey,
+        expectedAccountFingerprint: fp,
+      })})`;
     },
   });
 });
@@ -9306,6 +10010,7 @@ function openLogWindow() {
     logOpts.autoHideMenuBar = true;
   }
   logWindow = new BrowserWindow(logOpts);
+  hardenAppWindowNavigation(logWindow);
   if (!isMac) {
     logWindow.setMenuBarVisibility(false);
   }
@@ -9355,6 +10060,7 @@ function openPartyStatusWindow() {
     winOpts.autoHideMenuBar = true;
   }
   partyStatusWindow = new BrowserWindow(winOpts);
+  hardenAppWindowNavigation(partyStatusWindow);
   if (!isMac) {
     partyStatusWindow.setMenuBarVisibility(false);
   }
@@ -9454,10 +10160,13 @@ ipcMain.handle('wiki:get-data', async (_event, slotId) => {
 
 ipcMain.handle('wiki:quick-mine', async (_event, slotId) => {
   const target = normalizeSlotId(slotId);
-  if (slots[target].runningState.running) {
-    return { ok: false, error: `账号 ${target} 当前正在执行其他自动化任务` };
+  const busy = getSlotBusyBlockReason(target, '剧情挖矿');
+  if (busy) {
+    return { ok: false, busy: true, blocked: true, error: busy };
   }
-  void executeStoryMiningFlow(target);
+  Promise.resolve(executeStoryMiningFlow(target)).catch((err) => {
+    addLog('warn', (err && err.message) || String(err), target);
+  });
   return { ok: true, message: `已启动账号 ${target} 一键剧情挖矿，可在主界面查看进度` };
 });
 
@@ -9492,17 +10201,35 @@ ipcMain.handle('wiki:preview-breakthrough', async (_event, slotId, kind, unitId,
 ipcMain.handle('wiki:upgrade-unit', async (_event, slotId, kind, unitId, expectedAccountFingerprint) => {
   const target = normalizeSlotId(slotId);
   return withSlotActionLock(target, 'wiki', '正在强化单位…', async () => {
+    const gemSnap = getSlotGemSnapshot(target);
     try {
       const opts = expectedAccountFingerprint ? { expectedAccountFingerprint: String(expectedAccountFingerprint) } : {};
       const res = await execInEngine(
         target,
         `window.__CS_HELPER__.upgradeSingleUnit(${JSON.stringify(kind)}, ${JSON.stringify(Number(unitId) || 0)}, ${JSON.stringify(opts)})`
       );
+      await pollSingleSlotState(target);
+      if (checkGemCircuitBreaker(target, gemSnap, '强化单位')) {
+        return { ok: false, error: '检测到神绊石异常下降，已紧急停止强化', ...(res || {}) };
+      }
       if (res && res.upgraded) recordDailyStat({ unitsUpgraded: res.upgraded });
-      if (res && res.summary) addLog(res.status === 'done' ? 'success' : (res.status === 'unconfirmed' ? 'warn' : 'info'), res.summary, target);
-      return { ok: res && res.status !== 'unconfirmed', ...res };
+      const isUnconfirmed = res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+      if (isUnconfirmed) {
+        const reason = (res && res.summary) || '强化单位回执未确认';
+        pauseSlotGuard(target, reason);
+        recordSlotFault(target, reason, '强化单位');
+      } else if (res?.status === 'failed') {
+        recordSlotFault(target, (res && res.summary) || '强化单位失败', '强化单位');
+      }
+      const isFailureStatus = !res || ['unconfirmed', 'blocked', 'overcharged', 'failed', 'stopped'].includes(res.status) || Boolean(res.overcharged);
+      if (res && res.summary) addLog(res.status === 'done' ? 'success' : (isFailureStatus ? 'warn' : 'info'), res.summary, target);
+      return { ...(res || {}), ok: !isFailureStatus };
     } catch (err) {
-      return { ok: false, error: err.message || String(err) };
+      const msg = (err && err.message) || String(err);
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, '强化单位');
+      checkFatalErrorAndPause(target, msg, '强化单位');
+      return { ok: false, error: msg };
     }
   });
 });
@@ -9510,17 +10237,39 @@ ipcMain.handle('wiki:upgrade-unit', async (_event, slotId, kind, unitId, expecte
 ipcMain.handle('wiki:breakthrough-unit', async (_event, slotId, kind, unitId, expectedAccountFingerprint) => {
   const target = normalizeSlotId(slotId);
   return withSlotActionLock(target, 'wiki', '正在执行碎片突破…', async () => {
+    const gemSnap = getSlotGemSnapshot(target);
     try {
       const opts = expectedAccountFingerprint ? { expectedAccountFingerprint: String(expectedAccountFingerprint) } : {};
       const res = await execInEngine(
         target,
         `window.__CS_HELPER__.exceedLimitByPiece(${JSON.stringify(kind)}, ${JSON.stringify(Number(unitId) || 0)}, ${JSON.stringify(opts)})`
       );
+      await pollSingleSlotState(target);
+      if (checkGemCircuitBreaker(target, gemSnap, '碎片突破')) {
+        return { ok: false, error: '检测到神绊石异常下降，已紧急停止碎片突破', ...(res || {}) };
+      }
       if (res && res.broken) recordDailyStat({ unitsBroken: res.broken });
-      if (res && res.summary) addLog(res.status === 'done' ? 'success' : (res.status === 'unconfirmed' ? 'warn' : 'info'), res.summary, target);
-      return { ok: res && res.status !== 'unconfirmed', ...res };
+      const goldCost = Number(res?.goldCost ?? res?.goldSpent) || 0;
+      if (goldCost > 0) {
+        recordSlotDailyConsumption(target, 'gold', goldCost, 'wiki_breakthrough', (res && res.summary) || '碎片突破');
+      }
+      const isUnconfirmed = res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+      if (isUnconfirmed) {
+        const reason = (res && res.summary) || '碎片突破回执未确认';
+        pauseSlotGuard(target, reason);
+        recordSlotFault(target, reason, '碎片突破');
+      } else if (res?.status === 'failed') {
+        recordSlotFault(target, (res && res.summary) || '碎片突破失败', '碎片突破');
+      }
+      const isFailureStatus = !res || ['unconfirmed', 'blocked', 'overcharged', 'failed', 'stopped'].includes(res.status) || Boolean(res.overcharged);
+      if (res && res.summary) addLog(res.status === 'done' ? 'success' : (isFailureStatus ? 'warn' : 'info'), res.summary, target);
+      return { ...(res || {}), ok: !isFailureStatus };
     } catch (err) {
-      return { ok: false, error: err.message || String(err) };
+      const msg = (err && err.message) || String(err);
+      await pollSingleSlotState(target).catch(() => {});
+      checkGemCircuitBreaker(target, gemSnap, '碎片突破');
+      checkFatalErrorAndPause(target, msg, '碎片突破');
+      return { ok: false, error: msg };
     }
   });
 });
@@ -9532,6 +10281,7 @@ ipcMain.handle('wiki:breakthrough-all', async (_event, slotId, list, expectedAcc
     const startEdition = getSlotEdition(target);
     const startEpoch = slots[target].cacheEpoch || 0;
     const startStopSeq = slots[target].stopSeq || 0;
+    let gemSnap = getSlotGemSnapshot(target);
     let doneCount = 0;
     let failedCount = 0;
     let aborted = false;
@@ -9560,38 +10310,72 @@ ipcMain.handle('wiki:breakthrough-all', async (_event, slotId, list, expectedAcc
           target,
           `window.__CS_HELPER__.exceedLimitByPiece(${JSON.stringify(it.kind)}, ${JSON.stringify(Number(it.id) || 0)}, ${JSON.stringify(opts)})`
         );
+        await pollSingleSlotState(target);
+        const gemTripped = checkGemCircuitBreaker(target, gemSnap, `批量突破「${label}」`);
+        gemSnap = getSlotGemSnapshot(target) || gemSnap;
+        const goldCost = Number(res?.goldCost ?? res?.goldSpent) || 0;
+        if (goldCost > 0) {
+          recordSlotDailyConsumption(target, 'gold', goldCost, 'wiki_breakthrough', `${label} 碎片突破`);
+        }
+        if (gemTripped) {
+          failedCount++;
+          const msg = `${label} 触发神绊石安全熔断`;
+          errors.push(msg);
+          failed.push({ kind: it.kind, id: it.id, name: label, error: msg });
+          aborted = true;
+          break;
+        }
         if (res && res.status === 'done' && res.broken) {
           doneCount += res.broken;
           summaries.push(res.summary);
           modified.push({ kind: it.kind, id: it.id, name: label, summary: res.summary });
           addLog('success', res.summary, target);
-        } else if (res && res.status === 'unconfirmed') {
+        } else if (res && (res.status === 'unconfirmed' || res.status === 'overcharged' || res.overcharged)) {
           failedCount++;
           const msg = res.summary || `${label} 回执异常`;
+          pauseSlotGuard(target, msg);
+          recordSlotFault(target, msg, '批量突破');
           errors.push(msg);
           failed.push({ kind: it.kind, id: it.id, name: label, error: msg });
           addLog('warn', `批量突破未确认，已停止剩余突破：${msg}`, target);
           aborted = true;
           break;
+        } else if (res && res.status === 'stopped') {
+          failedCount++;
+          const msg = res.summary || `${label} 已停止`;
+          errors.push(msg);
+          failed.push({ kind: it.kind, id: it.id, name: label, error: msg });
+          addLog('warn', msg, target);
+          aborted = true;
+          break;
         } else {
           failedCount++;
           const msg = (res && res.summary) || `${label} 未满足突破条件`;
+          if (res?.status === 'failed') recordSlotFault(target, msg, '批量突破');
           errors.push(msg);
           failed.push({ kind: it.kind, id: it.id, name: label, error: msg });
-          addLog('info', msg, target);
+          addLog(res?.status === 'failed' ? 'error' : 'info', msg, target);
         }
       } catch (err) {
         failedCount++;
         const msg = (err && err.message) || String(err);
+        await pollSingleSlotState(target).catch(() => {});
+        checkGemCircuitBreaker(target, gemSnap, `批量突破「${label}」`);
+        gemSnap = getSlotGemSnapshot(target) || gemSnap;
+        checkFatalErrorAndPause(target, msg, '批量突破');
         errors.push(msg);
         failed.push({ kind: it.kind, id: it.id, name: label, error: msg });
         addLog('error', `批量突破失败：${msg}`, target);
-        if (/账号已切换/.test(msg)) {
+        if (
+          (typeof DispatchStoppedError === 'function' && err instanceof DispatchStoppedError) ||
+          FATAL_SESSION_OR_MAINT_RE.test(msg) ||
+          /账号已切换|战斗|battle|超时|timeout|拒绝|rejected|未确认|中断|destroyed|disposed/i.test(msg)
+        ) {
           aborted = true;
           break;
         }
       }
-      await sleep(220);
+      await interruptibleSleep(target, 220);
     }
     if (doneCount > 0) recordDailyStat({ unitsBroken: doneCount });
     if (items.length > 0 && failedCount === items.length) {
@@ -9608,7 +10392,6 @@ ipcMain.handle('wiki:get-schedule', async (_event, slotId) => {
     if (data && data.assetHostUrl) {
       try {
         const origin = new URL(data.assetHostUrl).origin;
-        allowedWikiAssetOrigin = origin;
         if (slots[target]) slots[target].wikiAssetOrigin = origin;
       } catch {}
     }
@@ -9768,8 +10551,7 @@ ipcMain.handle('wiki:get-ledger-and-gacha', async (_event, slotId) => {
   const frame = findGameClientFrame(target);
   if (frame) await pumpSlotGachaRecords(target, frame);
   const { accountKey, region } = getSlotAccountLedgerKey(target);
-  const opts = getSlotProfile(target).options || {};
-  const ledger = summarizeAccountLedger(loadDailyLedger(), accountKey, region, getDailyCapsFromOptions(opts));
+  const ledger = getSlotDailyQuotaSummary(target);
   const gacha = summarizeGachaHistory(loadGachaHistory(), accountKey);
   return {
     ok: true,
@@ -9845,23 +10627,50 @@ ipcMain.handle('wiki:preview-event-exchange', async (_event, slotId, exchangeId,
 
 ipcMain.handle('wiki:run-event-exchange', async (_event, slotId, payload = {}) => {
   const target = normalizeSlotId(slotId || config.activeSlot);
-  if (slots[target].runningState.running) {
-    return { ok: false, error: `账号 ${target} 正在执行其他自动化任务，请先停止后再兑换` };
+  const busy = getSlotBusyBlockReason(target, '活动商店兑换');
+  if (busy) {
+    return { ok: false, busy: true, blocked: true, error: busy };
   }
-  const runToken = beginSlotRun(target, 'exchange', '正在安全核对并兑换活动商店道具…');
+  let runToken;
+  try {
+    runToken = beginSlotRun(target, 'exchange', '正在安全核对并兑换活动商店道具…');
+  } catch (err) {
+    return { ok: false, busy: true, error: (err && err.message) || String(err) };
+  }
+  const gemSnap = getSlotGemSnapshot(target);
   try {
     const res = await execInEngine(
       target,
       `window.__CS_HELPER__.runEventExchange(${JSON.stringify(payload || {})})`
     );
+    await pollSingleSlotState(target);
+    if (checkGemCircuitBreaker(target, gemSnap, '活动商店兑换')) {
+      return { ok: false, error: '检测到神绊石异常下降，已紧急停止活动商店兑换', result: res };
+    }
+    const isUnconfirmed = res?.status === 'unconfirmed' || res?.status === 'overcharged' || Boolean(res?.overcharged);
+    if (isUnconfirmed) {
+      const reason = (res && res.summary) || '活动商店兑换回执未确认';
+      pauseSlotGuard(target, reason);
+      recordSlotFault(target, reason, '活动商店兑换');
+      addLog('warn', `🛒 ${reason}`, target);
+      return { ok: false, error: reason, result: res };
+    }
     if (res && res.status === 'done') {
       addLog('success', `🛒 ${res.summary}`, target);
-    } else if (res && res.summary) {
+      return { ok: true, result: res };
+    }
+    if (res?.status === 'failed') {
+      recordSlotFault(target, (res && res.summary) || '活动商店兑换失败', '活动商店兑换');
+    }
+    if (res && res.summary) {
       addLog('warn', `🛒 ${res.summary}`, target);
     }
-    return { ok: Boolean(res && res.status === 'done'), result: res };
+    return { ok: false, error: (res && res.summary) || '活动商店兑换未完成', result: res };
   } catch (err) {
     const msg = (err && err.message) || String(err);
+    await pollSingleSlotState(target).catch(() => {});
+    checkGemCircuitBreaker(target, gemSnap, '活动商店兑换');
+    checkFatalErrorAndPause(target, msg, '活动商店兑换');
     addLog('error', `活动商店兑换异常：${msg}`, target);
     return { ok: false, error: msg };
   } finally {
@@ -9896,12 +10705,7 @@ ipcMain.handle('wiki:get-notice-detail', async (_event, slotId, noticeId, fallba
       try {
         const parsed = new URL(pageUrl);
         const allowedOrigin = slots[target] && slots[target].wikiAssetOrigin;
-        const okHost =
-          (allowedOrigin && parsed.origin === allowedOrigin) ||
-          /(^|\.)(crave-saga\.[a-z0-9.-]+|cravesaga[a-z0-9.-]*|ero-labs\.[a-z0-9.-]+|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|cloudfront\.net|amazonaws\.com|akamaized\.net)$/i.test(
-            parsed.hostname
-          );
-        if (parsed.protocol === 'https:' && okHost) {
+        if (isAllowedWikiAssetUrl(parsed, allowedOrigin)) {
           const rg = String(getSlotEdition(target) || '').startsWith('jp') ? 'jp' : 'tw';
           const netSession = await getAnonymousProxySession(rg);
           const fetchFn = netSession && typeof netSession.fetch === 'function' ? netSession.fetch.bind(netSession) : electronNet.fetch;
@@ -9914,8 +10718,8 @@ ipcMain.handle('wiki:get-notice-detail', async (_event, slotId, noticeId, fallba
               const sm = m.match(/src=["']([^"']+)["']/i);
               if (!sm || !sm[1]) continue;
               try {
-                const abs = new URL(sm[1], pageUrl).href;
-                if (/^https:\/\//i.test(abs) && !imgs.includes(abs)) imgs.push(abs);
+                const absUrl = new URL(sm[1], pageUrl);
+                if (isAllowedWikiAssetUrl(absUrl, allowedOrigin) && !imgs.includes(absUrl.href)) imgs.push(absUrl.href);
               } catch {}
             }
             const text = html
@@ -10066,12 +10870,7 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId, regionHint) => {
   } catch {
     return null;
   }
-  const isAllowedOrigin =
-    (allowedWikiAssetOrigin && parsed.origin === allowedWikiAssetOrigin) ||
-    /(^|\.)(crave-saga\.[a-z0-9.-]+|cravesaga[a-z0-9.-]*|ero-labs\.[a-z0-9.-]+|erolabsshare\.net|dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|cloudfront\.net|amazonaws\.com|akamaized\.net)$/i.test(
-      parsed.hostname
-    );
-  if (parsed.protocol !== 'https:' || !isAllowedOrigin) {
+  if (!isAllowedWikiAssetUrl(parsed, allowedWikiAssetOrigin)) {
     return null;
   }
   const rg =
@@ -10098,8 +10897,8 @@ ipcMain.handle('wiki:get-icon', async (_event, rawUrl, slotId, regionHint) => {
     });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    const mime = (res.headers.get('content-type') || 'image/png').split(';')[0].trim();
-    if (!buf.length || /^(text\/|application\/json)/i.test(mime)) return null;
+    const mime = (res.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
+    if (!buf.length || !/^image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|x-icon)$/i.test(mime)) return null;
     const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
     if (reqEpoch !== wikiIconCacheEpoch) return null;
     // Large illustrations belong to the active detail view, not the thumbnail cache.

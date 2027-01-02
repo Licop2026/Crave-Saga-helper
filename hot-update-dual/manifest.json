@@ -1,15 +1,17 @@
 {
   "region": "dual",
-  "version": "2.0.24",
+  "version": "2.0.25",
   "minAppVersion": "1.0.0",
   "hardened": false,
-  "publishedAt": "2027-01-01T15:42:40.324Z",
+  "publishedAt": "2027-01-02T03:55:37.759Z",
   "notes": [
-    "新增推图/活动关进战斗加载卡死（存在原战斗会话 ses=1）自动刷新并安全续打原战斗机制：调用官方 resumeBattle 续打原战、绝不重复出击扣 AP，单场限重试 1 次"
+    "全模块安全性与防资料不一致弹窗专项加固（桌面端+核心引擎）",
+    "补药/扫荡/推图/RAID/武斗会/洗练/编队写入/安全卖装防错扣与未确认回执阻断",
+    "主进程沙箱/导航白名单/多槽防误操与渲染层XSS防护"
   ],
   "files": {
     "package.json": {
-      "sha256": "c37e67dcaed6163ae04eed873c487c760760e021d60e515dc8850a08b37a0232",
+      "sha256": "344a3099cc35eb394714fe3f869096b0dafdf4fdea3b13afc46f60f7aa88df9a",
       "size": 283
     },
     "src/asset-cache.js": {
@@ -25,40 +27,40 @@
       "size": 30648
     },
     "src/engine-bridge.js": {
-      "sha256": "a38944375a7b0cd33198c392f1abc968fc65e2532df2200d0541aa65b56e7b20",
-      "size": 903716
+      "sha256": "529f04fff365c6f30de1f6979197501e4481d98aca2d07a7cb2c96b93215d16b",
+      "size": 1043622
     },
     "src/i18n-dict.js": {
       "sha256": "bc88e5caea3d36d1c450c16162334317f1ca8662a8a66e3d90f7d4592720c074",
       "size": 22203
     },
     "src/ledger-activity.js": {
-      "sha256": "e8c43fb4742bc9c4873467d0c5d7fa135c6910b448415ebe19b7420e7c88afa4",
-      "size": 22019
+      "sha256": "96a9c2b21191a5c0ecd22296f45c07fab8c05420cd9ceb9fee64a73be769bff7",
+      "size": 22406
     },
     "src/main.js": {
-      "sha256": "61f5397d8b4fb4e9760020a369f4b067223e2c8b1194fe471486008de3abf911",
-      "size": 404298
+      "sha256": "79c4a95fdb2c33a7cbec062a93eb1f505743cdeb2ac391e6a1ff775710149ac1",
+      "size": 443310
     },
     "src/official-jp-zh-bundled.json": {
       "sha256": "24126a9cfcf290f98465c96a591916619c83b3dd37eb79de1cde24253391ccab",
       "size": 348014
     },
     "src/preload.js": {
-      "sha256": "f28e241fc6abd1f4e77a412c7db67c3f25d1fd1268b8d20ba12cc31ec97429e9",
-      "size": 9145
+      "sha256": "5e76b8f41c72f7e7dd8907e876b1abc312d87df4300dd735dd4ad87e41fe32b6",
+      "size": 9163
     },
     "src/reconnect.js": {
-      "sha256": "907b6c78808cfaab07b2d2b3f29989fa350851fcceabf29b7125424104eed10e",
-      "size": 3818
+      "sha256": "77f255e9126959e740ece2fcdb3c753b25341fb2bd1673a743468c49e3f8fe11",
+      "size": 5209
     },
     "src/region-config.js": {
-      "sha256": "46f74b5f065d6c665b17ef8a29cb0fed3b5792ee25804d2d06c656991c2eacec",
-      "size": 6517
+      "sha256": "f076f2b1b6332500d925487e2315ae79f23979087ccf8d76e584fc451124f95e",
+      "size": 7194
     },
     "src/renderer/app.js": {
-      "sha256": "d693f5cbee6dc92728eab2ff802a53be0d21621bf02e4ea1bfb870fe55aa702d",
-      "size": 231093
+      "sha256": "fe9673c96eff1a351bec51d2e7d99a7e272358ba1cd05fd3584a1a7958c40eca",
+      "size": 241802
     },
     "src/renderer/index.html": {
       "sha256": "3a94a8fd1f8dd511cbdfbb14fec81abcd97c78df4c5642f4f6f358f8080d9fe3",
@@ -89,8 +91,8 @@
       "size": 12033
     },
     "src/renderer/smart-deck.js": {
-      "sha256": "d763a82c5af95d492ee177f001aa431c2fca56cfa4a83ba53c4008b05767a587",
-      "size": 68923
+      "sha256": "a0f01620dc8df80cc2856b9da07e8985234d4c6c3877476537726b3c9124ac6f",
+      "size": 70541
     },
     "src/renderer/styles.css": {
       "sha256": "e1c076f40af7d5d10e7803fadf9f6254f59a062735f8f5674fc8dfaba0508121",
@@ -105,28 +107,28 @@
       "size": 9640
     },
     "src/renderer/wiki.js": {
-      "sha256": "2fb37de37d699ac8979951951600e258ba61438f050d4aa644eec7fa2050e7ab",
-      "size": 225125
+      "sha256": "45d13b991c86a55e03127de04a7a1c06138393e0165c28c39ae30fa20924f2c1",
+      "size": 228585
     },
     "src/ring-matcher.js": {
-      "sha256": "612f83f35dab9b0f7412530292e5dd528dbc435fa436f371eb7f8e75077a7492",
-      "size": 7777
+      "sha256": "f10cccb1be5aeedf40e3c1fef4908697a7037c07110b03fa97479c968f0770c7",
+      "size": 9349
     },
     "src/safety-guard.js": {
-      "sha256": "694dc53ffe9d890b9b5ef39880c1b17aa574a605808180bc3230dde6e229e072",
-      "size": 13773
+      "sha256": "20db22fb81872156e5c831e7244a487e2da8697d60f0e295a13af2dfc67961ef",
+      "size": 15336
     },
     "src/smart-deck-engine.js": {
-      "sha256": "42a13a36fb419c453fc7dbbf5c1e711d97803e3fd019424491722a00c7ee4d02",
-      "size": 133689
+      "sha256": "f42893608996507cf728050ef72c8a78c7626b4d26cf26375c839b5ab2f64620",
+      "size": 135501
     },
     "src/smart-deck-preload.js": {
       "sha256": "e512776904f88ee3d609b791a71ebed376a8e49c743526dd9cb54a26d32ee96a",
       "size": 1270
     },
     "src/updater.js": {
-      "sha256": "b86f601bf155cc79e9b5776647cc8227726dd5febd5b3fbc6152687f317957b4",
-      "size": 23494
+      "sha256": "b4bca290b18cb1443ed99367846dc3fd4b9b6748662cd811828c749b00ef806c",
+      "size": 23711
     },
     "src/wiki-preload.js": {
       "sha256": "4cc27aea7789a74ed7ccbb667b72e957c302850884aa1d3456c74348d117c515",

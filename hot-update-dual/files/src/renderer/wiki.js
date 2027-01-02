@@ -405,11 +405,12 @@ function observeLazyIcons(container) {
 }
 
 function thumbHtml(iconPath, fallbackChar, cls = 'entry-thumb') {
+  const safeCls = escHtml(cls);
   const url = buildIconUrl(iconPath);
   if (!url) {
-    return `<div class="${cls}"><span class="thumb-fb">${fallbackChar}</span></div>`;
+    return `<div class="${safeCls}"><span class="thumb-fb">${escHtml(fallbackChar)}</span></div>`;
   }
-  return `<div class="${cls}" data-icon-url="${url}"><img alt="" hidden><span class="thumb-fb">${fallbackChar}</span></div>`;
+  return `<div class="${safeCls}" data-icon-url="${escHtml(url)}"><img alt="" hidden><span class="thumb-fb">${escHtml(fallbackChar)}</span></div>`;
 }
 
 let wikiLoadSeq = 0;
@@ -501,7 +502,7 @@ async function loadWikiData(slotId) {
   resetWikiNavCounts();
   clearWikiNavIcons();
   $('wiki-status').textContent = `正在同步账号 ${targetSlot} 实时数据…`;
-  $('wiki-content').innerHTML = `<div class="empty-state">正在读取账号 ${targetSlot} 实时数据…</div>`;
+  $('wiki-content').innerHTML = `<div class="empty-state">正在读取账号 ${escHtml(targetSlot)} 实时数据…</div>`;
   $('btn-wiki-refresh').disabled = true;
   for (const btn of document.querySelectorAll('#wiki-slot-pills .pill-btn')) {
     btn.dataset.active = String(Number(btn.dataset.slot) === targetSlot);
@@ -517,7 +518,7 @@ async function loadWikiData(slotId) {
       loadedSlot = null;
       resetWikiNavCounts();
       $('wiki-status').textContent = (res && res.error) || '请先在主窗口进入游戏主页';
-      $('wiki-content').innerHTML = `<div class="empty-state">${(res && res.error) || '游戏尚未进入主页，请登录进入游戏后点击右上角「刷新数据」。'}</div>`;
+      $('wiki-content').innerHTML = `<div class="empty-state">${escHtml((res && res.error) || '游戏尚未进入主页，请登录进入游戏后点击右上角「刷新数据」。')}</div>`;
       return;
     }
     wikiData = res.data;
@@ -606,11 +607,12 @@ function hydrateWikiNavIcons() {
 }
 
 function iconBoxHtml(iconPath, cls, fallbackSvg) {
+  const safeCls = escHtml(cls);
   const url = buildIconUrl(iconPath);
   if (!url) {
-    return `<span class="${cls}">${fallbackSvg || ''}</span>`;
+    return `<span class="${safeCls}">${fallbackSvg || ''}</span>`;
   }
-  return `<span class="${cls}" data-icon-url="${escHtml(url)}"><img alt="" hidden><span class="thumb-fb">${fallbackSvg || ''}</span></span>`;
+  return `<span class="${safeCls}" data-icon-url="${escHtml(url)}"><img alt="" hidden><span class="thumb-fb">${fallbackSvg || ''}</span></span>`;
 }
 
 function renderAccountSection() {
@@ -635,10 +637,10 @@ function renderAccountSection() {
       .map((u) => {
         const cm = charMetaById.get(u.id);
         const ic = (cm && cm.iconPath) || '';
-        const attrCode = (cm && cm.attrCode) || 0;
-        const attrTag = attrCode ? `<span class="tag tag-attr-${attrCode}">${u.attr}</span>` : `<span class="tag">${u.attr}</span>`;
-        const typeTag = cm && cm.statusTypeLabel ? `<span class="tag">${cm.statusTypeLabel}</span>` : '';
-        return `<div class="entry-card" data-kind="character" data-id="${u.id}">
+        const attrCode = Number(cm && cm.attrCode) || 0;
+        const attrTag = attrCode ? `<span class="tag tag-attr-${attrCode}">${escHtml(u.attr)}</span>` : `<span class="tag">${escHtml(u.attr)}</span>`;
+        const typeTag = cm && cm.statusTypeLabel ? `<span class="tag">${escHtml(cm.statusTypeLabel)}</span>` : '';
+        return `<div class="entry-card" data-kind="character" data-id="${escHtml(u.id)}">
           ${thumbHtml(ic, u.attr)}
           <div class="entry-info">
             <div class="entry-top">
@@ -647,11 +649,11 @@ function renderAccountSection() {
                 ${attrTag}
                 ${typeTag}
               </div>
-              <span class="tag">Lv.${u.level} / 突${u.exceedLimit}</span>
+              <span class="tag">Lv.${escHtml(u.level)} / 突${escHtml(u.exceedLimit)}</span>
             </div>
             <div class="entry-name">${trLocal(u.name)}</div>
             <div class="entry-meta">
-              <button type="button" class="cmp-mini-btn" data-quick-upgrade="${u.id}" title="仅消耗魂友经验书一键拉满当前等级上限">一键升级</button>
+              <button type="button" class="cmp-mini-btn" data-quick-upgrade="${escHtml(u.id)}" title="仅消耗魂友经验书一键拉满当前等级上限">一键升级</button>
             </div>
           </div>
         </div>`;
@@ -667,9 +669,9 @@ function renderAccountSection() {
         <tbody>${fg.sources
           .map(
             (s) => `<tr>
-              <td><span class="tag ${s.claimableNow ? 'tag-owned' : ''}">${s.category}</span></td>
-              <td><strong>${s.label}</strong>${s.category === '剧情挖矿' ? ' <button type="button" class="cmp-mini-btn" data-quick-mine="1" style="margin-left:6px;">立即挖矿</button>' : ''}</td>
-              <td style="color:var(--ink-sub);">${s.countText}</td>
+              <td><span class="tag ${s.claimableNow ? 'tag-owned' : ''}">${escHtml(s.category)}</span></td>
+              <td><strong>${escHtml(s.label)}</strong>${s.category === '剧情挖矿' ? ' <button type="button" class="cmp-mini-btn" data-quick-mine="1" style="margin-left:6px;">立即挖矿</button>' : ''}</td>
+              <td style="color:var(--ink-sub);">${escHtml(s.countText)}</td>
               <td style="text-align:right;font-weight:700;color:var(--gold);">+${fmt(s.gems)}</td>
             </tr>`
           )
@@ -689,7 +691,7 @@ function renderAccountSection() {
       return `<div class="section-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
           <h2 style="margin:0;">攒石与养号成长曲线</h2>
-          <span class="tag">已记录首日基线：${first.date} · ${fmt(first.totalGem)} 石（明天起自动绘制趋势折线）</span>
+          <span class="tag">已记录首日基线：${escHtml(first.date)} · ${fmt(first.totalGem)} 石（明天起自动绘制趋势折线）</span>
         </div>
       </div>`;
     }
@@ -716,11 +718,11 @@ function renderAccountSection() {
       <svg viewBox="0 0 ${W} ${H}" width="100%" height="92" style="display:block;overflow:visible;">
         <polygon points="${areaPoints}" fill="var(--accent-soft)" opacity="0.65"></polygon>
         <polyline points="${linePoints}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></polyline>
-        ${coords.map(([cx, cy], i) => `<circle cx="${cx}" cy="${cy}" r="3.2" fill="var(--accent)"><title>${pts[i].date}: ${fmt(pts[i].totalGem)} 石 (Rank ${pts[i].level || '--'})</title></circle>`).join('')}
+        ${coords.map(([cx, cy], i) => `<circle cx="${cx}" cy="${cy}" r="3.2" fill="var(--accent)"><title>${escHtml(pts[i].date)}: ${fmt(pts[i].totalGem)} 石 (Rank ${escHtml(pts[i].level || '--')})</title></circle>`).join('')}
       </svg>
       <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-muted);margin-top:4px;">
-        <span>${first.date}（${fmt(first.totalGem)} 石 · Rank ${first.level || '--'}）</span>
-        <span>${last.date}（${fmt(last.totalGem)} 石 · Rank ${last.level || '--'}）</span>
+        <span>${escHtml(first.date)}（${fmt(first.totalGem)} 石 · Rank ${escHtml(first.level || '--')}）</span>
+        <span>${escHtml(last.date)}（${fmt(last.totalGem)} 石 · Rank ${escHtml(last.level || '--')}）</span>
       </div>
     </div>`;
   };
@@ -735,8 +737,8 @@ function renderAccountSection() {
           ${leadAvatarHtml}
           <div class="kpi-body">
             <span class="k-label">导师名 / Rank</span>
-            <span class="k-val">${acc.name}</span>
-            <span class="k-sub">Rank ${acc.level} · ${acc.joinedGuild ? '已加入公会' : '未入公会'}</span>
+            <span class="k-val">${escHtml(acc.name)}</span>
+            <span class="k-sub">Rank ${escHtml(acc.level)} · ${acc.joinedGuild ? '已加入公会' : '未入公会'}</span>
           </div>
         </div>
       </div>
@@ -838,7 +840,7 @@ function renderAccountSection() {
       btn.textContent = r && r.ok ? '挖矿中 ✓' : (r && r.error) || '失败';
     });
   }
-  const accountFp = (wikiData && wikiData.account && wikiData.account.accountFingerprint) || '';
+  const accountFp = String((wikiData && wikiData.account && wikiData.account.accountFingerprint) || '').trim();
   for (const btn of $('wiki-content').querySelectorAll('[data-quick-upgrade]')) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -846,41 +848,60 @@ function renderAccountSection() {
       const uid = Number(btn.dataset.quickUpgrade);
       btn.disabled = true;
       btn.textContent = '预览中…';
-      const prev = await window.wikiApi.previewUpgrade(dataSlot, 'character', uid, accountFp);
-      if (renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) return;
-      if (!prev || !prev.ok || !prev.canExecute) {
-        btn.textContent = (prev && (prev.reason || prev.error)) || '素材不足';
-        btn.disabled = false;
-        return;
-      }
-      const matHtml = (prev.materials || [])
-        .map((m) => `<li>${escHtml(m.name)} × <strong>${fmt(m.count)}</strong></li>`)
-        .join('');
-      const confirmed = await openWikiConfirmModal({
-        title: `确认升级：${trLocalPlain(prev.name)}`,
-        bodyHtml: `
-          <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${dataSlot}`)}</strong></div>
-          <div>等级变化：Lv.${prev.curLv} → 上限 Lv.${prev.maxLv}</div>
-          <div style="margin-top:6px;">预计消耗强化材料：</div>
-          <ul style="margin:4px 0 0 18px;">${matHtml}</ul>
-        `,
-        okText: '确认升级',
-      });
-      if (!confirmed || renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) {
-        btn.textContent = '一键升级';
-        btn.disabled = false;
-        return;
-      }
-      btn.textContent = '升级中…';
-      const r = await window.wikiApi.upgradeUnit(dataSlot, 'character', uid, prev.accountFingerprint || accountFp);
-      if (renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) return;
-      if (r && r.ok && r.status === 'done') {
-        btn.textContent = '已满级 ✓';
-        detailCache.clear();
-        scheduleWikiRefresh(dataSlot, renderSeq, 500);
-      } else {
-        btn.textContent = (r && (r.summary || r.error)) || '素材不足';
-        btn.disabled = false;
+      try {
+        const prev = await window.wikiApi.previewUpgrade(dataSlot, 'character', uid, accountFp);
+        if (renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) return;
+        if (!prev || !prev.ok || !prev.canExecute) {
+          btn.textContent = (prev && (prev.reason || prev.error)) || '素材不足';
+          btn.disabled = false;
+          return;
+        }
+        const expectedFp = String(prev.accountFingerprint || accountFp || '').trim();
+        if (!expectedFp || (accountFp && expectedFp !== accountFp)) {
+          await openWikiConfirmModal({
+            title: '已中止升级',
+            bodyHtml: '<div>当前账号身份未能核实或已发生变化，请刷新数据后重试。</div>',
+            okText: '知道了',
+            infoOnly: true,
+          });
+          btn.textContent = '一键升级';
+          btn.disabled = false;
+          return;
+        }
+        const matHtml = (prev.materials || [])
+          .map((m) => `<li>${escHtml(m.name)} × <strong>${fmt(m.count)}</strong></li>`)
+          .join('');
+        const confirmed = await openWikiConfirmModal({
+          title: `确认升级：${trLocalPlain(prev.name)}`,
+          bodyHtml: `
+            <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${dataSlot}`)}</strong></div>
+            <div>等级变化：Lv.${prev.curLv} → 上限 Lv.${prev.maxLv}</div>
+            <div style="margin-top:6px;">预计消耗强化材料：</div>
+            <ul style="margin:4px 0 0 18px;">${matHtml}</ul>
+          `,
+          okText: '确认升级',
+        });
+        if (!confirmed || renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) {
+          btn.textContent = '一键升级';
+          btn.disabled = false;
+          return;
+        }
+        btn.textContent = '升级中…';
+        const r = await window.wikiApi.upgradeUnit(dataSlot, 'character', uid, expectedFp);
+        if (renderSeq !== wikiLoadSeq || dataSlot !== currentSlot) return;
+        if (r && r.ok && r.status === 'done') {
+          btn.textContent = '已满级 ✓';
+          detailCache.clear();
+          scheduleWikiRefresh(dataSlot, renderSeq, 500);
+        } else {
+          btn.textContent = (r && (r.summary || r.error)) || '素材不足';
+          btn.disabled = false;
+        }
+      } catch (err) {
+        if (renderSeq === wikiLoadSeq && dataSlot === currentSlot) {
+          btn.textContent = (err && err.message) || '升级失败';
+          btn.disabled = false;
+        }
       }
     });
   }
@@ -932,20 +953,20 @@ function renderListSection() {
         const rightTag = it.owned === null
           ? '<span class="tag">库存未知</span>'
           : it.owned
-            ? `<span class="tag tag-owned">${kind === 'equipment' ? (it.ownedCount === null ? '库存未知' : `持有×${it.ownedCount}`) : `Lv.${it.level}`}</span>`
+            ? `<span class="tag tag-owned">${kind === 'equipment' ? (it.ownedCount === null ? '库存未知' : `持有×${escHtml(it.ownedCount)}`) : `Lv.${escHtml(it.level)}`}</span>`
             : '<span class="tag">未持有</span>';
-        const attrTag = it.attrCode ? `<span class="tag tag-attr-${it.attrCode}">${it.attr}</span>` : '';
-        const typeTag = it.statusTypeLabel ? `<span class="tag">${it.statusTypeLabel}</span>` : '';
-        const weaponTag = it.weaponLabel ? `<span class="tag">${it.weaponLabel}</span>` : '';
+        const attrTag = it.attrCode ? `<span class="tag tag-attr-${Number(it.attrCode) || 0}">${escHtml(it.attr)}</span>` : '';
+        const typeTag = it.statusTypeLabel ? `<span class="tag">${escHtml(it.statusTypeLabel)}</span>` : '';
+        const weaponTag = it.weaponLabel ? `<span class="tag">${escHtml(it.weaponLabel)}</span>` : '';
         const awakeTag = it.isAwake ? '<span class="tag tag-ssr">专武</span>' : '';
         const isPicked = compareList.some((c) => c.kind === kind && c.id === it.id);
-        const statSub = sortBy !== 'default' && it[sortBy] ? `${sortBy.toUpperCase()} ${fmt(it[sortBy])}` : (it.total ? `战力 ${fmt(it.total)}` : '');
-        return `<div class="entry-card" data-owned="${it.owned}" data-kind="${kind}" data-id="${it.id}">
+        const statSub = sortBy !== 'default' && it[sortBy] ? `${escHtml(sortBy.toUpperCase())} ${fmt(it[sortBy])}` : (it.total ? `战力 ${fmt(it.total)}` : '');
+        return `<div class="entry-card" data-owned="${escHtml(it.owned)}" data-kind="${escHtml(kind)}" data-id="${escHtml(it.id)}">
           ${thumbHtml(it.iconPath, it.attr || it.rarityLabel)}
           <div class="entry-info">
             <div class="entry-top">
               <div style="display:flex;gap:4px;align-items:center;min-width:0;flex-wrap:wrap;">
-                <span class="tag ${it.rarity >= 4 ? 'tag-ssr' : ''}">${it.rarityLabel}</span>
+                <span class="tag ${it.rarity >= 4 ? 'tag-ssr' : ''}">${escHtml(it.rarityLabel)}</span>
                 ${attrTag}
                 ${typeTag}
                 ${weaponTag}
@@ -956,7 +977,7 @@ function renderListSection() {
             <div class="entry-name" title="${escHtml(it.name)}">${trLocal(it.name)}</div>
             <div class="entry-meta">
               <span style="flex:1;">${statSub}</span>
-              <button type="button" class="cmp-mini-btn" data-cmp-kind="${kind}" data-cmp-id="${it.id}" data-cmp-name="${escHtml(it.name)}" data-picked="${isPicked}">${isPicked ? '已选' : '+对比'}</button>
+              <button type="button" class="cmp-mini-btn" data-cmp-kind="${escHtml(kind)}" data-cmp-id="${escHtml(it.id)}" data-cmp-name="${escHtml(it.name)}" data-picked="${isPicked}">${isPicked ? '已选' : '+对比'}</button>
             </div>
           </div>
         </div>`;
@@ -1045,14 +1066,14 @@ function renderEffectSearchSection() {
       return '<div class="empty-state">点击上方预设标签或输入效果关键词（如 降防 / 回血 / 驱散 / 全体），秒搜全图鉴魂友、神器与武器</div>';
     }
     if (effectSearchResults.length === 0) {
-      return `<div class="empty-state">未找到包含「${effectSearchQuery}」效果的单位</div>`;
+      return `<div class="empty-state">未找到包含「${escHtml(effectSearchQuery)}」效果的单位</div>`;
     }
     return `<table class="data-table"><thead><tr><th>类型</th><th>名称</th><th>属性/稀有度</th><th>命中技能与效果</th><th>状态</th></tr></thead><tbody>${effectSearchResults
       .map(
-        (r) => `<tr style="cursor:pointer;" data-kind="${r.kind}" data-id="${r.id}">
-          <td><span class="tag">${r.kindLabel}</span></td>
+        (r) => `<tr style="cursor:pointer;" data-kind="${escHtml(r.kind)}" data-id="${escHtml(r.id)}">
+          <td><span class="tag">${escHtml(r.kindLabel)}</span></td>
           <td><strong>${trLocal(r.name)}</strong></td>
-          <td><span class="tag ${r.rarity >= 4 ? 'tag-ssr' : ''}">${r.rarityLabel}</span> <span class="tag">${r.attr}</span></td>
+          <td><span class="tag ${r.rarity >= 4 ? 'tag-ssr' : ''}">${escHtml(r.rarityLabel)}</span> <span class="tag">${escHtml(r.attr)}</span></td>
           <td><div style="font-weight:600;">${trLocal(r.matchedSkill)}</div><div style="font-size:11px;color:var(--ink-sub);">${trLocal(r.matchedDesc)}</div></td>
           <td><span class="tag ${r.owned ? 'tag-owned' : ''}">${r.owned ? '已持有' : '未持有'}</span></td>
         </tr>`
@@ -1062,11 +1083,11 @@ function renderEffectSearchSection() {
 
   $('wiki-content').innerHTML = `
     <div class="effect-search-bar">
-      <input id="effect-search-input" type="search" value="${effectSearchQuery}" placeholder="输入中文或日文效果词（如：降防、回血、驱散、神絆ゲージ、全体）…">
+      <input id="effect-search-input" type="search" value="${escHtml(effectSearchQuery)}" placeholder="输入中文或日文效果词（如：降防、回血、驱散、神絆ゲージ、全体）…">
       <button type="button" class="btn-primary" id="btn-effect-search">反查全图鉴</button>
     </div>
     <div class="preset-chips">
-      ${presets.map((p) => `<button type="button" class="preset-chip" data-preset="${p}">${p}</button>`).join('')}
+      ${presets.map((p) => `<button type="button" class="preset-chip" data-preset="${escHtml(p)}">${escHtml(p)}</button>`).join('')}
     </div>
     ${listHtml}
   `;
@@ -1127,12 +1148,12 @@ function renderEventsSection() {
     ? evs
         .map(
           (ev) => `<div class="section-card">
-            <h2>${trLocal(ev.name)} <span style="font-size:11px;font-weight:400;color:var(--ink-muted);margin-left:8px;">${ev.toDate ? `截止 ${ev.toDate}` : ''}</span></h2>
+            <h2>${trLocal(ev.name)} <span style="font-size:11px;font-weight:400;color:var(--ink-muted);margin-left:8px;">${ev.toDate ? `截止 ${escHtml(ev.toDate)}` : ''}</span></h2>
             ${
               ev.boostUnits && ev.boostUnits.length
                 ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${ev.boostUnits
                     .map(
-                      (u) => `<button type="button" class="preset-chip" data-kind="${u.kind}" data-id="${u.id}" style="${u.owned ? 'border-color:var(--ok);color:var(--ok);background:var(--ok-soft);' : ''}">${u.kind === 'summon' ? '神器' : '魂友'} · ${trLocal(u.name)}${u.owned ? ' ✓' : ''}</button>`
+                      (u) => `<button type="button" class="preset-chip" data-kind="${escHtml(u.kind)}" data-id="${escHtml(u.id)}" style="${u.owned ? 'border-color:var(--ok);color:var(--ok);background:var(--ok-soft);' : ''}">${u.kind === 'summon' ? '神器' : '魂友'} · ${trLocal(u.name)}${u.owned ? ' ✓' : ''}</button>`
                     )
                     .join('')}</div>`
                 : '<span style="font-size:12px;color:var(--ink-muted);">该活动无特定倍率加成角色</span>'
@@ -1171,12 +1192,13 @@ function renderEventsSection() {
           const remDays = Number.isFinite(endTs) && endTs > Date.now() ? Math.max(1, Math.ceil((endTs - Date.now()) / 86400000)) : null;
           const dailyRuns = remDays && runsNeeded > 0 ? Math.ceil(runsNeeded / remDays) : null;
 
+          const safeTokenName = escHtml(tokenName);
           const gradText =
             totalNeed === 0
               ? '请勾选下方需要兑换的目标商品，系统将自动计算代币缺口与毕业场次。'
               : shortage === 0 && ownedTokens != null
-                ? `当前持有 ${fmt(ownedTokens)} 枚${tokenName}（扣除预留 ${fmt(reserve)}），已足够兑换全部 ${selectedCount} 项目标！`
-                : `尚缺 <strong>${fmt(shortage)}</strong> 枚${tokenName}` +
+                ? `当前持有 ${fmt(ownedTokens)} 枚${safeTokenName}（扣除预留 ${fmt(reserve)}），已足够兑换全部 ${selectedCount} 项目标！`
+                : `尚缺 <strong>${fmt(shortage)}</strong> 枚${safeTokenName}` +
                   (avgDrop > 0
                     ? ` · 约需 <strong>${fmt(runsNeeded)}</strong> 场` +
                       (apNeeded > 0 ? `（约 ${fmt(apNeeded)} AP ≈ ${potionsNeeded} 瓶50AP药）` : '') +
@@ -1214,7 +1236,7 @@ function renderEventsSection() {
                     <td>
                       <input type="checkbox" data-ex-chk="${ex.exchangeId}" data-list-id="${it.listId}" data-max-qty="${maxQ}" ${qty > 0 ? 'checked' : ''} ${blockedGem ? 'disabled title="安全红线：禁止自动消耗神绊石/付费币"' : ''}>
                     </td>
-                    <td><strong>${trLocal(it.name)}</strong>${it.highlightTag ? ` <span class="tag tag-ssr" style="margin-left:5px;">${it.highlightTag}</span>` : ''}${blockedGem ? ' <span class="tag tag-paid">已拦截·非代币</span>' : ''}</td>
+                    <td><strong>${trLocal(it.name)}</strong>${it.highlightTag ? ` <span class="tag tag-ssr" style="margin-left:5px;">${escHtml(it.highlightTag)}</span>` : ''}${blockedGem ? ' <span class="tag tag-paid">已拦截·非代币</span>' : ''}</td>
                     <td style="color:var(--ink-sub);">${trLocal(it.costName) || '货币'} ×${fmt(it.costCount)}${it.ownedCost != null ? `（余 ${fmt(it.ownedCost)}）` : ''}</td>
                     <td>
                       <input type="number" class="ex-qty-input" min="0" max="${maxQ}" value="${qty}" data-ex-qty="${ex.exchangeId}" data-list-id="${it.listId}" ${blockedGem ? 'disabled' : ''}>
@@ -1488,20 +1510,20 @@ function renderPiecesSection() {
         </div>
         <div class="card-grid">${readyList
           .map(
-            (u) => `<div class="entry-card" data-kind="${u.kind}" data-id="${u.id}">
+            (u) => `<div class="entry-card" data-kind="${escHtml(u.kind)}" data-id="${escHtml(u.id)}">
               ${thumbHtml(u.iconPath, u.attr)}
               <div class="entry-info">
                 <div class="entry-top">
                   <div style="display:flex;gap:4px;align-items:center;">
-                    <span class="tag ${u.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${u.rarityLabel || u.kindLabel}</span>
-                    <span class="tag tag-attr-${u.attrCode}">${u.attr}</span>
+                    <span class="tag ${u.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${escHtml(u.rarityLabel || u.kindLabel)}</span>
+                    <span class="tag tag-attr-${Number(u.attrCode) || 0}">${escHtml(u.attr)}</span>
                   </div>
-                  <span class="tag tag-owned">突${u.curEx} → 突${u.curEx + 1}</span>
+                  <span class="tag tag-owned">突${escHtml(u.curEx)} → 突${escHtml(Number(u.curEx) + 1)}</span>
                 </div>
-                <div class="entry-name" title="${u.name}">${trLocal(u.name)}</div>
+                <div class="entry-name" title="${escHtml(u.name)}">${trLocal(u.name)}</div>
                 <div class="entry-meta">
-                  <span>碎片 ${u.ownedPieces}/${u.needPieces}</span>
-                  <button type="button" class="cmp-mini-btn" data-bt-one="${u.kind}:${u.id}">突破</button>
+                  <span>碎片 ${escHtml(u.ownedPieces)}/${escHtml(u.needPieces)}</span>
+                  <button type="button" class="cmp-mini-btn" data-bt-one="${escHtml(u.kind)}:${escHtml(u.id)}">突破</button>
                 </div>
               </div>
             </div>`
@@ -1513,14 +1535,14 @@ function renderPiecesSection() {
   const html = filtered
     .slice(0, 240)
     .map(
-      (p) => `<div class="entry-card" data-kind="${p.kind}" data-id="${p.id}">
+      (p) => `<div class="entry-card" data-kind="${escHtml(p.kind)}" data-id="${escHtml(p.id)}">
         ${thumbHtml(p.iconPath, '碎')}
         <div class="entry-info">
           <div class="entry-top">
-            <span class="tag">${p.kindLabel}</span>
+            <span class="tag">${escHtml(p.kindLabel)}</span>
             <span class="tag ${p.ownedUnit ? 'tag-owned' : ''}">${p.ownedUnit ? '已持有本体' : '未持有本体'}</span>
           </div>
-          <div class="entry-name" title="${p.name}">${trLocal(p.name)}</div>
+          <div class="entry-name" title="${escHtml(p.name)}">${trLocal(p.name)}</div>
           <div class="entry-meta"><span>碎片库存：<strong>×${fmt(p.count)}</strong></span></div>
         </div>
       </div>`
@@ -1538,7 +1560,7 @@ function renderPiecesSection() {
   }
   const piecesDataSlot = loadedSlot;
   const piecesRenderSeq = wikiLoadSeq;
-  const piecesAccountFp = (wikiData && wikiData.account && wikiData.account.accountFingerprint) || '';
+  const piecesAccountFp = String((wikiData && wikiData.account && wikiData.account.accountFingerprint) || '').trim();
   for (const btn of $('wiki-content').querySelectorAll('[data-bt-one]')) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -1546,38 +1568,57 @@ function renderPiecesSection() {
       const [k, i] = btn.dataset.btOne.split(':');
       btn.disabled = true;
       btn.textContent = '预览中…';
-      const prev = await window.wikiApi.previewBreakthrough(piecesDataSlot, k, Number(i), piecesAccountFp);
-      if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
-      if (!prev || !prev.ok || !prev.canExecute) {
-        btn.textContent = (prev && (prev.reason || prev.error)) || '不可突破';
-        btn.disabled = false;
-        return;
-      }
-      const confirmed = await openWikiConfirmModal({
-        title: `确认突破：${trLocalPlain(prev.name)}`,
-        bodyHtml: `
-          <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${piecesDataSlot}`)}</strong></div>
-          <div>突破进度：${prev.curEx} 突 → <strong>${prev.nextEx} 突</strong>（上限 ${prev.maxEx} 突）</div>
-          <div>消耗专属碎片：<strong>${fmt(prev.needPiece)}</strong>（当前持有 ${fmt(prev.ownedPiece)}，绝不消耗万能突破石）</div>
-          <div>消耗金币：<strong>${fmt(prev.price)}</strong>（当前持有 ${fmt(prev.gold)}）</div>
-        `,
-        okText: '确认突破',
-      });
-      if (!confirmed || piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) {
-        btn.textContent = '突破';
-        btn.disabled = false;
-        return;
-      }
-      btn.textContent = '突破中…';
-      const r = await window.wikiApi.breakthroughUnit(piecesDataSlot, k, Number(i), prev.accountFingerprint || piecesAccountFp);
-      if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
-      if (r && r.ok && r.status === 'done') {
-        btn.textContent = '已突破 ✓';
-        detailCache.clear();
-        scheduleWikiRefresh(piecesDataSlot, piecesRenderSeq, 450);
-      } else {
-        btn.textContent = (r && (r.summary || r.error)) || '失败';
-        btn.disabled = false;
+      try {
+        const prev = await window.wikiApi.previewBreakthrough(piecesDataSlot, k, Number(i), piecesAccountFp);
+        if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
+        if (!prev || !prev.ok || !prev.canExecute) {
+          btn.textContent = (prev && (prev.reason || prev.error)) || '不可突破';
+          btn.disabled = false;
+          return;
+        }
+        const expectedFp = String(prev.accountFingerprint || piecesAccountFp || '').trim();
+        if (!expectedFp || (piecesAccountFp && expectedFp !== piecesAccountFp)) {
+          await openWikiConfirmModal({
+            title: '已中止突破',
+            bodyHtml: '<div>当前账号身份未能核实或已发生变化，请刷新数据后重试。</div>',
+            okText: '知道了',
+            infoOnly: true,
+          });
+          btn.textContent = '突破';
+          btn.disabled = false;
+          return;
+        }
+        const confirmed = await openWikiConfirmModal({
+          title: `确认突破：${trLocalPlain(prev.name)}`,
+          bodyHtml: `
+            <div>账号：<strong>${escHtml((wikiData.account && wikiData.account.name) || `槽位 ${piecesDataSlot}`)}</strong></div>
+            <div>突破进度：${prev.curEx} 突 → <strong>${prev.nextEx} 突</strong>（上限 ${prev.maxEx} 突）</div>
+            <div>消耗专属碎片：<strong>${fmt(prev.needPiece)}</strong>（当前持有 ${fmt(prev.ownedPiece)}，绝不消耗万能突破石）</div>
+            <div>消耗金币：<strong>${fmt(prev.price)}</strong>（当前持有 ${fmt(prev.gold)}）</div>
+          `,
+          okText: '确认突破',
+        });
+        if (!confirmed || piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) {
+          btn.textContent = '突破';
+          btn.disabled = false;
+          return;
+        }
+        btn.textContent = '突破中…';
+        const r = await window.wikiApi.breakthroughUnit(piecesDataSlot, k, Number(i), expectedFp);
+        if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
+        if (r && r.ok && r.status === 'done') {
+          btn.textContent = '已突破 ✓';
+          detailCache.clear();
+          scheduleWikiRefresh(piecesDataSlot, piecesRenderSeq, 450);
+        } else {
+          btn.textContent = (r && (r.summary || r.error)) || '失败';
+          btn.disabled = false;
+        }
+      } catch (err) {
+        if (piecesRenderSeq === wikiLoadSeq && piecesDataSlot === currentSlot) {
+          btn.textContent = (err && err.message) || '失败';
+          btn.disabled = false;
+        }
       }
     });
   }
@@ -1585,6 +1626,15 @@ function renderPiecesSection() {
   if (btAllBtn) {
     btAllBtn.addEventListener('click', async () => {
       if (!wikiData || loadedSlot !== currentSlot || piecesDataSlot !== currentSlot) return;
+      if (!piecesAccountFp) {
+        await openWikiConfirmModal({
+          title: '无法执行批量突破',
+          bodyHtml: '<div>未识别到当前账号身份指纹，请回到游戏主页并点击右上角「刷新数据」后重试。</div>',
+          okText: '知道了',
+          infoOnly: true,
+        });
+        return;
+      }
       const totalGold = readyList.reduce((s, u) => s + Number(u.price || 0), 0);
       const listPreviewHtml = readyList
         .map((u) => `<li>${escHtml(u.kindLabel)} <strong>${trLocal(u.name)}</strong>：${u.curEx}→${u.curEx + 1} 突，消耗专属碎片 ${fmt(u.needPieces)}、金币 ${fmt(u.price)}</li>`)
@@ -1601,33 +1651,40 @@ function renderPiecesSection() {
       if (!confirmed || piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
       btAllBtn.disabled = true;
       btAllBtn.textContent = `正在依次突破 (${readyList.length})…`;
-      const r = await window.wikiApi.breakthroughAll(
-        piecesDataSlot,
-        readyList.map((u) => ({ kind: u.kind, id: u.id, name: u.name })),
-        piecesAccountFp
-      );
-      if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
-      const modified = (r && Array.isArray(r.modified)) ? r.modified : [];
-      const failed = (r && Array.isArray(r.failed)) ? r.failed : [];
-      if (failed.length > 0 || (r && r.aborted)) {
-        btAllBtn.textContent = `完成 ${modified.length} / 失败 ${failed.length}`;
-        const modHtml = modified.length
-          ? `<div style="margin-top:6px;"><strong>已修改项目（${modified.length}）：</strong><ul style="margin:4px 0 0 18px;">${modified.map((m) => `<li>${escHtml(m.summary || m.name)}</li>`).join('')}</ul></div>`
-          : '<div style="margin-top:6px;">已修改项目：无</div>';
-        const failHtml = failed.length
-          ? `<div style="margin-top:8px;color:var(--danger,#c0392b);"><strong>失败 / 未确认项目（${failed.length}）：</strong><ul style="margin:4px 0 0 18px;">${failed.map((f) => `<li>${escHtml(f.name)}：${escHtml(f.error)}</li>`).join('')}</ul></div>`
-          : '';
-        await openWikiConfirmModal({
-          title: r && r.aborted ? '批量突破已中止（请核对已修改项目）' : '批量突破部分失败（请核对明细）',
-          bodyHtml: `${modHtml}${failHtml}`,
-          okText: '知道了',
-          infoOnly: true,
-        });
-      } else {
-        btAllBtn.textContent = r && r.ok ? `已完成 ${r.doneCount} 位突破 ✓` : '突破失败';
+      try {
+        const r = await window.wikiApi.breakthroughAll(
+          piecesDataSlot,
+          readyList.map((u) => ({ kind: u.kind, id: u.id, name: u.name })),
+          piecesAccountFp
+        );
+        if (piecesRenderSeq !== wikiLoadSeq || piecesDataSlot !== currentSlot) return;
+        const modified = (r && Array.isArray(r.modified)) ? r.modified : [];
+        const failed = (r && Array.isArray(r.failed)) ? r.failed : [];
+        if (failed.length > 0 || (r && r.aborted)) {
+          btAllBtn.textContent = `完成 ${modified.length} / 失败 ${failed.length}`;
+          const modHtml = modified.length
+            ? `<div style="margin-top:6px;"><strong>已修改项目（${modified.length}）：</strong><ul style="margin:4px 0 0 18px;">${modified.map((m) => `<li>${escHtml(m.summary || m.name)}</li>`).join('')}</ul></div>`
+            : '<div style="margin-top:6px;">已修改项目：无</div>';
+          const failHtml = failed.length
+            ? `<div style="margin-top:8px;color:var(--danger,#c0392b);"><strong>失败 / 未确认项目（${failed.length}）：</strong><ul style="margin:4px 0 0 18px;">${failed.map((f) => `<li>${escHtml(f.name)}：${escHtml(f.error)}</li>`).join('')}</ul></div>`
+            : '';
+          await openWikiConfirmModal({
+            title: r && r.aborted ? '批量突破已中止（请核对已修改项目）' : '批量突破部分失败（请核对明细）',
+            bodyHtml: `${modHtml}${failHtml}`,
+            okText: '知道了',
+            infoOnly: true,
+          });
+        } else {
+          btAllBtn.textContent = r && r.ok ? `已完成 ${r.doneCount} 位突破 ✓` : '突破失败';
+        }
+        detailCache.clear();
+        scheduleWikiRefresh(piecesDataSlot, piecesRenderSeq, 600);
+      } catch (err) {
+        if (piecesRenderSeq === wikiLoadSeq && piecesDataSlot === currentSlot) {
+          btAllBtn.textContent = '突破失败';
+          btAllBtn.disabled = false;
+        }
       }
-      detailCache.clear();
-      scheduleWikiRefresh(piecesDataSlot, piecesRenderSeq, 600);
     });
   }
   observeLazyIcons($('wiki-content'));
@@ -1654,7 +1711,7 @@ async function openItemDrops(itemType, itemId, itemName) {
     return;
   }
   $('detail-body').innerHTML = `<table class="data-table"><thead><tr><th>分类</th><th>关卡 / RAID 名称</th><th>说明</th></tr></thead><tbody>${sources
-    .map((s) => `<tr><td><span class="tag">${s.category}</span></td><td><strong>${trLocal(s.stageName)}</strong></td><td style="color:var(--ink-sub);">${s.detail}</td></tr>`)
+    .map((s) => `<tr><td><span class="tag">${escHtml(s.category)}</span></td><td><strong>${trLocal(s.stageName)}</strong></td><td style="color:var(--ink-sub);">${escHtml(s.detail)}</td></tr>`)
     .join('')}</tbody></table>`;
 }
 
@@ -1679,7 +1736,7 @@ function renderCompareDock() {
   }
   dock.hidden = false;
   $('compare-dock-items').innerHTML = compareList
-    .map((c) => `<span class="compare-chip">${trLocal(c.name)} <button type="button" class="cmp-mini-btn" data-rm="${c.kind}:${c.id}">✕</button></span>`)
+    .map((c) => `<span class="compare-chip">${trLocal(c.name)} <button type="button" class="cmp-mini-btn" data-rm="${escHtml(c.kind)}:${escHtml(c.id)}">✕</button></span>`)
     .join('');
   for (const rm of $('compare-dock-items').querySelectorAll('[data-rm]')) {
     rm.addEventListener('click', () => {
@@ -1721,7 +1778,7 @@ async function openCompareModal() {
         return `<div class="stat-cell">${label}<strong class="${best ? 'stat-best' : ''}">${fmt(val)}</strong></div>`;
       };
       return `<div class="compare-col">
-        <div><strong>${trLocal(d.name)}</strong><div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${[d.rarityLabel, d.attr, d.statusTypeLabel, d.weaponLabel].filter(Boolean).join(' · ')}</div></div>
+        <div><strong>${trLocal(d.name)}</strong><div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${[d.rarityLabel, d.attr, d.statusTypeLabel, d.weaponLabel].filter(Boolean).map(escHtml).join(' · ')}</div></div>
         ${d.stats ? `<div class="stat-table">${cell('战力', 'total')}${cell('HP', 'hp')}${cell('物攻', 'atk')}${cell('魔攻', 'matk')}${cell('物防', 'def')}${cell('魔防', 'mdef')}${cell('速度', 'spd')}${cell('回复', 'mind')}</div>` : ''}
         ${(d.skills || []).map((sk) => `<div class="skill-box"><div class="skill-box-head"><span class="tag">${escHtml(sk.kind)}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description)}</p></div>`).join('')}
       </div>`;
@@ -1909,12 +1966,13 @@ function mountDrawerImageGallery(container, urls, captionPrefix) {
 function buildGalleryBlockHtml(urls, label) {
   const list = (urls || []).filter(Boolean);
   if (list.length === 0) return '';
+  const safeLabel = escHtml(label);
   const tabsHtml =
     list.length > 1
       ? `<div class="portrait-tabs">${list
-          .map((_, i) => `<button type="button" class="portrait-tab-btn sch-gallery-tab" data-gidx="${i}" data-active="${i === 0}">${label} ${i + 1}</button>`)
+          .map((_, i) => `<button type="button" class="portrait-tab-btn sch-gallery-tab" data-gidx="${i}" data-active="${i === 0}">${safeLabel} ${i + 1}</button>`)
           .join('')}</div>`
-      : `<span class="tag">${label}</span>`;
+      : `<span class="tag">${safeLabel}</span>`;
   return `
     <div class="portrait-card" id="sch-detail-gallery">
       <div class="portrait-card-head">
@@ -1930,7 +1988,7 @@ function buildGalleryBlockHtml(urls, label) {
 }
 
 function renderScheduleUnitCardHtml(u, extraBadge = '', rateMode = 'percent') {
-  const attrTag = u.attrCode ? `<span class="tag tag-attr-${u.attrCode}">${u.attr}</span>` : '';
+  const attrTag = u.attrCode ? `<span class="tag tag-attr-${Number(u.attrCode) || 0}">${escHtml(u.attr)}</span>` : '';
   const ownedTag = u.owned === true ? '<span class="tag tag-owned">已持有</span>' : u.owned === false ? '<span class="tag">未持有</span>' : '';
   let rateTag = '';
   if (u.rate != null && Number.isFinite(Number(u.rate)) && Number(u.rate) > 0 && Number(u.rate) <= 100) {
@@ -1938,14 +1996,14 @@ function renderScheduleUnitCardHtml(u, extraBadge = '', rateMode = 'percent') {
     rateTag = `<span class="tag tag-ssr">${rateMode === 'weight_share' ? `占比 ${pctStr}%` : `${pctStr}%`}</span>`;
   }
   const puTag = u.isPickup ? '<span class="tag tag-ssr">UP</span>' : '';
-  const dateTag = u.fromDate ? `<span class="tag">${u.fromDate.slice(0, 10)}</span>` : '';
-  return `<div class="entry-card sch-unit-card" data-kind="${u.kind}" data-id="${u.id}">
+  const dateTag = u.fromDate ? `<span class="tag">${escHtml(String(u.fromDate).slice(0, 10))}</span>` : '';
+  return `<div class="entry-card sch-unit-card" data-kind="${escHtml(u.kind)}" data-id="${escHtml(u.id)}">
     ${thumbHtml(u.iconPath, u.attr)}
     <div class="entry-info">
       <div class="entry-top">
         <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
           ${puTag}
-          ${u.rarityLabel ? `<span class="tag ${u.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${u.rarityLabel}</span>` : ''}
+          ${u.rarityLabel ? `<span class="tag ${u.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${escHtml(u.rarityLabel)}</span>` : ''}
           ${attrTag}
           ${rateTag}
           ${extraBadge}
@@ -3638,18 +3696,18 @@ function renderScheduleSection() {
 
   const renderUnitStrip = (list, emptyLabel) =>
     list.length === 0
-      ? `<div class="empty-state" style="padding:14px;">${emptyLabel}</div>`
+      ? `<div class="empty-state" style="padding:14px;">${escHtml(emptyLabel)}</div>`
       : `<div class="card-grid">${list
           .map((u) => {
-            const attrTag = u.attrCode ? `<span class="tag tag-attr-${u.attrCode}">${u.attr}</span>` : '';
-            const typeTag = u.statusTypeLabel ? `<span class="tag">${u.statusTypeLabel}</span>` : '';
-            const dateTag = u.fromDate ? `<span class="tag">${u.fromDate.slice(0, 10)}</span>` : `<span class="tag">#${u.id}</span>`;
-            return `<div class="entry-card sch-unit-card" data-kind="${u.kind}" data-id="${u.id}">
+            const attrTag = u.attrCode ? `<span class="tag tag-attr-${Number(u.attrCode) || 0}">${escHtml(u.attr)}</span>` : '';
+            const typeTag = u.statusTypeLabel ? `<span class="tag">${escHtml(u.statusTypeLabel)}</span>` : '';
+            const dateTag = u.fromDate ? `<span class="tag">${escHtml(String(u.fromDate).slice(0, 10))}</span>` : `<span class="tag">#${escHtml(u.id)}</span>`;
+            return `<div class="entry-card sch-unit-card" data-kind="${escHtml(u.kind)}" data-id="${escHtml(u.id)}">
               ${thumbHtml(u.iconPath, u.attr)}
               <div class="entry-info">
                 <div class="entry-top">
                   <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
-                    ${u.rarityLabel ? `<span class="tag ${u.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${u.rarityLabel}</span>` : ''}
+                    ${u.rarityLabel ? `<span class="tag ${u.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${escHtml(u.rarityLabel)}</span>` : ''}
                     ${attrTag}
                     ${typeTag}
                   </div>
@@ -4058,7 +4116,7 @@ async function openDetail(kind, id) {
     try {
       renderDetailPanel(currentDetail);
     } catch (err) {
-      $('detail-body').innerHTML = `<div class="empty-state">渲染详情出错：${err.message || err}</div>`;
+      $('detail-body').innerHTML = `<div class="empty-state">渲染详情出错：${escHtml(err && err.message ? err.message : err)}</div>`;
     }
     return;
   }
@@ -4074,7 +4132,7 @@ async function openDetail(kind, id) {
   if (seq !== detailSeq) return;
   if (!res || !res.ok) {
     $('detail-name').textContent = '读取失败';
-    $('detail-body').innerHTML = `<div class="empty-state">${(res && res.error) || '请刷新后重试'}</div>`;
+    $('detail-body').innerHTML = `<div class="empty-state">${escHtml((res && res.error) || '请刷新后重试')}</div>`;
     return;
   }
   const detailObj = { ...res.detail, kind, id };
@@ -4083,7 +4141,7 @@ async function openDetail(kind, id) {
   try {
     renderDetailPanel(currentDetail);
   } catch (err) {
-    $('detail-body').innerHTML = `<div class="empty-state">渲染详情出错：${err.message || err}</div>`;
+    $('detail-body').innerHTML = `<div class="empty-state">渲染详情出错：${escHtml(err && err.message ? err.message : err)}</div>`;
   }
 }
 
@@ -4097,14 +4155,14 @@ function renderDetailPanel(d) {
   const ATTR_NAME_TO_CODE = { '火': 1, '水': 2, '风': 3, '土': 4, '光': 5, '暗': 6 };
   const attrCode = ATTR_NAME_TO_CODE[d.attr] || 0;
   const tagParts = [];
-  if (d.rarityLabel) tagParts.push(`<span class="tag ${d.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${d.rarityLabel}</span>`);
-  if (d.attr) tagParts.push(`<span class="tag ${attrCode ? `tag-attr-${attrCode}` : ''}">${d.attr}属性</span>`);
-  if (d.statusTypeLabel) tagParts.push(`<span class="tag">${d.statusTypeLabel}</span>`);
-  if (d.weaponLabel) tagParts.push(`<span class="tag">${d.weaponLabel}</span>`);
-  if (d.raceLabel) tagParts.push(`<span class="tag">${d.raceLabel}</span>`);
+  if (d.rarityLabel) tagParts.push(`<span class="tag ${d.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${escHtml(d.rarityLabel)}</span>`);
+  if (d.attr) tagParts.push(`<span class="tag ${attrCode ? `tag-attr-${attrCode}` : ''}">${escHtml(d.attr)}属性</span>`);
+  if (d.statusTypeLabel) tagParts.push(`<span class="tag">${escHtml(d.statusTypeLabel)}</span>`);
+  if (d.weaponLabel) tagParts.push(`<span class="tag">${escHtml(d.weaponLabel)}</span>`);
+  if (d.raceLabel) tagParts.push(`<span class="tag">${escHtml(d.raceLabel)}</span>`);
   tagParts.push(`<span class="tag ${d.owned ? 'tag-owned' : ''}">${d.owned ? '已持有' : '未持有'}</span>`);
-  if (d.voiceActor) tagParts.push(`<span class="tag">CV：${d.voiceActor}</span>`);
-  if (d.illustrator) tagParts.push(`<span class="tag">画师：${d.illustrator}</span>`);
+  if (d.voiceActor) tagParts.push(`<span class="tag">CV：${escHtml(d.voiceActor)}</span>`);
+  if (d.illustrator) tagParts.push(`<span class="tag">画师：${escHtml(d.illustrator)}</span>`);
   if (d.kind && d.id) {
     const faved = isWikiFav(d.kind, d.id);
     tagParts.push(`<button type="button" class="cmp-mini-btn" id="btn-detail-fav" data-picked="${faved}">${faved ? '★ 已收藏' : '☆ 收藏'}</button>`);
@@ -4142,16 +4200,16 @@ function renderDetailPanel(d) {
     const eqId = Number(w.equipmentId) || 0;
     const eqEntry = eqId > 0 ? (wikiData?.equipments || []).find((e) => Number(e.id) === eqId) : null;
     const isUnlocked = w.unlocked != null ? Boolean(w.unlocked) : (eqEntry ? Boolean(eqEntry.owned) : null);
-    const name = trLocal(w.weaponName).replaceAll('&','&amp;').replaceAll('<','&lt;');
+    const name = trLocal(w.weaponName);
     const lock = isUnlocked == null ? '解锁未知' : isUnlocked ? '已解锁' : '未解锁';
     if (d.kind === 'equipment') {
-      const unitName = trLocal(w.unitName || w.name || '').replaceAll('&','&amp;').replaceAll('<','&lt;');
+      const unitName = trLocal(w.unitName || w.name || '');
       const unitBtn = w.kind && w.unitId
-        ? `<button type="button" class="cmp-mini-btn wp-jump-btn" data-jump-kind="${w.kind}" data-jump-id="${w.unitId}">查看所属角色 →</button>`
+        ? `<button type="button" class="cmp-mini-btn wp-jump-btn" data-jump-kind="${escHtml(w.kind)}" data-jump-id="${escHtml(w.unitId)}">查看所属角色 →</button>`
         : '';
       blocks.push(
         `<div class="wp-detail-card">` +
-          `<div class="wp-detail">${thumbHtml(w.weaponIcon,'武')}<span class="wp-detail-meta"><strong>${name}</strong> · ${lock}<br>专武碎片 ${w.count ?? '?'} / 100${unitName ? ` · 所属：${unitName}` : ''}</span>${unitBtn}</div>` +
+          `<div class="wp-detail">${thumbHtml(w.weaponIcon,'武')}<span class="wp-detail-meta"><strong>${name}</strong> · ${lock}<br>专武碎片 ${escHtml(w.count ?? '?')} / 100${unitName ? ` · 所属：${unitName}` : ''}</span>${unitBtn}</div>` +
         `</div>`
       );
     } else {
@@ -4163,7 +4221,7 @@ function renderDetailPanel(d) {
         : '';
       blocks.push(
         `<div class="wp-detail-card" data-eq-id="${eqId}" data-wp-idx="${idx}">` +
-          `<div class="wp-detail${eqId > 0 ? ' is-clickable' : ''}" data-wp-toggle="${idx}">${thumbHtml(w.weaponIcon,'武')}<span class="wp-detail-meta"><strong>${name}</strong> · ${lock}<br>专武碎片 ${w.count ?? '?'} / 100</span>${actions}</div>` +
+          `<div class="wp-detail${eqId > 0 ? ' is-clickable' : ''}" data-wp-toggle="${idx}">${thumbHtml(w.weaponIcon,'武')}<span class="wp-detail-meta"><strong>${name}</strong> · ${lock}<br>专武碎片 ${escHtml(w.count ?? '?')} / 100</span>${actions}</div>` +
           `<div class="wp-inline-body" id="wp-inline-body-${idx}" hidden></div>` +
         `</div>`
       );
@@ -4175,9 +4233,9 @@ function renderDetailPanel(d) {
     const tabsHtml =
       portraits.length > 1
         ? `<div class="portrait-tabs">${portraits
-            .map((p, idx) => `<button type="button" class="portrait-tab-btn" data-pidx="${idx}" data-active="${idx === 0}">${p.label || `立绘 ${idx + 1}`}</button>`)
+            .map((p, idx) => `<button type="button" class="portrait-tab-btn" data-pidx="${idx}" data-active="${idx === 0}">${escHtml(p.label || `立绘 ${idx + 1}`)}</button>`)
             .join('')}</div>`
-        : `<span class="tag">${portraits[0].label || '角色立绘'}</span>`;
+        : `<span class="tag">${escHtml(portraits[0].label || '角色立绘')}</span>`;
     portraitHtml = `
       <div class="portrait-card" id="detail-portrait-card">
         <div class="portrait-card-head">
@@ -4186,7 +4244,7 @@ function renderDetailPanel(d) {
         </div>
         <div class="portrait-stage" id="detail-portrait-stage" title="点击放大查看完整立绘">
           <div class="portrait-loading" id="detail-portrait-loading">立绘加载中…</div>
-          <img id="detail-portrait-img" alt="${d.name || ''}" hidden>
+          <img id="detail-portrait-img" alt="${escHtml(d.name || '')}" hidden>
         </div>
       </div>
     `;
@@ -4197,7 +4255,7 @@ function renderDetailPanel(d) {
     const s = d.stats;
     blocks.push(`
       <div>
-        <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">${s.isOwnedStats ? `当前持有面板 (Lv.${s.level})` : `满级参考面板 (Lv.${s.level})`}</div>
+        <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">${s.isOwnedStats ? `当前持有面板 (Lv.${fmt(s.level)})` : `满级参考面板 (Lv.${fmt(s.level)})`}</div>
         <div class="stat-table">
           <div class="stat-cell">战力<strong>${fmt(s.total)}</strong></div>
           <div class="stat-cell">HP<strong>${fmt(s.hp)}</strong></div>
@@ -4215,17 +4273,17 @@ function renderDetailPanel(d) {
     blocks.push(`<div class="skill-box"><div class="skill-box-head">道具 / 武器说明</div><p>${trLocal(d.description)}</p></div>`);
   }
   for (const sk of d.skills || []) {
-    blocks.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${sk.kind}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description) || '（无详细文本）'}</p></div>`);
+    blocks.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${escHtml(sk.kind)}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description) || '（无详细文本）'}</p></div>`);
   }
   for (const pf of d.profiles || []) {
-    blocks.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${pf.title}</span></div><p>${trLocal(pf.text)}</p></div>`);
+    blocks.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${escHtml(pf.title)}</span></div><p>${trLocal(pf.text)}</p></div>`);
   }
   if (Array.isArray(d.growthGaps) && d.growthGaps.length > 0) {
     blocks.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">突破素材缺口</span></div>${d.growthGaps
       .map((g) => {
         const lack = Math.max(0, g.need - g.owned);
-        const status = g.need === 0 ? `<span class="gap-ok">已满破 (余 ${g.owned})</span>` : lack === 0 ? `<span class="gap-ok">已足够 (${g.owned}/${g.need})</span>` : `<span class="gap-miss">缺 ${lack} (${g.owned}/${g.need})</span>`;
-        return `<div class="gap-row"><span>${g.label}</span>${status}</div>`;
+        const status = g.need === 0 ? `<span class="gap-ok">已满破 (余 ${fmt(g.owned)})</span>` : lack === 0 ? `<span class="gap-ok">已足够 (${fmt(g.owned)}/${fmt(g.need)})</span>` : `<span class="gap-miss">缺 ${fmt(lack)} (${fmt(g.owned)}/${fmt(g.need)})</span>`;
+        return `<div class="gap-row"><span>${escHtml(g.label)}</span>${status}</div>`;
       })
       .join('')}</div>`);
   }
@@ -4236,8 +4294,8 @@ function renderDetailPanel(d) {
 
   const renderInlineWeaponDetail = (wd) => {
     const tags = [];
-    if (wd.rarityLabel) tags.push(`<span class="tag ${wd.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${wd.rarityLabel}</span>`);
-    if (wd.attr) tags.push(`<span class="tag">${wd.attr}属性</span>`);
+    if (wd.rarityLabel) tags.push(`<span class="tag ${wd.rarityLabel === 'SSR' ? 'tag-ssr' : ''}">${escHtml(wd.rarityLabel)}</span>`);
+    if (wd.attr) tags.push(`<span class="tag">${escHtml(wd.attr)}属性</span>`);
     if (wd.weaponLabel) tags.push(`<span class="tag">${trLocal(wd.weaponLabel)}</span>`);
     tags.push(`<span class="tag ${wd.owned ? 'tag-owned' : ''}">${wd.owned ? '已持有' : '未持有'}</span>`);
     const parts = [`<div class="wp-inline-tags">${tags.join('')}</div>`, weaponTable(wd)];
@@ -4245,7 +4303,7 @@ function renderDetailPanel(d) {
       parts.push(`<div class="skill-box"><div class="skill-box-head">武器说明</div><p>${trLocal(wd.description)}</p></div>`);
     }
     for (const sk of wd.skills || []) {
-      parts.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${sk.kind}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description) || '（无详细文本）'}</p></div>`);
+      parts.push(`<div class="skill-box"><div class="skill-box-head"><span class="tag">${escHtml(sk.kind)}</span><span>${trLocal(sk.name)}</span></div><p>${trLocal(sk.description) || '（无详细文本）'}</p></div>`);
     }
     return parts.join('');
   };
@@ -4290,7 +4348,7 @@ function renderDetailPanel(d) {
       const res = await window.wikiApi.getDetail(slot, 'equipment', eqId).catch(() => null);
       if (seq !== detailSeq || slot !== currentSlot || !bodyEl.isConnected) return;
       if (!res || !res.ok || !res.detail) {
-        bodyEl.innerHTML = `<div class="wp-inline-loading">${(res && res.error) || '读取武器详情失败，请刷新后重试'}</div>`;
+        bodyEl.innerHTML = `<div class="wp-inline-loading">${escHtml((res && res.error) || '读取武器详情失败，请刷新后重试')}</div>`;
         return;
       }
       const wd = { ...res.detail, kind: 'equipment', id: eqId };
@@ -4365,7 +4423,7 @@ function renderDetailPanel(d) {
       const overlay = document.createElement('div');
       overlay.id = 'wiki-portrait-lightbox';
       overlay.className = 'portrait-lightbox';
-      const caption = `${trLocal(d.name)} · ${(portraits[activePortraitIdx] && portraits[activePortraitIdx].label) || '立绘'}`;
+      const caption = `${trLocalPlain(d.name)} · ${(portraits[activePortraitIdx] && portraits[activePortraitIdx].label) || '立绘'}`;
       overlay.innerHTML = `
         <div class="portrait-lightbox-bar">
           <span></span>

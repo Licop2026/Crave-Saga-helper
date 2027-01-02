@@ -9,9 +9,17 @@
 
 const FAULT_PATTERNS = [
   {
+    category: 'gem_circuit_breaker',
+    label: '安全熔断',
+    re: /(安全熔断|神[绊絆]石减少|神[绊絆]石減少)/i,
+    title: '触发安全熔断：检测到神绊石异常减少',
+    advice: '已立即中止自动任务并锁定定时托管，请先核对游戏内宝石余额与操作记录，确认无误后再手动恢复。',
+    actions: ['dismiss'],
+  },
+  {
     category: 'maintenance',
     label: '服务器维护',
-    re: /(维护|メンテナンス|maintenance|503|service unavailable|メンテ)/i,
+    re: /(维护|維護|メンテナンス|maintenance|503|service unavailable|メンテ)/i,
     title: '检测到游戏服务器维护',
     advice: '已暂停自动托管，请等待官方维护结束后再刷新游戏并恢复。',
     actions: ['reload', 'dismiss'],
@@ -19,26 +27,26 @@ const FAULT_PATTERNS = [
   {
     category: 'version_mismatch',
     label: '版本不兼容',
-    re: /(版本|version|客户端更新|アセット|asset.*update|schema|接口缺失|not a function|无法识别.*引擎|incompatible)/i,
+    re: /(版本|version|客户端更新|客戶端更新|クライアント更新|資料更新|數據更新|アップデート|新しいデータ|マスターデータ|アセット|asset.*update|schema|接口缺失|not a function|无法识别.*引擎|incompatible)/i,
     title: '检测到游戏版本或接口变化',
     advice: '请先刷新游戏加载最新客户端资源，若仍报错请检查助手更新或导出诊断包。',
     actions: ['reload', 'checkUpdate', 'dismiss'],
   },
   {
-    category: 'insufficient_resource',
-    label: '资源或预算不足',
-    re: /(不足|耗尽|上限|已达.*限|预算|没有.*药|无可用|余额异常|神绊石|not enough|insufficient|sold out|售罄)/i,
-    title: '资源不足或已达到消耗上限',
-    advice: '请检查当前 AP/RP、药水库存或单次运行消耗上限设置后再继续。',
-    actions: ['dismiss'],
-  },
-  {
     category: 'disconnect',
     label: '掉线或回调丢失',
-    re: /(断线|掉线|超时|timeout|econnreset|etimedout|err_network|err_proxy|err_tunnel|connection|destroyed without running|execution context was destroyed|render frame was disposed|JavaScriptExecuteRequestForTestsHandler|回调丢失|登录失效|session|返回标题|数据不一致|desync)/i,
+    re: /(断线|掉线|斷線|掉線|連線中斷|連線錯誤|連線失敗|網路錯誤|逾時|登入失效|重複登入|返回標題|回到標題|資料不一致|數據不一致|資料無效|日期已更新|日期已變更|系統錯誤|通信エラー|ネットワークエラー|接続が切断|データ不整合|タイトル[へに]|セッション|再ログイン|日付が変更|システムエラー|タイムアウト|连接中断|网络错误|网络波动|網路波動|网络重试|網路重試|资料无效|认证失败|認證失敗|認証失敗|加载停滞|连续 3 次刷新未恢复|超时|timeout|econnreset|etimedout|econnrefused|err_timed_out|err_internet_disconnected|err_network|err_proxy|err_tunnel|connection|destroyed without running|execution context was destroyed|render frame was disposed|JavaScriptExecuteRequestForTestsHandler|回调丢失|登录失效|session|返回标题|数据不一致|desync)/i,
     title: '网络连接中断或页面回调丢失',
     advice: '请先检查代理/网络并刷新游戏，核对上一步在游戏内的实际结果后再决定是否补做。',
     actions: ['reload', 'proxy', 'dismiss'],
+  },
+  {
+    category: 'insufficient_resource',
+    label: '资源或预算不足',
+    re: /(不足|耗尽|耗盡|消耗上限|次数上限|体力上限|所持上限|药水上限|预算上限|已达.*限|已達.*限|预算|預算|没有.*药|沒有.*藥|无可用|余额异常|餘額異常|神绊石|神絆石|not enough|insufficient|sold out|售罄|售完|足りない)/i,
+    title: '资源不足或已达到消耗上限',
+    advice: '请检查当前 AP/RP、药水库存或单次运行消耗上限设置后再继续。',
+    actions: ['dismiss'],
   },
 ];
 
@@ -69,8 +77,10 @@ function classifyFault(errMsg, contextLabel = '') {
 }
 
 function normalizeCap(v) {
-  const n = Math.floor(Number(v));
-  return Number.isFinite(n) && n > 0 ? n : 0; // 0 = no unified cap override
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0; // 0 = no unified cap override
+  if (n < 1) return 1;
+  return Math.floor(n);
 }
 
 /**
@@ -106,19 +116,24 @@ function createRunBudget(limits = {}) {
   }
 
   function canConsume(resource, amount = 1) {
-    const req = Math.max(0, Number(amount) || 0);
+    const raw = Number(amount);
+    if (!Number.isFinite(raw) || raw < 0) return false;
+    const req = raw > 0 ? Math.ceil(raw) : 0;
     if (req <= 0) return true;
     return req <= getRemaining(resource);
   }
 
   function consume(resource, amount = 1) {
-    const req = Math.max(0, Math.floor(Number(amount) || 0));
+    const raw = Number(amount);
+    if (!Number.isFinite(raw) || raw < 0) {
+      return { ok: false, invalid: true, exceeded: false, resource, cap: caps[resource] ?? 0, used: used[resource] || 0 };
+    }
+    const req = raw > 0 ? Math.ceil(raw) : 0;
     if (!(resource in used) || req <= 0) return { ok: true, used: used[resource] || 0 };
-    if (caps[resource] > 0 && used[resource] + req > caps[resource]) {
-      used[resource] = caps[resource];
+    used[resource] += req;
+    if (caps[resource] > 0 && used[resource] > caps[resource]) {
       return { ok: false, exceeded: true, resource, cap: caps[resource], used: used[resource] };
     }
-    used[resource] += req;
     return { ok: true, exceeded: false, resource, cap: caps[resource], used: used[resource] };
   }
 

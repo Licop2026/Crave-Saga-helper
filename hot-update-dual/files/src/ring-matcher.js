@@ -21,7 +21,12 @@ function extractAffixNumericValue(item) {
     const n = Number(item[key]);
     if (Number.isFinite(n) && n > 0) return n;
   }
-  const text = `${item.name || ''} ${item.description || ''} ${item.desc || ''}`;
+  const rawText = `${item.name || ''} ${item.description || ''} ${item.desc || ''}`;
+  // Strip IDs (#10420), level tags (Lv.30), and turn durations (3ターン / 3回合 / 3T) before scanning affix values
+  const text = rawText
+    .replace(/#\s*\d+(?:\.\d+)?/gi, ' ')
+    .replace(/\bLv\.?\s*\d+(?:\.\d+)?/gi, ' ')
+    .replace(/\d+(?:\.\d+)?\s*(?:ターン|回合|T\b)/gi, ' ');
   const matches = text.match(/(\d+(?:\.\d+)?)\s*%?/g);
   if (!matches || !matches.length) return 0;
   let best = 0;
@@ -150,21 +155,34 @@ function filterSafeDuplicateEquips(equips, opts = {}) {
       continue;
     }
     const masterId = eq.masterId ?? eq.equipmentId ?? eq.equipId ?? eq.id;
+    const masterIdStr = masterId !== undefined && masterId !== null ? String(masterId).trim() : '';
     const rarity = Number(eq.rarity);
-    // Unknown status or missing safety flags -> protect by default
+    const level = Number(eq.level);
+    const limitBreak = Number(eq.limitBreak);
+    const hasFavoriteField = 'favorite' in eq;
+    const hasEvolutionField = 'evolutionCount' in eq;
+    const evolutionCount = Number(eq.evolutionCount);
+    // Unknown status or missing safety flags -> protect by default (preserve legacy fixtures omitting favorite/evolutionCount)
     const statusKnown =
-      masterId !== undefined &&
-      masterId !== null &&
+      masterIdStr.length > 0 &&
       Number.isFinite(rarity) &&
       rarity >= 1 &&
+      rarity < 4 &&
       typeof eq.locked === 'boolean' &&
-      typeof eq.equipped === 'boolean';
+      typeof eq.equipped === 'boolean' &&
+      Number.isFinite(level) &&
+      Number.isFinite(limitBreak) &&
+      (!hasFavoriteField || eq.favorite === false) &&
+      (!hasEvolutionField || Number.isFinite(evolutionCount)) &&
+      eq.exclusive !== true &&
+      eq.isExclusive !== true &&
+      eq.isAwake !== true;
 
     if (!statusKnown || eq.locked || eq.equipped || rarity > maxRarity) {
       protectedCount++;
       continue;
     }
-    const key = String(masterId);
+    const key = masterIdStr;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(eq);
   }
@@ -173,11 +191,28 @@ function filterSafeDuplicateEquips(equips, opts = {}) {
   const groupSummaries = [];
   for (const [masterId, items] of groups.entries()) {
     if (items.length < minDuplicates) continue;
-    // Keep highest level / limitBreak copies first, select lowest-investment duplicates for disposal
+    // Keep highest level / limitBreak / evolutionCount copies first, select lowest-investment duplicates for disposal
     const sorted = items
       .slice()
-      .sort((a, b) => (Number(b.level) || 0) - (Number(a.level) || 0) || (Number(b.limitBreak) || 0) - (Number(a.limitBreak) || 0));
-    const toProcess = sorted.slice(keepCopies);
+      .sort(
+        (a, b) =>
+          (Number(b.level) || 0) - (Number(a.level) || 0) ||
+          (Number(b.limitBreak) || 0) - (Number(a.limitBreak) || 0) ||
+          (Number(b.evolutionCount) || 0) - (Number(a.evolutionCount) || 0)
+      );
+    const rawToProcess = sorted.slice(keepCopies);
+    const toProcess = [];
+    for (const eq of rawToProcess) {
+      const lv = Number(eq.level);
+      const lb = Number(eq.limitBreak);
+      const evoOk = !('evolutionCount' in eq) || Number(eq.evolutionCount) === 0;
+      const favOk = !('favorite' in eq) || eq.favorite === false;
+      if (lv === 1 && lb === 0 && evoOk && favOk && eq.exclusive !== true && Number(eq.rarity) < 4) {
+        toProcess.push(eq);
+      } else {
+        protectedCount++;
+      }
+    }
     if (!toProcess.length) continue;
     candidates.push(...toProcess);
     groupSummaries.push({

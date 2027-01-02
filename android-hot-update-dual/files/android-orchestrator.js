@@ -11,6 +11,9 @@
   } catch {}
   window.__CS_ANDROID_ORCHESTRATOR__ = true;
 
+  const BRIDGE_NONCE = typeof window.__CS_BRIDGE_NONCE__ === 'string' ? window.__CS_BRIDGE_NONCE__ : '';
+  try { delete window.__CS_BRIDGE_NONCE__; } catch {}
+
   const bridge = () => window.AndroidGameBridge;
 
   const TASK_META = {
@@ -138,9 +141,9 @@
     return { hit: false, hits: [], reason: '' };
   }
 
-  function buildDailyTaskPayload(opts) {
+  function buildDailyTaskPayload(opts, expectedAccountKey) {
     const o = opts || {};
-    return {
+    const payload = {
       trainingScope: o.trainingScope === 'gold' ? 'gold' : 'all',
       trainingLimit: 10,
       growthAttr: Math.max(0, Math.min(6, Number(o.growthAttr) || 0)),
@@ -148,7 +151,7 @@
       apReserve: Math.max(0, Number(o.apReserve) || 0),
       dailyUseApPotion: Boolean(o.dailyUseApPotion),
       dailyApLimitedOnly: o.dailyApLimitedOnly !== false,
-      maxApPotions: Math.max(1, Math.min(999, Number(o.maxApPotions) || 5)),
+      maxApPotions: Math.max(0, Math.min(999, o.maxApPotions !== undefined ? Number(o.maxApPotions) || 0 : 5)),
       deckId: 0,
       allowSkipTickets: Boolean(o.allowSkipTickets),
       harvestAutoReceive: true,
@@ -160,13 +163,17 @@
       equipSaleMaxRarity: 2, // Safe: N+R only, never SSR+
       humanizedDelay: true,
     };
+    if (expectedAccountKey) payload.expectedAccountKey = expectedAccountKey;
+    if (Array.isArray(o.expectedCds)) payload.expectedCds = o.expectedCds;
+    if (o.requireExpectedCds === true) payload.requireExpectedCds = true;
+    return payload;
   }
 
   function postEvent(type, payload) {
     try {
       const b = bridge();
       if (b && typeof b.postEvent === 'function') {
-        b.postEvent(JSON.stringify({ type, payload }));
+        b.postEvent(JSON.stringify({ type, payload }), BRIDGE_NONCE);
       }
     } catch {}
   }
@@ -217,12 +224,12 @@
   function getAccountContext(helper) {
     try {
       const id = helper && typeof helper.getAccountIdentity === 'function' ? helper.getAccountIdentity() : null;
-      const fp = (id && id.accountFingerprint) || '';
+      const fp = (id && id.accountFingerprint) ? String(id.accountFingerprint).trim() : '';
       let regionGroup = 'tw';
       try {
         const b = bridge();
         if (b && typeof b.getSavedConfig === 'function') {
-          const saved = JSON.parse(b.getSavedConfig() || '{}');
+          const saved = JSON.parse(b.getSavedConfig(BRIDGE_NONCE) || '{}');
           if (/^jp_/i.test(String((saved && saved.siteEdition) || ''))) regionGroup = 'jp';
         }
       } catch {}
@@ -239,17 +246,18 @@
 
   function assertExpectedAccount(helper, expectedAccountKey, contextLabel) {
     const acct = getAccountContext(helper);
-    if (expectedAccountKey) {
-      if (!acct.ready || !acct.expectedAccountKey || acct.expectedAccountKey !== expectedAccountKey) {
-        throw new Error(`确认后目标账号身份已变化或丢失，已中止${contextLabel || '当前操作'}`);
-      }
+    if (!acct.ready || !acct.expectedAccountKey) {
+      throw new Error(`账号身份未就绪，已中止${contextLabel || '当前操作'}`);
+    }
+    if (expectedAccountKey && acct.expectedAccountKey !== expectedAccountKey) {
+      throw new Error(`确认后目标账号身份已变化或丢失，已中止${contextLabel || '当前操作'}`);
     }
     return acct;
   }
 
   function requireDeckOwner(helper, opts) {
     const owner = assertExpectedAccount(helper, opts.expectedAccountKey, '编队操作');
-    if (!owner.ready || !opts.expectedAccountKey || !(Number(opts.deckId) > 0)) {
+    if (!opts.expectedAccountKey || !(Number(opts.deckId) > 0)) {
       throw new Error('请先进入游戏主页并选择编队');
     }
     return owner;
@@ -259,10 +267,10 @@
     try {
       const snap = helper && typeof helper.getSnapshot === 'function' ? helper.getSnapshot() : null;
       const p = snap && snap.player;
-      if (!p || typeof p.totalGem !== 'number') return null;
+      if (!p || typeof p.totalGem !== 'number' || !Number.isFinite(p.totalGem)) return null;
       return {
         totalGem: Number(p.totalGem),
-        paidGem: typeof p.paidGem === 'number' ? Number(p.paidGem) : null,
+        paidGem: typeof p.paidGem === 'number' && Number.isFinite(p.paidGem) ? Number(p.paidGem) : null,
       };
     } catch {
       return null;
@@ -426,7 +434,7 @@
     try {
       const b = bridge();
       if (b && typeof b.getOfficialI18nDict === 'function') {
-        const raw = b.getOfficialI18nDict();
+        const raw = b.getOfficialI18nDict(BRIDGE_NONCE);
         if (raw && raw.length > 2) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') {
@@ -444,7 +452,7 @@
     try {
       const b = bridge();
       if (b && typeof b.getStorageJson === 'function') {
-        const parsed = JSON.parse(b.getStorageJson('custom_glossary') || '{}');
+        const parsed = JSON.parse(b.getStorageJson('custom_glossary', BRIDGE_NONCE) || '{}');
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
       }
     } catch {}
@@ -561,11 +569,20 @@
     try {
       const b = bridge();
       if (b && typeof b.getSavedConfig === 'function') {
-        const saved = JSON.parse(b.getSavedConfig() || '{}');
+        const saved = JSON.parse(b.getSavedConfig(BRIDGE_NONCE) || '{}');
         return /^jp_/i.test(String(saved.siteEdition || '')) ? 'jp' : 'tw';
       }
     } catch {}
     return 'tw';
+  }
+
+  function hasStorageBridge() {
+    try {
+      const b = bridge();
+      return Boolean(b && typeof b.saveStorageJson === 'function');
+    } catch {
+      return false;
+    }
   }
 
   function getServerResetDateKey(region = getCurrentRegionGroup(), nowMs = Date.now()) {
@@ -581,7 +598,7 @@
     try {
       const b = bridge();
       if (b && typeof b.getStorageJson === 'function') {
-        const raw = b.getStorageJson(key);
+        const raw = b.getStorageJson(key, BRIDGE_NONCE);
         if (raw) return JSON.parse(raw);
       }
     } catch {}
@@ -591,17 +608,19 @@
   function writeStore(key, data) {
     try {
       const b = bridge();
-      if (b && typeof b.saveStorageJson === 'function') {
-        b.saveStorageJson(key, JSON.stringify(data));
-      }
-    } catch {}
+      if (!b || typeof b.saveStorageJson !== 'function') return false;
+      return b.saveStorageJson(key, JSON.stringify(data), BRIDGE_NONCE) === true;
+    } catch {
+      return false;
+    }
   }
 
   function getCurrentAccountLedgerKey() {
     const helper = getHelper();
+    const ctx = helper ? getAccountContext(helper) : null;
+    if (ctx && ctx.ready && ctx.expectedAccountKey) return ctx.expectedAccountKey;
     const region = getCurrentRegionGroup();
-    const fp = helper ? getAccountContext(helper).expectedAccountKey : '';
-    return fp ? `${region}:${fp}` : `${region}:default`;
+    return `${region}:default`;
   }
 
   function getOrCreateTodayLedgerRow(store, accountKey, region) {
@@ -617,6 +636,46 @@
     return acc.days[dateKey];
   }
 
+  function acquirePendingOpLock(kind, requiresStrictStorage = false) {
+    const region = getCurrentRegionGroup();
+    const acctKey = getCurrentAccountLedgerKey();
+    const dateKey = getServerResetDateKey(region);
+    const store = readStore('daily_ledger', { accounts: {} });
+    getOrCreateTodayLedgerRow(store, acctKey, region);
+    const acc = store.accounts[acctKey];
+    if (!acc.pendingOps || typeof acc.pendingOps !== 'object') acc.pendingOps = {};
+    for (const [k, v] of Object.entries(acc.pendingOps)) {
+      if (!v || (v.date && v.date !== dateKey)) delete acc.pendingOps[k];
+    }
+    if (Object.keys(acc.pendingOps).length > 0) {
+      throw new Error('检测到上次消耗操作回执未确认，已锁定以防超额扣减；请核对游戏内药水/扫荡券后在「工具 -> 清零今日」解锁');
+    }
+    const opId = `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    acc.pendingOps[opId] = { kind, date: dateKey, ts: Date.now() };
+    const saved = writeStore('daily_ledger', store);
+    if (!saved && (hasStorageBridge() || requiresStrictStorage)) {
+      throw new Error('每日配额账本锁定写入失败，已安全中止操作');
+    }
+    return { acctKey, opId };
+  }
+
+  function releasePendingOpLock(lock, keepLocked = false, reason = '') {
+    if (!lock || !lock.opId) return;
+    const store = readStore('daily_ledger', { accounts: {} });
+    const acc = store.accounts && store.accounts[lock.acctKey];
+    if (!acc || !acc.pendingOps || !acc.pendingOps[lock.opId]) return;
+    if (keepLocked) {
+      acc.pendingOps[lock.opId].unconfirmed = true;
+      acc.pendingOps[lock.opId].reason = String(reason || 'unconfirmed');
+    } else {
+      delete acc.pendingOps[lock.opId];
+    }
+    const saved = writeStore('daily_ledger', store);
+    if (!saved && keepLocked && hasStorageBridge()) {
+      addLog('error', '未确认操作锁持久化失败，请务必手动核对药水与扫荡券消耗');
+    }
+  }
+
   function recordDailyUsage(resource, amount) {
     const amt = Math.max(0, Math.floor(Number(amount) || 0));
     if (amt <= 0) return;
@@ -626,7 +685,11 @@
     const store = readStore('daily_ledger', { accounts: {} });
     const row = getOrCreateTodayLedgerRow(store, acctKey, region);
     row[resource] = (Number(row[resource]) || 0) + amt;
-    writeStore('daily_ledger', store);
+    const saved = writeStore('daily_ledger', store);
+    if (!saved && hasStorageBridge()) {
+      running.stopping = true;
+      throw new Error('每日配额账本写入失败，已安全中止后续消耗操作');
+    }
     pushDailyQuota();
   }
 
@@ -649,6 +712,7 @@
   function limitDailyResources(payload, limits, useKey, maxKey) {
     if (!(limits.dailyMaxApPotions > 0 || limits.dailyMaxSkipTickets > 0)) return payload;
     if (!getAccountContext(getHelper()).ready) throw new Error('账号尚未就绪，无法确认今日额度');
+    if (!hasStorageBridge()) throw new Error('本地账本存储不可用，已中止每日限额操作');
     const used = getTodayDailyUsage();
     if (limits.dailyMaxApPotions > 0) {
       const left = Math.max(0, Math.floor(limits.dailyMaxApPotions) - used.apPotions);
@@ -675,13 +739,25 @@
   }
 
   function resetTodayDailyQuota() {
+    if (running.active) {
+      addLog('warn', '自动化任务运行中，禁止清零今日消耗计数');
+      postToast('warn', '任务运行中，请先停止后再清零');
+      return;
+    }
     const region = getCurrentRegionGroup();
     const acctKey = getCurrentAccountLedgerKey();
     const dateKey = getServerResetDateKey(region);
     const store = readStore('daily_ledger', { accounts: {} });
-    if (store.accounts && store.accounts[acctKey] && store.accounts[acctKey].days) {
-      store.accounts[acctKey].days[dateKey] = { date: dateKey, region, apPotions: 0, bpPotions: 0, skipTickets: 0, gold: 0 };
-      writeStore('daily_ledger', store);
+    if (!store.accounts || typeof store.accounts !== 'object') store.accounts = {};
+    const acc = store.accounts[acctKey] || (store.accounts[acctKey] = { days: {} });
+    if (!acc.days || typeof acc.days !== 'object') acc.days = {};
+    acc.days[dateKey] = { date: dateKey, region, apPotions: 0, bpPotions: 0, skipTickets: 0, gold: 0 };
+    acc.pendingOps = {};
+    const saved = writeStore('daily_ledger', store);
+    if (!saved && hasStorageBridge()) {
+      addLog('error', '清零今日消耗限额失败：本地存储写入失败');
+      postToast('error', '清零失败：本地存储写入失败');
+      return;
     }
     pushDailyQuota();
     addLog('info', '已清零当前账号今日消耗限额计数');
@@ -720,18 +796,22 @@
       pushReconnectStatus();
       return false;
     }
+    const b = bridge();
+    if (!b || typeof b.reloadGameForReconnect !== 'function') return false;
+    const ok = b.reloadGameForReconnect(BRIDGE_NONCE);
+    if (ok === false) {
+      autoReconnectEnabled = false;
+      addLog('warn', `原生重连限流已触发（1 小时内已达上限），暂停自动刷新（原因：${reason}）`);
+      pushReconnectStatus();
+      return false;
+    }
     reconnectState.reloads.push(now);
     reconnectState.totalCount += 1;
     reconnectState.lastReason = String(reason || '连接异常');
     reconnectState.lastAt = now;
     addLog('warn', `检测到异常（${reconnectState.lastReason}），触发智能重连（本小时第 ${reconnectState.reloads.length}/5 次）…`);
     pushReconnectStatus();
-    const b = bridge();
-    if (b && typeof b.reloadGameForReconnect === 'function') {
-      b.reloadGameForReconnect();
-      return true;
-    }
-    return false;
+    return true;
   }
 
   // ---- Gacha History Observer & Store ----
@@ -897,7 +977,7 @@
       const b = bridge();
       if (b && typeof b.getViewportMetrics === 'function') {
         try {
-          const m = JSON.parse(b.getViewportMetrics());
+          const m = JSON.parse(b.getViewportMetrics(BRIDGE_NONCE));
           if (m && m.w >= 200 && m.h >= 300) {
             vpW = m.w;
             vpH = m.h;
@@ -1068,15 +1148,14 @@
       }
       if (poll.state === 'settling') {
         settlingSince ??= Date.now();
-        if (exitRoot !== 'RAID') {
-          const step = Number(poll.progress) || 0;
-          if (step > lastSettlementStep) {
-            lastSettlementStep = step;
-            lastSettlementAt = Date.now();
-          }
-          if (Date.now() - lastSettlementAt >= 45000 || Date.now() - settlingSince >= 90000) {
-            return { outcome:'stuck', reason:'结算超时，' + (poll.phase || '未确认战果') + '，请核对原战斗' };
-          }
+        if (!lastSettlementAt) lastSettlementAt = settlingSince;
+        const step = Number(poll.progress) || 0;
+        if (step > lastSettlementStep) {
+          lastSettlementStep = step;
+          lastSettlementAt = Date.now();
+        }
+        if (Date.now() - lastSettlementAt >= 45000 || Date.now() - settlingSince >= 90000) {
+          return { outcome: 'stuck', reason: '结算超时，' + (poll.phase || '未确认战果') + '，请核对原战斗' };
         }
         running.progressText = `${stageName} · 结算退出中…`;
         pushRunning();
@@ -1117,11 +1196,11 @@
     const enabledTasks = (cfg && cfg.tasks) || {};
     const opts = (cfg && cfg.options) || {};
     const taskKeys = DAILY_SEQUENCE.filter((k) =>
-      DEFAULT_OFF_TASKS.has(k) ? enabledTasks[k] === true : enabledTasks[k] !== false
+      k !== 'equipSale' && (DEFAULT_OFF_TASKS.has(k) ? enabledTasks[k] === true : enabledTasks[k] !== false)
     );
 
     if (taskKeys.length === 0) {
-      addLog('warn', '请至少勾选一项日常任务');
+      addLog('warn', '请至少勾选一项日常任务（狗粮清理请使用单项 ▶ 并先预览）');
       return;
     }
 
@@ -1135,22 +1214,37 @@
     for (const k of taskKeys) running.taskStatuses[k] = 'pending';
     pushRunning();
 
+    let opLock = null;
+    let keepPendingLock = false;
+    let lockReason = '';
+
     try {
       addLog('info', '正在检查游戏主场景状态…');
-      const enterRes = await helper.ensureInGame();
+      const enterRes = await helper.ensureInGame({ requireInGame: true });
       if (enterRes && enterRes.entered) {
         addLog('success', '已自动从标题画面进入游戏主页');
       }
 
+      const acct = assertExpectedAccount(helper, opts.expectedAccountKey, '一键日常');
+      const pinnedAccountKey = String(opts.expectedAccountKey || '').trim() || acct.expectedAccountKey;
+      const hasQuotaCap = (Number(opts.dailyMaxApPotions) || 0) > 0 || (Number(opts.dailyMaxSkipTickets) || 0) > 0;
+      opLock = acquirePendingOpLock('daily', hasQuotaCap);
+
+      let remainingRunApPotions = opts.dailyUseApPotion
+        ? Math.max(0, Math.min(999, opts.maxApPotions !== undefined ? Number(opts.maxApPotions) || 0 : 5))
+        : 0;
+
       let doneCount = 0;
       let skippedCount = 0;
       let failedCount = 0;
+      let consecutiveFailures = 0;
 
       for (const key of taskKeys) {
         if (running.stopping) {
           addLog('warn', '已按请求停止后续日常任务');
           break;
         }
+        assertExpectedAccount(helper, pinnedAccountKey, `日常·${TASK_META[key] || key}`);
         const title = TASK_META[key] || key;
         running.currentTask = key;
         running.progressText = `正在执行：${title}`;
@@ -1160,37 +1254,73 @@
 
         try {
           const gemBefore = captureGemSnapshot(helper);
-          const payload = limitDailyResources(buildDailyTaskPayload(opts), opts, 'dailyUseApPotion', 'maxApPotions');
+          const taskOpts = {
+            ...opts,
+            dailyUseApPotion: Boolean(opts.dailyUseApPotion) && remainingRunApPotions > 0,
+            maxApPotions: remainingRunApPotions,
+          };
+          const payload = limitDailyResources(
+            buildDailyTaskPayload(taskOpts, pinnedAccountKey),
+            opts,
+            'dailyUseApPotion',
+            'maxApPotions'
+          );
           const result = await helper.runTask(key, payload);
+          const usedAp = Math.max(0, Number(result && result.apPotionsUsed) || 0);
+          remainingRunApPotions = Math.max(0, remainingRunApPotions - usedAp);
           recordTaskUsage(result);
           if (checkGemCircuitBreaker(helper, gemBefore, `日常·${title}`)) {
             failedCount++;
             running.taskStatuses[key] = 'failed';
             break;
           }
-          if (result && result.status === 'done') {
+          if (result && (result.status === 'unconfirmed' || result.submittedUnknown === true)) {
+            failedCount++;
+            consecutiveFailures++;
+            running.taskStatuses[key] = 'failed';
+            keepPendingLock = true;
+            lockReason = result.summary || `${title}回执未确认`;
+            const warnMsg = `${title}：${result.summary || '操作回执未确认，已安全中止后续日常任务'}`;
+            addLog('warn', warnMsg);
+            postToast('warn', warnMsg);
+            running.stopping = true;
+            break;
+          } else if (result && result.status === 'done') {
             doneCount++;
+            consecutiveFailures = 0;
             running.taskStatuses[key] = 'done';
             addLog('success', `${title}：${result.summary}`);
             if (result.details) addLog('info', `└ 明细：${result.details}`);
-          } else if (result && (result.status === 'unconfirmed' || result.status === 'stopped')) {
-            if (result.status === 'unconfirmed') {
-              failedCount++;
-              running.taskStatuses[key] = 'failed';
-            } else {
-              skippedCount++;
-              running.taskStatuses[key] = 'skipped';
-            }
-            addLog('warn', `${title}：${result.summary || '已停止或回执未确认'}`);
+          } else if (result && result.status === 'stopped') {
+            skippedCount++;
+            running.taskStatuses[key] = 'skipped';
+            addLog('warn', `${title}：${result.summary || '已停止'}`);
+            running.stopping = true;
+            break;
           } else {
             skippedCount++;
+            consecutiveFailures = 0;
             running.taskStatuses[key] = 'skipped';
             addLog('skip', `${title}：${(result && result.summary) || '无需执行'}`);
           }
         } catch (err) {
           failedCount++;
+          consecutiveFailures++;
           running.taskStatuses[key] = 'failed';
-          addLog('error', `${title}失败：${err && err.message ? err.message : err}`);
+          const errMsg = err && err.message ? err.message : String(err);
+          addLog('error', `${title}失败：${errMsg}`);
+          if (/账号身份|fatal|title|disconnected|unconfirmed|timeout|超时|断线|熔断|未就绪|锁定|写入失败/i.test(errMsg)) {
+            postToast('error', `${title}异常中止：${errMsg}`);
+            running.stopping = true;
+            break;
+          }
+          if (consecutiveFailures >= 3) {
+            const abortMsg = `日常连续失败已达 ${consecutiveFailures} 项，已自动中止后续任务`;
+            addLog('error', abortMsg);
+            postToast('error', abortMsg);
+            running.stopping = true;
+            break;
+          }
         }
 
         pushSnapshot();
@@ -1212,6 +1342,7 @@
     } catch (err) {
       addLog('error', err && err.message ? err.message : String(err));
     } finally {
+      releasePendingOpLock(opLock, keepPendingLock, lockReason);
       running.active = false;
       running.stopping = false;
       running.mode = null;
@@ -1248,25 +1379,46 @@
     running.taskStatuses = { [taskKey]: 'running' };
     pushRunning();
 
+    let opLock = null;
+    let keepPendingLock = false;
+    let lockReason = '';
+
     try {
-      await helper.ensureInGame();
+      await helper.ensureInGame({ requireInGame: true });
+      const requestedAccountKey = String(opts.expectedAccountKey || '').trim();
+      const acct = assertExpectedAccount(helper, requestedAccountKey, `单项日常·${title}`);
+      const boundAccountKey = requestedAccountKey || acct.expectedAccountKey;
+      if (taskKey === 'equipSale') {
+        if (!requestedAccountKey || !Array.isArray(opts.expectedCds) || opts.requireExpectedCds !== true) {
+          throw new Error('狗粮武器清理缺少预览清单（expectedCds）或账号确认，请先点击「预览狗粮」后再确认清理');
+        }
+      }
+      const hasQuotaCap = (Number(opts.dailyMaxApPotions) || 0) > 0 || (Number(opts.dailyMaxSkipTickets) || 0) > 0;
+      opLock = acquirePendingOpLock(`daily:${taskKey}`, hasQuotaCap);
       const gemBefore = captureGemSnapshot(helper);
       addLog('info', `单项执行：${title}…`);
-      const payload = limitDailyResources(buildDailyTaskPayload(opts), opts, 'dailyUseApPotion', 'maxApPotions');
+      const payload = limitDailyResources(buildDailyTaskPayload(opts, boundAccountKey), opts, 'dailyUseApPotion', 'maxApPotions');
       const result = await helper.runTask(taskKey, payload);
       recordTaskUsage(result);
       if (checkGemCircuitBreaker(helper, gemBefore, `单项日常·${title}`)) {
         running.taskStatuses[taskKey] = 'failed';
         return;
       }
-      if (result && result.status === 'done') {
+      if (result && (result.status === 'unconfirmed' || result.submittedUnknown === true)) {
+        keepPendingLock = true;
+        lockReason = result.summary || `${title}回执未确认`;
+        running.taskStatuses[taskKey] = 'failed';
+        const msg = `${title}：${result.summary || '回执未确认'}`;
+        addLog('warn', msg);
+        postToast('warn', msg);
+      } else if (result && result.status === 'done') {
         running.taskStatuses[taskKey] = 'done';
         addLog('success', `${title}：${result.summary}`);
         if (result.details) addLog('info', `└ 明细：${result.details}`);
         postToast('success', `${title}：${result.summary}`);
-      } else if (result && (result.status === 'unconfirmed' || result.status === 'stopped')) {
-        running.taskStatuses[taskKey] = result.status === 'unconfirmed' ? 'failed' : 'skipped';
-        const msg = `${title}：${result.summary || '已停止或回执未确认'}`;
+      } else if (result && result.status === 'stopped') {
+        running.taskStatuses[taskKey] = 'skipped';
+        const msg = `${title}：${result.summary || '已停止'}`;
         addLog('warn', msg);
         postToast('warn', msg);
       } else {
@@ -1281,6 +1433,7 @@
       addLog('error', msg);
       postToast('error', msg);
     } finally {
+      releasePendingOpLock(opLock, keepPendingLock, lockReason);
       running.active = false;
       running.stopping = false;
       running.mode = null;
@@ -1367,13 +1520,16 @@
     const budgetState = { bpPotionsUsed: 0, apPotionsUsed: 0 };
     const startedAt = Date.now();
     let battlesDone = 0;
+    let battlesAttempted = 0;
     let resultsClaimed = 0;
     let mvpCount = 0;
     let semiMvpCount = 0;
     let consecutiveLosses = 0;
     let emptyWaitStreak = 0;
+    let retryClaimStreak = 0;
     let loggedFallbackTip = false;
-    let lastBattleCategory = opts.raidCategory;
+    let lockedRaidCategory = opts.raidCategory === 'event' || opts.raidCategory === 'regular' ? opts.raidCategory : null;
+    let lastBattleCategory = lockedRaidCategory || opts.raidCategory;
 
     const pushRaidReport = () => {
       postEvent('raidReport', {
@@ -1387,45 +1543,72 @@
       });
     };
 
+    let opLock = null;
+    let keepPendingLock = false;
+    let lockReason = '';
+
     try {
-      const enterRes = await helper.ensureInGame();
+      const enterRes = await helper.ensureInGame({ requireInGame: true });
       if (enterRes && enterRes.entered) {
         addLog('success', '已自动从标题画面进入游戏主页');
       }
 
-      const raidAccount = getAccountContext(helper).expectedAccountKey;
-      if ((rawOpts.dailyMaxApPotions > 0 || rawOpts.dailyMaxBpPotions > 0) && !raidAccount) {
-        throw new Error('账号尚未就绪，无法确认今日药水额度');
+      const raidAcct = assertExpectedAccount(helper, rawOpts.expectedAccountKey, 'RAID 挂机');
+      const raidAccount = String(rawOpts.expectedAccountKey || '').trim() || raidAcct.expectedAccountKey;
+      if (!raidAccount) {
+        throw new Error('账号尚未就绪，无法启动 RAID 挂机');
       }
-      const todayUsage = getTodayDailyUsage();
       const dailyApCap = Math.max(0, Number(rawOpts.dailyMaxApPotions) || 0);
       const dailyBpCap = Math.max(0, Number(rawOpts.dailyMaxBpPotions) || 0);
-      if (dailyApCap > 0) {
-        const remAp = Math.max(0, dailyApCap - todayUsage.apPotions);
-        if (remAp <= 0) {
-          opts.raidUseApPotion = false;
-          opts.raidMaxApPotions = 0;
-          addLog('warn', `今日 AP 药水已达每日限额（${todayUsage.apPotions}/${dailyApCap}），已自动禁用 AP 补药`);
-        } else {
-          opts.raidMaxApPotions = opts.raidMaxApPotions > 0 ? Math.min(opts.raidMaxApPotions, remAp) : remAp;
-        }
+      if ((dailyApCap > 0 || dailyBpCap > 0) && !hasStorageBridge()) {
+        throw new Error('本地账本存储不可用，无法确认今日药水额度');
       }
-      if (dailyBpCap > 0) {
-        const remBp = Math.max(0, dailyBpCap - todayUsage.bpPotions);
-        if (remBp <= 0) {
-          opts.raidUseBpPotion = false;
-          opts.raidMaxBpPotions = 0;
-          addLog('warn', `今日 BP 药水已达每日限额（${todayUsage.bpPotions}/${dailyBpCap}），已自动禁用 BP 补药`);
-        } else {
-          opts.raidMaxBpPotions = opts.raidMaxBpPotions > 0 ? Math.min(opts.raidMaxBpPotions, remBp) : remBp;
+      opLock = acquirePendingOpLock('raid', dailyApCap > 0 || dailyBpCap > 0);
+
+      const perRunUseAp = rawOpts.raidUseApPotion !== false;
+      const perRunUseBp = rawOpts.raidUseBpPotion !== false;
+      const perRunApCap = perRunUseAp ? opts.raidMaxApPotions : 0;
+      const perRunBpCap = perRunUseBp ? opts.raidMaxBpPotions : 0;
+
+      const refreshRaidPotionCaps = () => {
+        const usage = getTodayDailyUsage();
+        const remRunAp = Math.max(0, perRunApCap - budgetState.apPotionsUsed);
+        const remRunBp = Math.max(0, perRunBpCap - budgetState.bpPotionsUsed);
+        let effAp = remRunAp;
+        let useAp = perRunUseAp && remRunAp > 0;
+        if (dailyApCap > 0) {
+          const remDailyAp = Math.max(0, dailyApCap - usage.apPotions);
+          effAp = Math.min(effAp, remDailyAp);
+          if (remDailyAp <= 0) useAp = false;
         }
+        opts.raidUseApPotion = useAp;
+        opts.raidMaxApPotions = effAp;
+
+        let effBp = remRunBp;
+        let useBp = perRunUseBp && remRunBp > 0;
+        if (dailyBpCap > 0) {
+          const remDailyBp = Math.max(0, dailyBpCap - usage.bpPotions);
+          effBp = Math.min(effBp, remDailyBp);
+          if (remDailyBp <= 0) useBp = false;
+        }
+        opts.raidUseBpPotion = useBp;
+        opts.raidMaxBpPotions = effBp;
+        return usage;
+      };
+
+      const initUsage = refreshRaidPotionCaps();
+      if (dailyApCap > 0 && !opts.raidUseApPotion) {
+        addLog('warn', `今日 AP 药水已达每日限额（${initUsage.apPotions}/${dailyApCap}），已自动禁用 AP 补药`);
+      }
+      if (dailyBpCap > 0 && !opts.raidUseBpPotion) {
+        addLog('warn', `今日 BP 药水已达每日限额（${initUsage.bpPotions}/${dailyBpCap}），已自动禁用 BP 补药`);
       }
 
       addLog('info', `开始 ${catLabel} 挂机（模式：${modeLabel}，上限 ${maxBattles} 场）…`);
       pushRaidReport();
       let gemSnap = captureGemSnapshot(helper);
 
-      while (battlesDone < maxBattles) {
+      while (battlesDone < maxBattles && battlesAttempted < maxBattles) {
         if (running.stopping) {
           addLog('warn', `已按请求停止 RAID 挂机（已参战 ${battlesDone} 场，领取结算 ${resultsClaimed} 场）`);
           break;
@@ -1443,8 +1626,25 @@
         pushRunning();
 
         assertExpectedAccount(helper, raidAccount, 'RAID 挂机');
-        const step = await helper.raidNextStep(opts, budgetState);
+        refreshRaidPotionCaps();
+        if (lockedRaidCategory) opts.raidCategory = lockedRaidCategory;
+
+        const step = await helper.raidNextStep({ ...opts, expectedAccountKey: raidAccount }, budgetState);
         if (!step) break;
+
+        if (!lockedRaidCategory) {
+          if (step.resolvedCategory === 'event' || step.resolvedCategory === 'regular') {
+            lockedRaidCategory = step.resolvedCategory;
+          } else if (step.raidCategory === 'event' || step.raidCategory === 'regular') {
+            lockedRaidCategory = step.raidCategory;
+          } else if ((step.action === 'battle_started' || step.action === 'claimed_results') && typeof step.isEventRaid === 'boolean') {
+            lockedRaidCategory = step.isEventRaid ? 'event' : 'regular';
+          }
+          if (lockedRaidCategory) {
+            opts.raidCategory = lockedRaidCategory;
+            lastBattleCategory = lockedRaidCategory;
+          }
+        }
 
         // Always account for any potions consumed during this step (even if join/host failed)
         if ((step.bpPotionsUsed || 0) > 0 || (step.apPotionsUsed || 0) > 0) {
@@ -1457,9 +1657,29 @@
           }
         }
 
+        if (checkGemCircuitBreaker(helper, gemSnap, `RAID 步骤（${step.action || 'step'}）`)) {
+          running.stopping = true;
+          return;
+        }
+        gemSnap = captureGemSnapshot(helper) || gemSnap;
+
         if (step.fallbackTip && !loggedFallbackTip) {
           loggedFallbackTip = true;
           addLog('info', step.fallbackTip);
+        }
+
+        if (step.action === 'unconfirmed' || step.submittedUnknown === true) {
+          keepPendingLock = true;
+          lockReason = step.summary || 'RAID 步骤回执未确认';
+          const warnMsg = step.summary || 'RAID 操作回执未确认，已安全中止挂机，请在游戏内核对';
+          addLog('warn', warnMsg);
+          postToast('warn', warnMsg);
+          running.stopping = true;
+          return;
+        }
+
+        if (step.action !== 'retry_claim') {
+          retryClaimStreak = 0;
         }
 
         if (step.action === 'stopped') {
@@ -1494,6 +1714,14 @@
         }
 
         if (step.action === 'retry_claim') {
+          retryClaimStreak++;
+          if (retryClaimStreak > 4) {
+            const msg = 'RAID 领取结算连续重试超过 4 次，已安全中止';
+            addLog('warn', msg);
+            postToast('warn', msg);
+            running.stopping = true;
+            return;
+          }
           await interruptibleSleep(350);
           continue;
         }
@@ -1511,7 +1739,11 @@
 
         if (step.action === 'battle_started') {
           emptyWaitStreak = 0;
-          lastBattleCategory = step.isEventRaid ? 'event' : 'regular';
+          if (!lockedRaidCategory && typeof step.isEventRaid === 'boolean') {
+            lockedRaidCategory = step.isEventRaid ? 'event' : 'regular';
+            opts.raidCategory = lockedRaidCategory;
+          }
+          lastBattleCategory = lockedRaidCategory || (step.isEventRaid ? 'event' : 'regular');
 
           if (step.lateAccepted || running.stopping) {
             addLog('warn', step.summary || `已按请求停止 RAID 挂机（场次「${step.stageName || '当前战斗'}」已开战，请在游戏内接管或结算）`);
@@ -1520,7 +1752,7 @@
 
           addLog(
             'info',
-            `[${battlesDone + 1}/${maxBattles}] 进入「${step.stageName}」${step.deckNote ? `（${step.deckNote}）` : ''}`
+            `[${battlesAttempted + 1}/${maxBattles}] 进入「${step.stageName}」${step.deckNote ? `（${step.deckNote}）` : ''}`
           );
 
           const battleOutcome = await waitForActiveBattle(step.stageName, 'RAID', {
@@ -1530,39 +1762,68 @@
             raidSwitchTurn: opts.raidSwitchTurn,
           });
 
-          if (battleOutcome.outcome === 'fatal_title') {
-            addLog('error', `RAID 异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
-            postToast('error', battleOutcome.reason || '游戏已返回标题画面，已安全停止');
-            break;
-          }
-
-          if (battleOutcome.outcome === 'stopped') {
-            addLog('warn', `已按请求停止 RAID 挂机（当前场次「${step.stageName}」将继续在游戏内自动运行）`);
-            break;
-          }
-
-          battlesDone++;
           pushSnapshot();
-          if (checkGemCircuitBreaker(helper, gemSnap, `RAID「${step.stageName}」`)) break;
+          if (checkGemCircuitBreaker(helper, gemSnap, `RAID「${step.stageName}」`)) {
+            running.stopping = true;
+            return;
+          }
           gemSnap = captureGemSnapshot(helper) || gemSnap;
 
-          if (battleOutcome.outcome === 'suspended_wipe') {
+          const outcome = battleOutcome && battleOutcome.outcome;
+          if (
+            outcome === 'fatal_title' ||
+            outcome === 'stopped' ||
+            outcome === 'stuck' ||
+            outcome === 'unconfirmed_result' ||
+            outcome === 'not_in_battle'
+          ) {
+            if (outcome === 'fatal_title') {
+              const reason = battleOutcome.reason || '游戏已返回标题画面';
+              addLog('error', `RAID 异常中止：${reason}`);
+              postToast('error', reason);
+            } else if (outcome === 'stuck') {
+              const reason = battleOutcome.reason || `「${step.stageName}」战斗加载或结算卡死，已安全停止`;
+              addLog('error', `RAID 异常中止：${reason}`);
+              postToast('error', reason);
+            } else if (outcome === 'unconfirmed_result') {
+              keepPendingLock = true;
+              lockReason = battleOutcome.reason || `「${step.stageName}」结算状态未确认`;
+              const reason = battleOutcome.reason || `「${step.stageName}」战斗结算状态无法确认，已安全停止`;
+              addLog('warn', reason);
+              postToast('warn', reason);
+            } else if (outcome === 'not_in_battle') {
+              addLog('warn', `「${step.stageName}」战斗状态异常退出（可能断线或已结束），已安全停止`);
+            } else {
+              addLog('warn', `已按请求停止 RAID 挂机（当前场次「${step.stageName}」将继续在游戏内自动运行）`);
+            }
+            running.stopping = true;
+            return;
+          }
+
+          if (outcome === 'win' || outcome === 'ended') {
+            battlesDone++;
+            battlesAttempted++;
+            consecutiveLosses = 0;
+            addLog('success', `讨伐完成：「${step.stageName}」（${battlesDone}/${maxBattles}）`);
+          } else if (outcome === 'suspended_wipe') {
+            battlesAttempted++;
             consecutiveLosses++;
             addLog('warn', `「${step.stageName}」队伍全灭，已自动求援并切下一车`);
-          } else if (battleOutcome.outcome === 'suspended_turn') {
+          } else if (outcome === 'suspended_turn') {
+            battlesAttempted++;
             consecutiveLosses = 0;
             addLog(
               'success',
               `「${step.stageName}」已打满 ${opts.raidSwitchTurn} 回合（伤害 ${(battleOutcome.damage || 0).toLocaleString()}），切下一车`
             );
-          } else if (battleOutcome.outcome === 'lose') {
+          } else if (outcome === 'lose') {
+            battlesAttempted++;
             consecutiveLosses++;
             addLog('warn', `「${step.stageName}」讨伐超时或失败`);
-          } else if (battleOutcome.outcome === 'not_in_battle') {
-            addLog('warn', `「${step.stageName}」战斗状态异常退出（可能断线或已结束）`);
           } else {
-            consecutiveLosses = 0;
-            addLog('success', `讨伐完成：「${step.stageName}」（${battlesDone}/${maxBattles}）`);
+            addLog('warn', `「${step.stageName}」返回未知战斗结果（${outcome || 'empty'}），已安全中止`);
+            running.stopping = true;
+            return;
           }
           pushRaidReport();
 
@@ -1574,9 +1835,12 @@
         break;
       }
 
-      if (!running.stopping && battlesDone > 0 && typeof helper.claimRaidResultsOnly === 'function') {
+      if (!running.stopping && battlesAttempted > 0 && typeof helper.claimRaidResultsOnly === 'function') {
         try {
-          const finalSweep = await helper.claimRaidResultsOnly({ raidCategory: lastBattleCategory });
+          const finalSweep = await helper.claimRaidResultsOnly({
+            raidCategory: lastBattleCategory,
+            expectedAccountKey: raidAccount,
+          });
           if (finalSweep && finalSweep.action === 'claimed_results') {
             resultsClaimed += finalSweep.claimedCount || 0;
             mvpCount += finalSweep.mvpCount || 0;
@@ -1594,6 +1858,7 @@
     } catch (err) {
       addLog('error', `RAID 挂机异常中止：${err && err.message ? err.message : err}`);
     } finally {
+      releasePendingOpLock(opLock, keepPendingLock, lockReason);
       running.active = false;
       running.stopping = false;
       running.mode = null;
@@ -1670,15 +1935,28 @@
     let storiesRead = 0;
     let storyGems = 0;
 
+    let opLock = null;
+    let keepPendingLock = false;
+    let lockReason = '';
+
     try {
-      const enterRes = await helper.ensureInGame();
+      const enterRes = await helper.ensureInGame({ requireInGame: true });
       if (enterRes && enterRes.entered) {
         addLog('success', '已自动从标题画面进入游戏主页');
       }
-      limitDailyResources(opts, rawOpts, 'pushUseApPotion', 'pushMaxApPotions');
-      const initialAcct = getAccountContext(helper);
+      const initialAcct = assertExpectedAccount(helper, rawOpts.expectedAccountKey, '自动推图/连刷');
       const boundAccountKey = String(rawOpts.expectedAccountKey || '').trim() || initialAcct.expectedAccountKey;
-      assertExpectedAccount(helper, boundAccountKey, '自动推图/连刷');
+      const hasQuotaCap = (Number(rawOpts.dailyMaxApPotions) || 0) > 0;
+      opLock = acquirePendingOpLock('push', hasQuotaCap);
+      const perRunUseAp = rawOpts.pushUseApPotion !== false;
+      const perRunApCap = perRunUseAp ? opts.pushMaxApPotions : 0;
+      const refreshPushApCap = () => {
+        const remRunAp = Math.max(0, perRunApCap - budgetState.apPotionsUsed);
+        opts.pushUseApPotion = perRunUseAp && remRunAp > 0;
+        opts.pushMaxApPotions = remRunAp;
+        limitDailyResources(opts, rawOpts, 'pushUseApPotion', 'pushMaxApPotions');
+      };
+      refreshPushApCap();
 
       addLog('info', `开始自动推图：${modeLabel}（最多 ${maxStages} 战，自动跳过关联剧情）…`);
       let gemSnap = captureGemSnapshot(helper);
@@ -1689,11 +1967,12 @@
           break;
         }
         assertExpectedAccount(helper, boundAccountKey, '自动推图/连刷');
+        refreshPushApCap();
 
         running.progressText = `检索下一处未通关节点 (${stagesCleared}/${maxStages})…`;
         pushRunning();
 
-        const step = await helper.pushNextQuestStep(opts, budgetState);
+        const step = await helper.pushNextQuestStep({ ...opts, expectedAccountKey: boundAccountKey }, budgetState);
         if (!step) throw new Error('未收到推图状态，请核对当前账号画面');
         if (step.action === 'complete') {
           completed = true;
@@ -1705,6 +1984,11 @@
           recordDailyUsage('apPotions', step.apPotionsUsed);
           addLog('info', `自动补充体力：${(step.potionItems || []).join('、')}`);
         }
+        if (checkGemCircuitBreaker(helper, gemSnap, `推图步骤（${step.action || 'step'}）`)) {
+          running.stopping = true;
+          break;
+        }
+        gemSnap = captureGemSnapshot(helper) || gemSnap;
         if (step.action === 'stopped') {
           addLog('warn', step.summary || `已按请求停止推图（已通关 ${stagesCleared} 关，读完 ${storiesRead} 篇剧情）`);
           break;
@@ -1715,11 +1999,14 @@
           postToast('error', reason);
           break;
         }
-        if (step.action === 'unconfirmed') {
+        if (step.action === 'unconfirmed' || step.submittedUnknown === true) {
+          keepPendingLock = true;
+          lockReason = step.summary || '推图补药或操作回执未确认';
           const reason = step.summary || '补药或操作回执未确认，已安全停止推图，请在游戏内核对';
           addLog('warn', reason);
           postToast('warn', reason);
-          return;
+          running.stopping = true;
+          return false;
         }
         if (step.action === 'blocked') {
           addLog('warn', step.summary || '推图条件不足，已停止');
@@ -1734,6 +2021,11 @@
           const gemStr = step.gemsEarned ? `（+${step.gemsEarned} 神绊石）` : '';
           addLog('success', `自动完成剧情：「${step.title}」${gemStr}`);
           pushSnapshot();
+          if (checkGemCircuitBreaker(helper, gemSnap, `推图剧情「${step.title || ''}」`)) {
+            running.stopping = true;
+            break;
+          }
+          gemSnap = captureGemSnapshot(helper) || gemSnap;
           await humanizedSleep(650, 1350);
           continue;
         }
@@ -1758,19 +2050,21 @@
           if (battleOutcome.outcome === 'fatal_title') {
             addLog('error', `自动推图异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
             postToast('error', battleOutcome.reason || '游戏已返回标题画面，已安全停止');
-            return;
+            return false;
           }
           if (battleOutcome.outcome === 'unconfirmed_result') {
+            keepPendingLock = true;
+            lockReason = battleOutcome.reason || `关卡「${step.stageName}」结算状态异常`;
             const msg = battleOutcome.reason || `关卡「${step.stageName}」结算状态异常，未计入通关，已安全停止`;
             addLog('warn', msg);
             postToast('warn', msg);
-            return;
+            return false;
           }
           if (battleOutcome.outcome === 'stuck') {
             const msg = battleOutcome.reason || `关卡「${step.stageName}」加载卡死，已安全停止`;
             addLog('error', msg);
             postToast('error', msg);
-            return;
+            return false;
           }
           if (battleOutcome.outcome === 'stopped') {
             addLog('warn', `已按请求停止自动推图（当前关卡「${step.stageName}」已停止监控）`);
@@ -1782,12 +2076,12 @@
           }
           if (battleOutcome.outcome === 'not_in_battle') {
             addLog('warn', `关卡「${step.stageName}」战斗异常退出（可能断线或弹窗中断），已安全停止且未计入通关`);
-            return;
+            return false;
           }
           if (battleOutcome.outcome !== 'win' || (isRepeatMode && step.isEvent && battleOutcome.stageId == null) ||
               (battleOutcome.stageId != null && String(battleOutcome.stageId) !== String(step.stageId))) {
             addLog('warn', '未确认目标关卡胜利，已停止连战，请核对原战斗');
-            return;
+            return false;
           }
           if (!isRepeatMode && step.stageId != null && !budgetState.cleared.includes(step.stageId)) {
             budgetState.cleared.push(step.stageId);
@@ -1810,6 +2104,7 @@
     } catch (err) {
       addLog('error', `自动推图异常中止：${err && err.message ? err.message : err}`);
     } finally {
+      releasePendingOpLock(opLock, keepPendingLock, lockReason);
       running.active = false;
       running.stopping = false;
       running.mode = null;
@@ -1852,10 +2147,13 @@
     let totalGems = 0;
 
     try {
-      const enterRes = await helper.ensureInGame();
+      const enterRes = await helper.ensureInGame({ requireInGame: true });
       if (enterRes && enterRes.entered) {
         addLog('success', '已自动从标题画面进入游戏主页');
       }
+      const acct = assertExpectedAccount(helper, rawOpts.expectedAccountKey, '剧情挖矿');
+      const boundAccountKey = String(rawOpts.expectedAccountKey || '').trim() || acct.expectedAccountKey;
+      let gemSnap = captureGemSnapshot(helper);
 
       const scan = await helper.scanUnreadStories({ categories, sync: true });
       const totalAvail = (scan && scan.total) || 0;
@@ -1879,16 +2177,40 @@
           addLog('warn', `已按请求停止挖矿（已读 ${mined} 篇，累计 +${totalGems} 神绊石）`);
           break;
         }
+        assertExpectedAccount(helper, boundAccountKey, '剧情挖矿');
         running.progressText = `正在挖未读剧情 (${mined + 1}/${target})…`;
         pushRunning();
 
-        const step = await helper.mineNextStory({ categories, syncFirst: false, excludeStoryIds: attemptedStoryIds });
-        if (!step || step.done === true) {
+        const step = await helper.mineNextStory({
+          categories,
+          syncFirst: false,
+          excludeStoryIds: attemptedStoryIds,
+          expectedAccountKey: boundAccountKey,
+        });
+        if (checkGemCircuitBreaker(helper, gemSnap, '剧情挖矿')) {
+          break;
+        }
+        gemSnap = captureGemSnapshot(helper) || gemSnap;
+        if (!step) {
+          addLog('warn', '剧情挖矿未收到有效步骤响应，已安全停止');
+          break;
+        }
+        if (step.stopped || step.action === 'stopped') {
+          addLog('warn', step.summary || `已安全停止剧情挖矿（已读 ${mined} 篇，累计 +${totalGems} 神绊石）`);
+          break;
+        }
+        if (step.status === 'unconfirmed' || step.action === 'unconfirmed') {
+          addLog('warn', step.summary || '剧情挖矿步骤回执未确认，已安全停止');
+          postToast('warn', step.summary || '剧情挖矿回执未确认');
+          break;
+        }
+        if (step.done === true) {
           addLog('success', '所有可挖未读剧情已全部读完！');
           break;
         }
-        if (step.storyId !== undefined && step.storyId !== null) {
-          attemptedStoryIds.push(String(step.storyId));
+        const numStoryId = Number(step.storyId);
+        if (Number.isFinite(numStoryId) && numStoryId > 0 && !attemptedStoryIds.includes(numStoryId)) {
+          attemptedStoryIds.push(numStoryId);
         }
         mined++;
         totalGems += step.gemsEarned || 0;
@@ -1985,11 +2307,18 @@
     running.taskStatuses = {};
     pushRunning();
 
+    let opLock = null;
+    let keepPendingLock = false;
+    let lockReason = '';
+
     try {
       const expectedAccountKey = String(p.expectedAccountKey || '').trim();
-      assertExpectedAccount(helper, expectedAccountKey, '武器碎片扫荡');
-      await helper.ensureInGame();
-      assertExpectedAccount(helper, expectedAccountKey, '武器碎片扫荡');
+      const acct = assertExpectedAccount(helper, expectedAccountKey, '武器碎片扫荡');
+      await helper.ensureInGame({ requireInGame: true });
+      assertExpectedAccount(helper, expectedAccountKey || acct.expectedAccountKey, '武器碎片扫荡');
+      const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
+      const hasQuotaCap = (Number(p.dailyMaxApPotions) || 0) > 0 || (Number(p.dailyMaxSkipTickets) || 0) > 0;
+      opLock = acquirePendingOpLock('weaponQuest', hasQuotaCap);
       const gemSnap = captureGemSnapshot(helper);
       const res = await helper.runWeaponQuestFarm(limitDailyResources({
         targets,
@@ -2000,10 +2329,15 @@
         useApPotion: Boolean(p.useApPotion),
         maxApPotions: Math.max(1, Math.min(999, Number(p.maxApPotions) || 5)),
         deckId: Number(p.deckId) || 0,
+        expectedAccountKey: boundAccountKey,
       }, p, 'useApPotion', 'maxApPotions'));
       recordTaskUsage(res);
       if (checkGemCircuitBreaker(helper, gemSnap, '武器碎片扫荡')) {
         return;
+      }
+      if (res && (res.status === 'unconfirmed' || res.submittedUnknown === true)) {
+        keepPendingLock = true;
+        lockReason = res.summary || '武器碎片扫荡回执未确认';
       }
       if (res && res.status === 'done') {
         addLog('success', `武器碎片扫荡：${res.summary}`);
@@ -2027,6 +2361,7 @@
       addLog('error', msg);
       postToast('error', msg);
     } finally {
+      releasePendingOpLock(opLock, keepPendingLock, lockReason);
       running.active = false;
       running.stopping = false;
       running.mode = null;
@@ -2034,6 +2369,21 @@
       running.progressText = '';
       pushSnapshot();
       pushRunning();
+    }
+  }
+
+  async function readScoreAttackTodayUsed(helper, eventId) {
+    if (!helper || typeof helper.getScoreAttackOverview !== 'function') return null;
+    try {
+      const ov = await Promise.resolve(helper.getScoreAttackOverview());
+      const ev = ov && Array.isArray(ov.events)
+        ? ov.events.find((e) => Number(e.eventId) === Number(eventId))
+        : null;
+      return ev && typeof ev.todayUsedTotal === 'number' && Number.isFinite(ev.todayUsedTotal)
+        ? ev.todayUsedTotal
+        : null;
+    } catch {
+      return null;
     }
   }
 
@@ -2068,7 +2418,10 @@
 
     let doneCount = 0;
     try {
-      await helper.ensureInGame();
+      await helper.ensureInGame({ requireInGame: true });
+      const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+      const acct = assertExpectedAccount(helper, expectedAccountKey, '武斗会挑战');
+      const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
       let gemSnap = captureGemSnapshot(helper);
       addLog('info', `开始武斗会自动挑战（上限 ${maxBattles} 场）…`);
       for (let i = 0; i < maxBattles; i++) {
@@ -2076,24 +2429,41 @@
           addLog('warn', `已按请求停止武斗会挑战（已完成 ${doneCount} 场）`);
           break;
         }
+        assertExpectedAccount(helper, boundAccountKey, '武斗会挑战');
         running.progressText = `武斗会出击中 (${i + 1}/${maxBattles})…`;
         pushRunning();
+        const beforeUsed = await readScoreAttackTodayUsed(helper, eventId);
         const step = await helper.scoreAttackNextStep({
           eventId,
           stageId,
           deckStrategy: p.deckStrategy || 'last',
           deckId: Number(p.deckId) || 0,
+          expectedAccountKey: boundAccountKey,
         });
+        if (checkGemCircuitBreaker(helper, gemSnap, '武斗会出击步骤')) {
+          running.stopping = true;
+          break;
+        }
+        gemSnap = captureGemSnapshot(helper) || gemSnap;
         if (!step || step.action === 'done') {
           addLog('skip', (step && step.summary) || '当前没有可挑战的武斗会场次');
           break;
         }
+        if (step.action === 'unconfirmed' || step.submittedUnknown === true) {
+          const msg = step.summary || '武斗会出击回执未确认，已安全停止';
+          addLog('warn', msg);
+          postToast('warn', msg);
+          running.stopping = true;
+          break;
+        }
         if (step.lateAccepted || (running.stopping && step.action === 'battle_started')) {
           addLog('warn', step.summary || '开战已受理，请在游戏内接管或结算');
+          running.stopping = true;
           break;
         }
         if (step.action === 'stopped') {
           addLog('warn', step.summary || `已按请求停止武斗会挑战（已完成 ${doneCount} 场）`);
+          running.stopping = true;
           break;
         }
         if (step.action === 'blocked') {
@@ -2102,27 +2472,59 @@
         }
         if (step.action === 'battle_started') {
           addLog('info', `[${i + 1}/${maxBattles}] 进入武斗会「${step.stageName || stageId}」${step.deckNote ? `（${step.deckNote}）` : ''}`);
-          const outcome = await waitForActiveBattle(step.stageName || '武斗会', 'EVENT', {});
+          const battleOutcome = await waitForActiveBattle(step.stageName || '武斗会', 'EVENT', {});
           pushSnapshot();
-          if (checkGemCircuitBreaker(helper, gemSnap, `武斗会「${step.stageName || stageId}」`)) break;
+          if (checkGemCircuitBreaker(helper, gemSnap, `武斗会「${step.stageName || stageId}」`)) {
+            running.stopping = true;
+            break;
+          }
           gemSnap = captureGemSnapshot(helper) || gemSnap;
-          if (outcome.outcome === 'fatal_title') {
-            addLog('error', `武斗会异常中止：${outcome.reason || '游戏已返回标题画面'}`);
-            postToast('error', outcome.reason || '游戏已返回标题画面');
+          const oc = battleOutcome && battleOutcome.outcome;
+          if (
+            oc === 'fatal_title' ||
+            oc === 'stopped' ||
+            oc === 'stuck' ||
+            oc === 'unconfirmed_result' ||
+            oc === 'not_in_battle' ||
+            oc === 'lose' ||
+            oc !== 'win'
+          ) {
+            if (oc === 'fatal_title') {
+              addLog('error', `武斗会异常中止：${battleOutcome.reason || '游戏已返回标题画面'}`);
+              postToast('error', battleOutcome.reason || '游戏已返回标题画面');
+            } else if (oc === 'stuck') {
+              const reason = battleOutcome.reason || `武斗会「${step.stageName || stageId}」卡死超时，已安全停止`;
+              addLog('error', reason);
+              postToast('error', reason);
+            } else if (oc === 'unconfirmed_result') {
+              const reason = battleOutcome.reason || `武斗会「${step.stageName || stageId}」结算状态未确认，已安全停止`;
+              addLog('warn', reason);
+              postToast('warn', reason);
+            } else if (oc === 'stopped') {
+              addLog('warn', `已按请求停止监控武斗会「${step.stageName || stageId}」`);
+            } else if (oc === 'lose') {
+              addLog('warn', `武斗会「${step.stageName || stageId}」挑战失败，已安全停止`);
+            } else if (oc === 'not_in_battle') {
+              addLog('warn', `武斗会「${step.stageName || stageId}」战斗异常退出，已安全停止`);
+            } else {
+              addLog('warn', `武斗会「${step.stageName || stageId}」未确认胜利（${oc || 'empty'}），已安全停止`);
+            }
+            running.stopping = true;
             break;
           }
-          if (outcome.outcome === 'stopped') {
-            addLog('warn', `已按请求停止监控武斗会「${step.stageName || stageId}」`);
-            break;
+
+          if (beforeUsed !== null) {
+            const afterUsed = await readScoreAttackTodayUsed(helper, eventId);
+            const deducted = afterUsed !== null ? afterUsed - beforeUsed : 0;
+            if (deducted <= 0) {
+              const msg = `武斗会「${step.stageName || stageId}」未检测到今日挑战次数扣除（${beforeUsed} -> ${afterUsed ?? '?'}），已安全中止`;
+              addLog('warn', msg);
+              postToast('warn', msg);
+              running.stopping = true;
+              break;
+            }
           }
-          if (outcome.outcome === 'lose') {
-            addLog('warn', `武斗会「${step.stageName || stageId}」挑战失败，已安全停止`);
-            break;
-          }
-          if (outcome.outcome === 'not_in_battle') {
-            addLog('warn', `武斗会「${step.stageName || stageId}」战斗异常退出，已安全停止`);
-            break;
-          }
+
           doneCount++;
           addLog('success', `武斗会完成第 ${doneCount} 场：「${step.stageName || stageId}」`);
           await humanizedSleep(600, 1400);
@@ -2196,7 +2598,7 @@
     try {
       const expectedAccountKey = String(p.expectedAccountKey || '').trim();
       assertExpectedAccount(helper, expectedAccountKey, `${unitLabel}洗练`);
-      await helper.ensureInGame();
+      await helper.ensureInGame({ requireInGame: true });
       const acct = assertExpectedAccount(helper, expectedAccountKey, `${unitLabel}洗练`);
       const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
       let gemSnap = captureGemSnapshot(helper);
@@ -2209,6 +2611,15 @@
         addLog('warn', '所选洗练书已失效或库存为 0，已安全中止');
         postToast('warn', '所选洗练书库存不足，请刷新重试');
         return;
+      }
+      if (p.expectedBookCount !== undefined && p.expectedBookCount !== null) {
+        const expectedCount = Number(p.expectedBookCount);
+        if (!Number.isFinite(expectedCount) || Number(targetBook.count) !== expectedCount) {
+          const msg = `洗练书「${targetBook.name}」库存已变动（确认时 ${p.expectedBookCount} 本，当前 ${targetBook.count} 本），请刷新后再试`;
+          addLog('warn', msg);
+          postToast('warn', msg);
+          return;
+        }
       }
 
       const targetCap = drawAll ? targetBook.count : Math.min(maxDraws, targetBook.count);
@@ -2240,6 +2651,14 @@
           break;
         }
         gemSnap = captureGemSnapshot(helper) || gemSnap;
+        if (res && (res.status === 'unconfirmed' || res.status === 'stopped')) {
+          stopReason = res.summary || (res.status === 'unconfirmed' ? '洗练回执未确认' : '洗练已停止');
+          const msg = res.summary || `第 ${batchNo} 批洗练${res.status === 'unconfirmed' ? '回执未确认，已安全停止' : '已停止'}`;
+          addLog('warn', msg);
+          postToast('warn', msg);
+          running.stopping = true;
+          break;
+        }
         if (!res || res.done) {
           addLog('skip', (res && res.summary) || '洗练书已耗尽');
           break;
@@ -2342,9 +2761,11 @@
     running.progressText = `正在执行：${label}…`;
     pushRunning();
     try {
-      await helper.ensureInGame();
-      const acct = getAccountContext(helper);
-      const acctCtx = acct.expectedAccountKey ? { expectedAccountKey: acct.expectedAccountKey } : {};
+      await helper.ensureInGame({ requireInGame: true });
+      const requestedAccountKey = String((opts && opts.expectedAccountKey) || '').trim();
+      const acct = assertExpectedAccount(helper, requestedAccountKey, label);
+      const boundAccountKey = requestedAccountKey || acct.expectedAccountKey;
+      const acctCtx = { expectedAccountKey: boundAccountKey };
       const snap = helper.getSnapshot();
       const decks = (snap && Array.isArray(snap.decks) && snap.decks) || [];
       const selectedDeckId = Number((opts && opts.deckStartId) || 0);
@@ -2354,12 +2775,6 @@
         (snap && snap.player && Number(snap.player.mainDeckId || 0)) ||
         0;
       const targetDeckId = selectedDeckId || fallbackDeckId;
-
-      if (opts && opts.expectedAccountKey) {
-        if (!acct.ready || !acct.expectedAccountKey || opts.expectedAccountKey !== acct.expectedAccountKey) {
-          throw new Error('确认后目标账号身份已变化或丢失，已中止编队操作');
-        }
-      }
 
       const formatSlotTag = (deckId) => {
         const idx = decks.findIndex((d) => Number(d.id) === Number(deckId));
@@ -2371,12 +2786,14 @@
 
       const saveSnapshotBeforeWrite = async (deckId, reason) => {
         if (!deckId) throw new Error('编队快照备份失败：缺少有效编队 ID，已中止覆盖');
-        if (typeof helper.exportDeckPreset !== 'function') return;
+        if (typeof helper.exportDeckPreset !== 'function') {
+          throw new Error('当前内核不支持编队快照备份，已安全中止覆盖');
+        }
         const preset = await Promise.resolve(helper.exportDeckPreset({ deckId }));
         if (!isValidDeckPreset(preset)) {
           throw new Error(`编队「${formatSlotTag(deckId) || deckId}」快照导出无效，已安全中止覆盖`);
         }
-        postEvent('deckSnapshotSaved', {
+        const snapObj = {
           id: `snap_${Date.now()}_${deckId}`,
           deckId,
           slotLabel: formatSlotTag(deckId) || `部队 #${deckId}`,
@@ -2385,20 +2802,33 @@
           regionGroup: acct.regionGroup,
           accountFingerprint: acct.accountFingerprint,
           preset,
-        });
+        };
+        const b = bridge();
+        if (b && typeof b.saveDeckSnapshotSync === 'function') {
+          const savedOk = b.saveDeckSnapshotSync(JSON.stringify(snapObj), BRIDGE_NONCE);
+          if (savedOk !== true) {
+            throw new Error(`编队「${formatSlotTag(deckId) || deckId}」本地快照同步保存失败，已安全中止覆盖`);
+          }
+        }
+        postEvent('deckSnapshotSaved', snapObj);
       };
 
       addLog('info', `开始执行：${label}…`);
       let res = null;
       let locNote = '';
+      let gemBefore = null;
       if (kind === 'event') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         await saveSnapshotBeforeWrite(targetDeckId, '组建活动加成队前');
         locNote = formatSlotTag(targetDeckId);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.buildEventBoostDeck({ deckId: targetDeckId, ...acctCtx });
       } else if (kind === 'upgradeMain') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         locNote = formatSlotTag(targetDeckId);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.upgradeAndForgeDeck({
           deckId: targetDeckId,
           autoOrganizeFirst: false,
@@ -2413,11 +2843,15 @@
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         await saveSnapshotBeforeWrite(targetDeckId, '自动配装武器前');
         locNote = formatSlotTag(targetDeckId);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.organizeDeckEquipmentsOnly({ deckId: targetDeckId, ...acctCtx });
       } else if (kind === 'clearEquips' || kind === 'clearAll') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         await saveSnapshotBeforeWrite(targetDeckId, kind === 'clearEquips' ? '卸下武器前' : '清空编队前');
         locNote = formatSlotTag(targetDeckId);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.clearDeck({ deckId: targetDeckId, releaseType: kind === 'clearEquips' ? 2 : 1, ...acctCtx });
       } else if (kind === 'copy') {
         const srcId = Number((opts && opts.sourceDeckId) || 0) || targetDeckId;
@@ -2425,12 +2859,16 @@
         if (!srcId || !dstId || srcId === dstId) throw new Error('请选择不同的源编队与目标编队');
         await saveSnapshotBeforeWrite(dstId, '复制覆盖前');
         locNote = formatSlotTag(dstId);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.copyDeck({ sourceDeckId: srcId, targetDeckId: dstId, ...acctCtx });
       } else if (kind === 'rename') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         const newName = String((opts && opts.name) || '').trim().slice(0, 12);
         if (!newName) throw new Error('请输入编队新名称（最多 12 字）');
         locNote = formatSlotTag(targetDeckId);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.renameDeck({ deckId: targetDeckId, name: newName, ...acctCtx });
       } else if (kind === 'restoreSnapshot') {
         const dstId = Number((opts && opts.deckId) || targetDeckId);
@@ -2449,12 +2887,16 @@
         }
         await saveSnapshotBeforeWrite(dstId, '还原快照前');
         locNote = formatSlotTag(dstId);
-        res = await helper.applyDeckPreset({ deckId: dstId, preset, strictSnapshot: false, ...acctCtx });
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
+        res = await helper.applyDeckPreset({ deckId: dstId, preset, strictSnapshot: true, ...acctCtx });
       } else if (kind === 'single') {
         if (!targetDeckId) throw new Error('未能读取目标编队 ID');
         await saveSnapshotBeforeWrite(targetDeckId, '单队智能配队前');
         locNote = formatSlotTag(targetDeckId);
         const attr = Number((opts && opts.deckAttr) || 0);
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.autoOrganizeDeck({
           deckId: targetDeckId,
           attributes: attr > 0 ? [attr] : [],
@@ -2465,13 +2907,13 @@
       } else {
         const startId = selectedDeckId || (decks[0] && Number(decks[0].id || 0)) || 0;
         const startIdx = Math.max(0, decks.findIndex((d) => Number(d.id) === startId));
-        let sixIds = [startId];
-        try {
-          if (typeof helper.getSixAttrTargetDeckIds === 'function') {
-            const ids = helper.getSixAttrTargetDeckIds({ startDeckId: startId });
-            if (Array.isArray(ids) && ids.length) sixIds = ids;
-          }
-        } catch {}
+        if (typeof helper.getSixAttrTargetDeckIds !== 'function') {
+          throw new Error('当前内核不支持六属性编队槽位校验，已安全中止覆盖');
+        }
+        const sixIds = helper.getSixAttrTargetDeckIds({ startDeckId: startId });
+        if (!Array.isArray(sixIds) || sixIds.length === 0) {
+          throw new Error('未能获取有效的六属性目标编队槽位，已安全中止覆盖');
+        }
         for (const sid of sixIds) {
           await saveSnapshotBeforeWrite(sid, '一键六属性配队前');
         }
@@ -2481,12 +2923,32 @@
         const g2 = Math.floor(endIdx / 10) + 1;
         const p2 = (endIdx % 10) + 1;
         locNote = g1 === g2 ? `GROUP ${g1} 部队${p1}~${p2}` : `GROUP ${g1} 部队${p1} ~ GROUP ${g2} 部队${p2}`;
+        assertExpectedAccount(helper, boundAccountKey, label);
+        gemBefore = captureGemSnapshot(helper);
         res = await helper.autoOrganizeSixAttrDecks({ startDeckId: startId, damageType, ...acctCtx });
       }
+      if (checkGemCircuitBreaker(helper, gemBefore, label)) {
+        return;
+      }
+      const resStatus = res && res.status;
       const rawSummary = (res && res.summary) || `${label}完成！`;
       const summary = locNote ? `【已保存至 ${locNote}】${rawSummary}` : rawSummary;
-      addLog('success', summary);
-      postToast('success', summary);
+      if (resStatus === 'unconfirmed') {
+        const msg = (res && res.summary) || `${label}回执未确认，请在游戏内核对编队状态`;
+        addLog('warn', msg);
+        postToast('warn', msg);
+      } else if (resStatus === 'partial') {
+        const msg = (res && res.summary) || `${label}仅部分完成，请检查游戏内编队`;
+        addLog('warn', msg);
+        postToast('warn', msg);
+      } else if (resStatus === 'stopped') {
+        const msg = (res && res.summary) || `${label}已停止`;
+        addLog('warn', msg);
+        postToast('warn', msg);
+      } else {
+        addLog('success', summary);
+        postToast('success', summary);
+      }
     } catch (err) {
       const msg = `${label}失败：${err && err.message ? err.message : err}`;
       addLog('error', msg);
@@ -2559,7 +3021,7 @@
           .then((preview) => {
             if (myEpoch !== scanEpochs.previewEquipSale) return;
             if (getAccountContext(helper).expectedAccountKey !== startAcct) return;
-            postEvent('equipSalePreview', preview || {});
+            postEvent('equipSalePreview', { ...(preview || {}), expectedAccountKey: startAcct });
           })
           .catch((err) => {
             postToast('error', `预览失败：${err && err.message ? err.message : err}`);
@@ -2667,10 +3129,22 @@
       }
       case 'saToggleOrder':
         runGuardedQuickAction('更新武斗会词条', 'scoreAttack', async (helper) => {
-          const res = await helper.toggleScoreAttackOrder(cmd.payload || {});
-          if (res && res.summary) {
-            addLog(res.status === 'stopped' ? 'warn' : 'success', res.summary);
-            postToast(res.status === 'stopped' ? 'warn' : 'success', res.summary);
+          const p = cmd.payload || {};
+          const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+          const acct = assertExpectedAccount(helper, expectedAccountKey, '更新武斗会词条');
+          const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
+          const gemSnap = captureGemSnapshot(helper);
+          const res = await helper.toggleScoreAttackOrder({ ...p, expectedAccountKey: boundAccountKey });
+          if (checkGemCircuitBreaker(helper, gemSnap, '更新武斗会词条')) {
+            return;
+          }
+          if (res && (res.status === 'unconfirmed' || res.status === 'stopped')) {
+            const msg = res.summary || '更新武斗会词条已停止或回执未确认';
+            addLog('warn', msg);
+            postToast('warn', msg);
+          } else if (res && res.summary) {
+            addLog('success', res.summary);
+            postToast('success', res.summary);
           }
           if (typeof helper.getScoreAttackOverview === 'function') {
             const ov = await Promise.resolve(helper.getScoreAttackOverview());
@@ -2680,8 +3154,12 @@
         break;
       case 'saSkip':
         runGuardedQuickAction('一键扫荡武斗会', 'scoreAttack', async (helper) => {
+          const p = cmd.payload || {};
+          const expectedAccountKey = String(p.expectedAccountKey || '').trim();
+          const acct = assertExpectedAccount(helper, expectedAccountKey, '武斗会扫荡');
+          const boundAccountKey = expectedAccountKey || acct.expectedAccountKey;
           const gemSnap = captureGemSnapshot(helper);
-          const res = await helper.skipScoreAttackStage(cmd.payload || {});
+          const res = await helper.skipScoreAttackStage({ ...p, expectedAccountKey: boundAccountKey });
           if (checkGemCircuitBreaker(helper, gemSnap, '武斗会扫荡')) {
             return;
           }
@@ -2735,9 +3213,15 @@
           if (checkGemCircuitBreaker(helper, gemSnap, '安装洗练词条')) {
             return;
           }
-          const msg = (res && res.summary) || '词条安装完成';
-          addLog('success', msg);
-          postToast('success', msg);
+          if (res && (res.status === 'unconfirmed' || res.status === 'stopped')) {
+            const msg = res.summary || '安装洗练词条已停止或回执未确认';
+            addLog('warn', msg);
+            postToast('warn', msg);
+          } else {
+            const msg = (res && res.summary) || '词条安装完成';
+            addLog('success', msg);
+            postToast('success', msg);
+          }
           if (typeof helper.getRingOverview === 'function') {
             const ov = await Promise.resolve(
               helper.getRingOverview({ unitType: p.unitType === 'summon' ? 'summon' : 'character' })
@@ -2885,30 +3369,54 @@
           if (typeof helper.skipFavoriteQuests !== 'function') {
             throw new Error('当前内核不支持收藏关卡扫荡');
           }
-          const owner = assertExpectedAccount(helper, opts.expectedAccountKey, '收藏扫荡');
-          if (!owner.ready) throw new Error('请先进入游戏主页确认账号');
-          const today = getTodayDailyUsage();
+          const requestedAccountKey = String(opts.expectedAccountKey || '').trim();
+          const owner = assertExpectedAccount(helper, requestedAccountKey, '收藏扫荡');
+          const boundAccountKey = requestedAccountKey || owner.expectedAccountKey;
           const dailySkipCap = Math.max(0, Number(opts.dailyMaxSkipTickets) || 0);
-          let effTicketCap = Math.max(0, Number(opts.runMaxSkipTickets) || 0);
-          if (dailySkipCap > 0) {
-            const rem = Math.max(0, dailySkipCap - today.skipTickets);
-            if (rem <= 0) {
-              throw new Error(`今日扫荡券已达每日限额（${today.skipTickets}/${dailySkipCap}），已自动拦截`);
-            }
-            effTicketCap = effTicketCap > 0 ? Math.min(effTicketCap, rem) : rem;
+          if (dailySkipCap > 0 && !hasStorageBridge()) {
+            throw new Error('本地账本存储不可用，无法确认今日扫荡券额度');
           }
-          const res = await helper.skipFavoriteQuests({
-            scope: opts.scope === 'all' ? 'all' : 'selected',
-            stageId: Number(opts.stageId) || 0,
-            source: String(opts.source || ''),
-            maxCount: Math.max(1, Math.min(50, Number(opts.maxCount) || 10)),
-            apReserve: Math.max(0, Number(opts.apReserve) || 0),
-            runMaxSkipTickets: effTicketCap,
-          });
-          recordTaskUsage(res);
-          const summary = (res && res.summary) || '收藏关卡扫荡完成';
-          addLog(res && res.ok ? 'success' : 'warn', summary);
-          postToast(res && res.ok ? 'success' : 'warn', summary);
+          const opLock = acquirePendingOpLock('skipFavoriteQuests', dailySkipCap > 0);
+          let keepPendingLock = false;
+          let lockReason = '';
+          try {
+            const today = getTodayDailyUsage();
+            let effTicketCap = Math.max(0, Number(opts.runMaxSkipTickets) || 0);
+            if (dailySkipCap > 0) {
+              const rem = Math.max(0, dailySkipCap - today.skipTickets);
+              if (rem <= 0) {
+                throw new Error(`今日扫荡券已达每日限额（${today.skipTickets}/${dailySkipCap}），已自动拦截`);
+              }
+              effTicketCap = effTicketCap > 0 ? Math.min(effTicketCap, rem) : rem;
+            }
+            const gemSnap = captureGemSnapshot(helper);
+            const res = await helper.skipFavoriteQuests({
+              scope: opts.scope === 'all' ? 'all' : 'selected',
+              stageId: Number(opts.stageId) || 0,
+              source: String(opts.source || ''),
+              maxCount: Math.max(1, Math.min(50, Number(opts.maxCount) || 10)),
+              apReserve: Math.max(0, Number(opts.apReserve) || 0),
+              runMaxSkipTickets: effTicketCap,
+              expectedAccountKey: boundAccountKey,
+            });
+            recordTaskUsage(res);
+            if (checkGemCircuitBreaker(helper, gemSnap, '收藏关卡扫荡')) {
+              return;
+            }
+            if (res && (res.status === 'unconfirmed' || res.submittedUnknown === true)) {
+              keepPendingLock = true;
+              lockReason = res.summary || '收藏关卡扫荡回执未确认';
+              const summary = res.summary || '收藏关卡扫荡回执未确认，请核对游戏内消耗';
+              addLog('warn', summary);
+              postToast('warn', summary);
+              return;
+            }
+            const summary = (res && res.summary) || '收藏关卡扫荡完成';
+            addLog(res && res.ok ? 'success' : 'warn', summary);
+            postToast(res && res.ok ? 'success' : 'warn', summary);
+          } finally {
+            releasePendingOpLock(opLock, keepPendingLock, lockReason);
+          }
         });
         break;
       }
@@ -2916,6 +3424,11 @@
         pushDailyQuota();
         break;
       case 'resetDailyQuota':
+        if (running.active) {
+          addLog('warn', '自动化任务运行中，禁止清零今日消耗计数');
+          postToast('warn', '任务运行中，请先停止后再清零');
+          break;
+        }
         resetTodayDailyQuota();
         break;
       case 'deckUpgradePreview': {
@@ -3023,7 +3536,7 @@
           const b = bridge();
           if (b && typeof b.startNativeAssetPreload === 'function') {
             addLog('info', `已读取 ${info.urls.length} 项资源清单（${scope === 'all' ? '全量' : '战斗/RAID核心'}），开始后台缓存…`);
-            b.startNativeAssetPreload(JSON.stringify(info.urls), scope);
+            b.startNativeAssetPreload(JSON.stringify(info.urls), scope, BRIDGE_NONCE);
           }
         } catch (err) {
           addLog('warn', `读取资源清单失败：${err && err.message ? err.message : err}`);
@@ -3133,37 +3646,23 @@
         }
         break;
       case 'teleport': {
-        if (running.active) {
-          addLog('warn', '自动化任务正在运行中，请先停止后再使用场景快捷直达');
-          postToast('warn', '任务运行中，请先停止后再传送');
-          break;
-        }
-        const helper = getHelper();
         const target = String(cmd.target || 'HOME');
-        if (helper && typeof helper.navigateTo === 'function') {
-          helper.navigateTo(target).then(() => {
+        runGuardedQuickAction(`传送至 ${target}`, 'teleport', async (helper) => {
+          if (typeof helper.navigateTo === 'function') {
+            await helper.navigateTo(target);
             addLog('info', `已传送至：${target}`);
-            pushSnapshot();
-          }).catch((e) => {
-            addLog('warn', `传送失败：${e && e.message ? e.message : e}`);
-          });
-        }
+          }
+        });
         break;
       }
-      case 'goHome': {
-        if (running.active) {
-          addLog('warn', '自动化任务正在运行中，请先停止后再切回主页');
-          break;
-        }
-        const helper = getHelper();
-        if (helper && typeof helper.navigateTo === 'function') {
-          helper.navigateTo('HOME').then(() => {
+      case 'goHome':
+        runGuardedQuickAction('切回主页', 'goHome', async (helper) => {
+          if (typeof helper.navigateTo === 'function') {
+            await helper.navigateTo('HOME');
             addLog('info', '已尝试切回游戏主页');
-            pushSnapshot();
-          }).catch(() => {});
-        }
+          }
+        });
         break;
-      }
       case 'refreshSnapshot':
         pushSnapshot();
         pushRunning();
@@ -3183,7 +3682,7 @@
       const b = bridge();
       if (!b || typeof b.pollCommand !== 'function') return;
       for (let i = 0; i < 5; i++) {
-        const raw = b.pollCommand();
+        const raw = b.pollCommand(BRIDGE_NONCE);
         if (!raw) break;
         const cmd = JSON.parse(raw);
         handleCommand(cmd);
@@ -3247,7 +3746,7 @@
     try {
       const b = bridge();
       if (b && typeof b.getSavedConfig === 'function') {
-        const saved = JSON.parse(b.getSavedConfig() || '{}');
+        const saved = JSON.parse(b.getSavedConfig(BRIDGE_NONCE) || '{}');
         const isJp = /^jp_/i.test(String((saved && saved.siteEdition) || ''));
         if (saved && saved.cnPatchEnabled && isJp) {
           applyI18n(true);

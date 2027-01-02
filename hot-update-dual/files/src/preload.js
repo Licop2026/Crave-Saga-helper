@@ -81,7 +81,7 @@ contextBridge.exposeInMainWorld('helperApi', {
   scanScoreAttack: (slotId) => ipcRenderer.invoke('helper:scan-score-attack', slotId),
   saToggleOrder: (payload, slotId) => ipcRenderer.invoke('helper:sa-toggle-order', payload, slotId),
   saSkip: (payload, slotId) => ipcRenderer.invoke('helper:sa-skip', payload, slotId),
-  runScoreAttack: (slotId) => ipcRenderer.invoke('helper:run-score-attack', slotId),
+  runScoreAttack: (payload, slotId) => ipcRenderer.invoke('helper:run-score-attack', payload, slotId),
   stopRun: (slotId) => ipcRenderer.invoke('helper:stop-run', slotId),
   stopAllRuns: () => ipcRenderer.invoke('helper:stop-all-runs'),
   dismissFault: (slotId) => ipcRenderer.invoke('helper:dismiss-fault', slotId),

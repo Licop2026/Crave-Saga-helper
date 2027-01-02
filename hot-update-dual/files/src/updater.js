@@ -186,6 +186,7 @@ function createUpdater({ getNetworkSession, canSafelyRestart, onStateChange, onL
       const opts = {
         method: 'GET',
         cache: 'no-store',
+        credentials: 'omit',
         signal: controller.signal,
         headers: {
           'User-Agent': `Crave-Saga-Helper/${state.currentVersion}`,
@@ -593,7 +594,11 @@ function createUpdater({ getNetworkSession, canSafelyRestart, onStateChange, onL
         log('warn', `已拦截${actionLabel}：${reason}`);
         return { ok: false, blocked: true, error: reason };
       }
-    } catch {}
+    } catch {
+      const msg = '重启前安全状态校验异常，已阻止操作';
+      log('warn', `已拦截${actionLabel}：${msg}`);
+      return { ok: false, blocked: true, error: msg };
+    }
     return { ok: true };
   }
 

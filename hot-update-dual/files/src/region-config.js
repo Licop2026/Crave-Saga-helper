@@ -96,12 +96,20 @@ function getRegionGroup(editionId) {
   return getEditionMeta(editionId).region; // 'jp' | 'tw'
 }
 
+const ALLOWED_ENTRY_HOST_RE =
+  /^(?:[a-z0-9-]+\.)*(?:ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net|crave-saga\.net|crave-saga\.com|crave-saga\.jp|cravesaga\.com|cravesaga\.jp)$/i;
+
 function normalizeEntryUrl(rawUrl, fallback = DEFAULT_ENTRY_URL) {
   const s = String(rawUrl || '').trim();
   if (!s) return fallback;
   try {
     const u = new URL(s);
-    if (u.protocol === 'https:' || u.protocol === 'http:') {
+    if (
+      u.protocol === 'https:' &&
+      !u.username &&
+      !u.password &&
+      ALLOWED_ENTRY_HOST_RE.test(u.hostname.toLowerCase())
+    ) {
       return u.toString();
     }
   } catch {}
@@ -116,7 +124,7 @@ function deriveLoginUrl(entryUrl, editionId) {
   const clean = normalizeEntryUrl(entryUrl, meta.entryUrl);
   try {
     const u = new URL(clean);
-    if (/ero-labs\./i.test(u.hostname)) {
+    if (/^(?:[a-z0-9-]+\.)*(?:ero-labs\.com|ero-labs\.cloud|erolabs\.cloud)$/i.test(u.hostname)) {
       const langSeg = /^\/(cn|zh|en|ja|ko)\//i.exec(u.pathname);
       const lang = langSeg ? langSeg[1].toLowerCase() : 'cn';
       return `${u.origin}/${lang}/login.html`;
@@ -166,10 +174,13 @@ function getPartitionForSlot(editionId, slotId) {
 
 // Known host patterns for DMM/FANZA & EROLABS login / OAuth popups and game frames
 const ALLOWED_POPUP_HOST_RE =
-  /(?:^|\.)(dmm\.co\.jp|dmm\.com|ero-labs\.[a-z0-9.-]+|erolabsshare\.net|crave-saga\.[a-z0-9.-]+|cravesaga[a-z0-9.-]*|google\.com|twitter\.com|x\.com|apple\.com|facebook\.com)$/i;
+  /^(?:[a-z0-9-]+\.)*(?:dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp|ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net|crave-saga\.net|crave-saga\.com|crave-saga\.jp|cravesaga\.com|cravesaga\.jp|google\.com|twitter\.com|x\.com|apple\.com|facebook\.com)$/i;
 
-const DMM_HOST_RE = /(?:^|[/.])(dmm\.co\.jp|dmm\.com)/i;
-const EROLABS_HOST_RE = /(?:^|[/.])(ero-labs\.[a-z0-9.-]+|erolabsshare\.net)/i;
+// Note: main.js tests DMM_HOST_RE / EROLABS_HOST_RE against both hostnames and full URLs
+const DMM_HOST_RE =
+  /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:dmm\.co\.jp|dmm\.com|dmmgames\.com|fanza\.co\.jp)(?::\d+)?(?:[/?#]|$)/i;
+const EROLABS_HOST_RE =
+  /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:ero-labs\.com|ero-labs\.cloud|erolabs\.cloud|erolabsshare\.net)(?::\d+)?(?:[/?#]|$)/i;
 const GAME_CLIENT_URL_RE = /(crave-saga|cravesaga|c-saga|csaga)/i;
 
 const JP_DEFAULT_TASKS = {

@@ -1194,7 +1194,24 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
   // 同一轮参考搜索内复用解析结果。单件装备的站位和得意加成在装配时复制。
   const parsedEquips = options.equipmentCache?.get(domDmg) || equipList.map((eq) => parseEquipEntry(eq, domDmg));
   options.equipmentCache?.set(domDmg, parsedEquips);
-  const byCd = new Map(parsedEquips.map((e) => [e.equipmentCd, e]));
+  const hardWarnings = [];
+  const byCd = new Map();
+  const duplicatePoolCds = new Set();
+  for (const e of parsedEquips) {
+    const rawCd = e && e.equipmentCd;
+    const cdStr = (typeof rawCd === 'string' || (typeof rawCd === 'number' && Number.isFinite(rawCd) && rawCd !== 0))
+      ? String(rawCd).trim()
+      : '';
+    if (!cdStr) continue;
+    if (byCd.has(cdStr)) {
+      duplicatePoolCds.add(cdStr);
+      continue;
+    }
+    byCd.set(cdStr, e);
+  }
+  for (const dupCd of duplicatePoolCds) {
+    hardWarnings.push(`武器库存存在重复 equipmentCd (${dupCd})，已忽略重复实例`);
+  }
 
   const scoreEquipForChar = (eq, ch, speedBias = 0) => {
     const sameWeapon = isWeaponMatched(eq, ch);
@@ -1252,15 +1269,22 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
       const cds = Array.isArray(customEquipsMap[ch.characterId]) ? customEquipsMap[ch.characterId] : [];
       const list = [];
       cds.slice(0, slotCount).forEach((cd, idx) => {
-        if (!cd) {
+        const cdStr = (typeof cd === 'string' || (typeof cd === 'number' && Number.isFinite(cd) && cd !== 0))
+          ? String(cd).trim()
+          : '';
+        if (!cd || !cdStr) {
           list.push(null); // 保留显式空槽
           return;
         }
-        const found = byCd.get(String(cd));
-        if (found && !usedKeys.has(found.key)) {
-          usedKeys.add(found.key);
+        const found = byCd.get(cdStr);
+        const foundKey = found ? String(found.key) : '';
+        if (found && !usedKeys.has(foundKey)) {
+          usedKeys.add(foundKey);
           list.push({ ...found, position: idx + 1, sameWeapon: isWeaponMatched(found, ch) });
         } else {
+          if (found && usedKeys.has(foundKey)) {
+            hardWarnings.push(`武器「${found.zhName || found.name || cdStr}」(${cdStr}) 存在重复 equipmentCd 冲突，已跳过重复槽位`);
+          }
           list.push(null);
         }
       });
@@ -1282,12 +1306,12 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
         let bestEq = null;
         let bestScore = -1;
         for (const eq of parsedEquips) {
-          if (usedKeys.has(eq.key)) continue;
+          if (usedKeys.has(String(eq.key))) continue;
           const sc = scoreEquipForChar(eq, ch, 0);
           if (sc > bestScore) { bestScore = sc; bestEq = eq; }
         }
         if (bestEq) {
-          usedKeys.add(bestEq.key);
+          usedKeys.add(String(bestEq.key));
           equipsByCharId.get(ch.characterId).push({ ...bestEq, position: slot + 1, sameWeapon: isWeaponMatched(bestEq, ch) });
         }
       }
@@ -1325,12 +1349,12 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
         const oldEq = supEqs[minSpdIdx];
         let bestFree = null;
         for (const eq of parsedEquips) {
-          if (usedKeys.has(eq.key)) continue;
+          if (usedKeys.has(String(eq.key))) continue;
           if (eq.stats.spd > oldEq.stats.spd + 8 && (!bestFree || eq.stats.spd > bestFree.stats.spd)) bestFree = eq;
         }
         if (bestFree) {
-          usedKeys.delete(oldEq.key);
-          usedKeys.add(bestFree.key);
+          usedKeys.delete(String(oldEq.key));
+          usedKeys.add(String(bestFree.key));
           supEqs[minSpdIdx] = { ...bestFree, position: oldEq.position, sameWeapon: isWeaponMatched(bestFree, slowestSup) };
           speedTunedCount++;
           improved = true;
@@ -1386,6 +1410,7 @@ function assignEquipmentsAndTuneSpeed(teamMembers, assignedSummons, allEquipment
     equipsByCharId,
     turnOrder,
     speedWarnings,
+    hardWarnings,
     speedTunedCount,
     parsedEquips,
   };
@@ -1738,7 +1763,11 @@ function materializePlan(planId, label, positionedChars, assignedSummons, rawEqu
     reasons.push(`活动掉落/积分加成合计 +${ev.eventDropRateSum}%（独立展示，不计入战斗输出指数）`);
   }
 
-  const hardWarnings = [...(ev.hardWarnings || [])];
+  const hardWarnings = [
+    ...(ev.hardWarnings || []),
+    ...(equipResult.hardWarnings || []),
+    ...(Array.isArray(extraOpts.extraHardWarnings) ? extraOpts.extraHardWarnings : []),
+  ];
   if (positionedChars.length && positionedChars.length < 5) hardWarnings.push(`当前阵容还有 ${5 - positionedChars.length} 个魂友空位`);
   if (opts.strictSameAttrSummons && assignedSummons.length < 5 && positionedChars.length) {
     hardWarnings.push(`当前阵容还有 ${5 - assignedSummons.length} 个神器空位，自动分配只使用同色神器`);
@@ -2327,9 +2356,13 @@ function evaluateCustomDeck(roster, customSelection = {}, options = {}) {
   const customSummonIds = Array.isArray(customSelection.summonIds) ? customSelection.summonIds.map(Number) : [];
   if (customSummonIds.some((x) => x > 0)) {
     const sById = new Map(rawSummons.map((s) => [num(s.summonId), s]));
+    const seenSummonIds = new Set();
     for (let i = 0; i < Math.min(5, customSummonIds.length); i++) {
-      const s = sById.get(customSummonIds[i]);
+      const sid = num(customSummonIds[i], 0);
+      if (!sid || seenSummonIds.has(sid)) continue;
+      const s = sById.get(sid);
       if (!s) continue;
+      seenSummonIds.add(sid);
       const hasRealMax = Boolean(s.hasMaxStats !== false && s.maxStats && num(s.maxStats.total) > 0);
       const st = (opts.mode === 'potential' && hasRealMax) ? s.maxStats : (s.stats || {});
       const feat = summonPassives(s);
@@ -2347,6 +2380,14 @@ function evaluateCustomDeck(roster, customSelection = {}, options = {}) {
     assignedSummons = assignSummons(positionedChars, initEval, rawSummons, summonMeta, evalCtx);
   }
 
+  const customHardWarnings = [];
+  if (positionedChars.length > 0 && !positionedChars.some((c) => c.position === 1)) {
+    customHardWarnings.push('1号位魂友为空（后续站位已填入角色），请确认队长/1号位配置');
+  }
+  if (assignedSummons.length > 0 && !assignedSummons.some((s) => s.position === 1)) {
+    customHardWarnings.push('1号位主神器为空（后续副神器位已填入），主神器加护与技能将不生效');
+  }
+
   return materializePlan(
     customSelection.planId || 'custom',
     customSelection.label || '沙盒草稿',
@@ -2361,6 +2402,7 @@ function evaluateCustomDeck(roster, customSelection = {}, options = {}) {
       // 仅当未修改原队时才使用游戏内实测速度；草稿一旦换装/换人必须丢弃旧实测速度！
       verifiedSpdByCharId: customSelection.isOriginalDeck ? (customSelection.verifiedSpdByCharId || null) : null,
       bossConfig: options.bossConfig ? { ...options.bossConfig, buildStyle: opts.buildStyle } : null,
+      extraHardWarnings: customHardWarnings,
     }
   );
 }

@@ -5,13 +5,35 @@ const HOUR = 3600000;
 const MAX_RECOVERY = 600000;
 
 function watchdog(now = Date.now()) {
-  let progress = now, signature = '', loading = null;
+  let progress = now, signature = '', loading = null, stallSince = null, battleFrames = 0;
   return (poll, lastResponse, at = Date.now()) => {
     const state = poll?.state || 'loading';
     if (state === 'loading' || state === 'loading_battle' || state === 'transitioning') {
+      battleFrames = 0;
+      stallSince = null;
       loading ??= at;
       if (at - loading >= 120000) return '加载停滞超过 120 秒';
-    } else loading = null;
+    } else if (state === 'losing' || state === 'retrying_network') {
+      battleFrames = 0;
+      stallSince ??= at;
+      if (at - stallSince >= 90000) return '战斗结算或网络重连停滞超过 90 秒';
+    } else if (
+      state === 'fighting' ||
+      state === 'settling' ||
+      state === 'ended' ||
+      state === 'win' ||
+      state === 'lose' ||
+      state === 'suspended_wipe' ||
+      state === 'suspended_turn'
+    ) {
+      stallSince = null;
+      battleFrames += 1;
+      // Require sustained non-loading battle progress rather than resetting on single-frame flicker
+      if (battleFrames >= 2) loading = null;
+    } else {
+      battleFrames = 0;
+      stallSince = null;
+    }
     const next = [state, poll?.wave, poll?.turn, poll?.bossHpPct].join('/');
     if (signature !== next) {
       signature = next;
@@ -56,9 +78,10 @@ async function recover(slot, io) {
     check();
     return fn();
   }, Math.min(limit, end - now()), io.signal, label);
+  const maxAttempts = Math.max(1, Math.floor(Number(io.maxAttempts) || 3));
   slot.reconnecting = true;
   try {
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       check();
       slot.reloads = (slot.reloads || []).filter(t => now() - t < HOUR);
       if (slot.reloads.length >= 5) throw new Error('本账号一小时内已刷新 5 次，暂停自动重连');
@@ -66,12 +89,28 @@ async function recover(slot, io) {
       io.reload(attempt);
       const until = Math.min(end, now() + 120000);
       let ready = false;
+      let transientErrors = 0;
       let nextReport = now() + 15000;
       while (now() < until) {
-        await io.wait(2000);
+        await io.wait(Math.min(2000, Math.max(1, until - now())));
         check();
-        const state = await run(io.probe, 12000, '重连页面检查');
+        let state;
+        try {
+          state = await run(io.probe, 12000, '重连页面检查');
+        } catch (err) {
+          check();
+          if (io.signal?.aborted) throw err;
+          transientErrors += 1;
+          ready = false;
+          if (transientErrors >= 6) break;
+          if (now() >= nextReport) {
+            io.report(Math.floor((now()-start)/1000));
+            nextReport = now()+15000;
+          }
+          continue;
+        }
         check();
+        if (state && typeof state === 'object') transientErrors = 0;
         if (ready && state?.status === 'ready') {
           const expiresAt = Math.min(end, now() + 35000);
           const result = await run(() => io.reconcile(expiresAt), 35000, '核实原战斗');
@@ -89,7 +128,7 @@ async function recover(slot, io) {
         }
       }
     }
-    throw new Error('连续 3 次刷新未恢复，已停止挂机');
+    throw new Error(`连续 ${maxAttempts} 次刷新未恢复，已停止挂机`);
   } finally {
     slot.reconnecting = false;
   }
